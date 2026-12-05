@@ -27,7 +27,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             var currentShare by remember { mutableStateOf(sharedState) }
             currentShare = sharedState
-
+            MaterialTheme {
+                ShaarliMainScreen(
+                    baseUrl = "https://votre-shaarli.exemple",
+                    apiSecret = "votre_secret_api",
+                    initialLinks = emptyList()
+                )
+            }
             ShaarliApp(
                 configRepository = configRepo,
                 incomingShare = currentShare,
