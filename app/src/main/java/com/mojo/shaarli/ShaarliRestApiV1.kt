@@ -81,26 +81,33 @@ class ShaarliRestApiV1(
                 pathWithQuery = "/api/v1/links" + encodeQuery(queryParams)
             )
 
-            val root = JSONObject(body)
-            val array = when {
-                root.has("items") && root.optJSONArray("items") != null -> root.getJSONArray("items")
-                root.has("data") && root.optJSONArray("data") != null -> root.getJSONArray("data")
-                root.optJSONObject("data")?.optJSONArray("items") != null ->
-                    root.getJSONObject("data").getJSONArray("items")
-                else -> JSONArray()
+            val trimmed = body.trimStart()
+            val array: JSONArray
+            var total: Int? = null
+
+            if (trimmed.startsWith("[")) {
+                array = JSONArray(trimmed)
+            } else {
+                val root = JSONObject(trimmed)
+                array = when {
+                    root.has("items") && root.optJSONArray("items") != null -> root.getJSONArray("items")
+                    root.has("data") && root.optJSONArray("data") != null -> root.getJSONArray("data")
+                    root.optJSONObject("data")?.optJSONArray("items") != null ->
+                        root.getJSONObject("data").getJSONArray("items")
+                    else -> JSONArray()
+                }
+                total = when {
+                    root.has("total_count") -> root.optInt("total_count", -1).takeIf { it >= 0 }
+                    root.optJSONObject("data")?.has("total_count") == true ->
+                        root.getJSONObject("data").optInt("total_count", -1).takeIf { it >= 0 }
+                    else -> null
+                }
             }
 
             val parsed = mutableListOf<EditableLink>()
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
                 parsed.add(parseLinkObject(obj))
-            }
-
-            val total = when {
-                root.has("total_count") -> root.optInt("total_count", -1).takeIf { it >= 0 }
-                root.optJSONObject("data")?.has("total_count") == true ->
-                    root.getJSONObject("data").optInt("total_count", -1).takeIf { it >= 0 }
-                else -> null
             }
 
             LinksPageResult(items = parsed, totalCount = total)
@@ -424,12 +431,46 @@ class ShaarliRestApiV1(
             }.orEmpty()
 
             if (code !in 200..299) {
-                error("Erreur HTTP $code ($method $pathWithQuery) : $body")
+                val snippet = extractCompactErrorSnippet(body)
+                error(
+                    if (snippet.isNotBlank()) {
+                        "Erreur HTTP $code ($method) : $snippet"
+                    } else {
+                        "Erreur HTTP $code ($method)"
+                    }
+                )
             }
 
             return body
         } finally {
             connection.disconnect()
+        }
+    }
+
+    private fun extractCompactErrorSnippet(rawBody: String, maxLength: Int = 160): String {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return ""
+
+        val jsonMsg = try {
+            if (trimmed.startsWith("{")) {
+                val obj = JSONObject(trimmed)
+                obj.optString("message")
+                    .ifBlank { obj.optString("error") }
+                    .ifBlank { obj.optString("detail") }
+            } else {
+                ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+
+        val normalized = jsonMsg.ifBlank {
+            trimmed.replace(Regex("""\s+"""), " ")
+        }
+        return if (normalized.length <= maxLength) {
+            normalized
+        } else {
+            normalized.take(maxLength).trimEnd() + "…"
         }
     }
 
