@@ -1,0 +1,1 @@
+# Règles ProGuard/R8 personnalisées si activation de la minification release
