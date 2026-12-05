@@ -13,21 +13,11 @@ jobs:
   build-apk:
     runs-on: docker
     container:
-      image: ghcr.io/cirruslabs/android-sdk:35
+      image: mingc/android-build-box:latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Setup Gradle cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
 
       - name: Build Debug APK
         run: |
