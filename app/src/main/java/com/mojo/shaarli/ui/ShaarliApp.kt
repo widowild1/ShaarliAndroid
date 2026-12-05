@@ -19,7 +19,7 @@ import com.mojo.shaarli.data.ShaarliLink
 import kotlinx.coroutines.launch
 
 private fun ShaarliLink.toEditableLink(): EditableLink = EditableLink(
-    id = id,
+    id = id.toLong(),
     url = url,
     title = title,
     description = description,
