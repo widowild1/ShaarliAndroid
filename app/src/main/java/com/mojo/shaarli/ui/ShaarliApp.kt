@@ -9,6 +9,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -17,6 +18,8 @@ import androidx.compose.ui.platform.LocalContext
 import com.mojo.shaarli.AboutDialog
 import com.mojo.shaarli.EditableLink
 import com.mojo.shaarli.EditLinkDialog
+import com.mojo.shaarli.LinkVisibility
+import com.mojo.shaarli.ShaarliRestApiV1
 import com.mojo.shaarli.ShaarliRestLinkUpdater
 import com.mojo.shaarli.SharedPayload
 import com.mojo.shaarli.data.ConfigRepository
@@ -41,6 +44,15 @@ private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = ori
     isPrivate = isPrivate
 )
 
+private fun EditableLink.toDomainLink(originalId: Int = id.toInt()): ShaarliLink = ShaarliLink(
+    id = originalId,
+    url = url,
+    title = title,
+    description = description,
+    tags = tags,
+    isPrivate = isPrivate
+)
+
 @Composable
 fun ShaarliApp(
     configRepository: ConfigRepository,
@@ -48,13 +60,20 @@ fun ShaarliApp(
     onConsumeShare: () -> Unit
 ) {
     val context = LocalContext.current
-    val apiClient = remember { ShaarliApiClient() }
+    val legacyApiClient = remember { ShaarliApiClient() }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var config by remember { mutableStateOf(configRepository.loadConfig()) }
     var links by remember { mutableStateOf<List<ShaarliLink>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedVisibility by remember { mutableStateOf(LinkVisibility.ALL) }
+    var selectedTags by remember { mutableStateOf<List<String>>(emptyList()) }
+    var tagFilterInput by remember { mutableStateOf("") }
+    var offset by remember { mutableIntStateOf(0) }
+    val limit = 20
+    var totalCount by remember { mutableStateOf<Int?>(null) }
+
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -67,6 +86,13 @@ fun ShaarliApp(
     var draftUrl by remember { mutableStateOf("") }
     var draftTitle by remember { mutableStateOf("") }
 
+    val restApi = remember(config.baseUrl, config.apiSecret) {
+        ShaarliRestApiV1(
+            baseUrl = config.baseUrl,
+            apiSecret = config.apiSecret
+        )
+    }
+
     val linkUpdater = remember(config.baseUrl, config.apiSecret) {
         ShaarliRestLinkUpdater(
             baseUrl = config.baseUrl,
@@ -74,20 +100,70 @@ fun ShaarliApp(
         )
     }
 
-    fun loadLinks(query: String = searchQuery) {
+    fun loadLinks(
+        query: String = searchQuery,
+        visibility: LinkVisibility = selectedVisibility,
+        tags: List<String> = selectedTags,
+        pageOffset: Int = offset
+    ) {
         scope.launch {
             isLoading = true
             errorMessage = null
-            apiClient.fetchLinks(config, query = query)
-                .onSuccess { fetched -> links = fetched }
-                .onFailure { err -> errorMessage = err.message ?: "Erreur réseau" }
+
+            val useRestV1 = config.baseUrl.isNotBlank() && config.apiSecret.isNotBlank()
+            if (useRestV1) {
+                restApi.fetchLinks(
+                    offset = pageOffset,
+                    limit = limit,
+                    searchTerm = query,
+                    searchTags = tags,
+                    visibility = visibility
+                ).onSuccess { page ->
+                    links = page.items.mapIndexed { idx, editable ->
+                        editable.toDomainLink(
+                            originalId = editable.id.toInt().takeIf { it != 0 } ?: (pageOffset + idx + 1)
+                        )
+                    }
+                    totalCount = page.totalCount
+                }.onFailure { err ->
+                    errorMessage = err.message ?: "Erreur réseau"
+                }
+            } else {
+                legacyApiClient.fetchLinks(config, query = query)
+                    .onSuccess { fetched ->
+                        val filteredByVisibility = when (visibility) {
+                            LinkVisibility.ALL -> fetched
+                            LinkVisibility.PUBLIC -> fetched.filter { !it.isPrivate }
+                            LinkVisibility.PRIVATE -> fetched.filter { it.isPrivate }
+                        }
+                        val cleanTags = tags.map { it.lowercase() }
+                        val filteredByTags = if (cleanTags.isEmpty()) {
+                            filteredByVisibility
+                        } else {
+                            filteredByVisibility.filter { item ->
+                                val itemTags = item.tags.map { it.lowercase() }.toSet()
+                                cleanTags.all { it in itemTags }
+                            }
+                        }
+                        totalCount = filteredByTags.size
+                        links = filteredByTags.drop(pageOffset).take(limit)
+                    }
+                    .onFailure { err -> errorMessage = err.message ?: "Erreur réseau" }
+            }
+
             isLoading = false
         }
     }
 
     LaunchedEffect(config.baseUrl, config.apiSecret) {
         if (config.apiSecret.isNotBlank()) {
-            loadLinks(searchQuery)
+            offset = 0
+            loadLinks(
+                query = searchQuery,
+                visibility = selectedVisibility,
+                tags = selectedTags,
+                pageOffset = 0
+            )
         }
     }
 
@@ -104,15 +180,70 @@ fun ShaarliApp(
         instanceLabel = config.baseUrl,
         links = links,
         searchQuery = searchQuery,
+        selectedVisibility = selectedVisibility,
+        selectedTags = selectedTags,
+        tagFilterInput = tagFilterInput,
+        offset = offset,
+        limit = limit,
+        totalCount = totalCount,
         isLoading = isLoading,
         errorMessage = errorMessage,
         snackbarHostState = snackbarHostState,
         onSearchQueryChange = { newQuery ->
             searchQuery = newQuery
-            loadLinks(newQuery)
+            offset = 0
+            loadLinks(query = newQuery, pageOffset = 0)
         },
-        onSearchSubmit = { loadLinks(searchQuery) },
-        onRefresh = { loadLinks(searchQuery) },
+        onSearchSubmit = {
+            offset = 0
+            loadLinks(pageOffset = 0)
+        },
+        onVisibilityChange = { newVisibility ->
+            selectedVisibility = newVisibility
+            offset = 0
+            loadLinks(visibility = newVisibility, pageOffset = 0)
+        },
+        onTagFilterInputChange = { tagFilterInput = it },
+        onAddTagFilter = { rawTag ->
+            val cleanTag = rawTag.trim().removePrefix("#")
+            if (cleanTag.isNotEmpty() && selectedTags.none { it.equals(cleanTag, ignoreCase = true) }) {
+                val updatedTags = selectedTags + cleanTag
+                selectedTags = updatedTags
+                tagFilterInput = ""
+                offset = 0
+                loadLinks(tags = updatedTags, pageOffset = 0)
+            }
+        },
+        onRemoveTagFilter = { tagToRemove ->
+            val updatedTags = selectedTags.filterNot { it.equals(tagToRemove, ignoreCase = true) }
+            selectedTags = updatedTags
+            offset = 0
+            loadLinks(tags = updatedTags, pageOffset = 0)
+        },
+        onClearAllFilters = {
+            searchQuery = ""
+            selectedVisibility = LinkVisibility.ALL
+            selectedTags = emptyList()
+            tagFilterInput = ""
+            offset = 0
+            loadLinks(
+                query = "",
+                visibility = LinkVisibility.ALL,
+                tags = emptyList(),
+                pageOffset = 0
+            )
+        },
+        onPreviousPage = {
+            val prevOffset = (offset - limit).coerceAtLeast(0)
+            offset = prevOffset
+            loadLinks(pageOffset = prevOffset)
+        },
+        onNextPage = {
+            val nextOffset = offset + limit
+            offset = nextOffset
+            loadLinks(pageOffset = nextOffset)
+        },
+        onRefresh = { loadLinks(pageOffset = offset) },
         onOpenAddDialog = {
             draftUrl = ""
             draftTitle = ""
@@ -149,7 +280,8 @@ fun ShaarliApp(
                 config = updated
                 showSettings = false
                 if (updated.apiSecret.isNotBlank()) {
-                    loadLinks(searchQuery)
+                    offset = 0
+                    loadLinks(pageOffset = 0)
                 }
             }
         )
@@ -163,7 +295,7 @@ fun ShaarliApp(
             onSubmit = { newLink ->
                 scope.launch {
                     isLoading = true
-                    apiClient.createLink(config, newLink)
+                    legacyApiClient.createLink(config, newLink)
                         .onSuccess { created ->
                             links = listOf(created) + links
                             showAddDialog = false
