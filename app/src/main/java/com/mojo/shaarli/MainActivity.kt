@@ -7,7 +7,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.mojo.shaarli.data.ConfigRepository
 import com.mojo.shaarli.ui.ShaarliApp
@@ -26,17 +25,11 @@ class MainActivity : ComponentActivity() {
         val configRepo = ConfigRepository(applicationContext)
 
         setContent {
-            var currentShare by remember { mutableStateOf(sharedState) }
-            currentShare = sharedState
-
             MaterialTheme {
                 ShaarliApp(
                     configRepository = configRepo,
-                    incomingShare = currentShare,
-                    onConsumeShare = {
-                        sharedState = null
-                        currentShare = null
-                    }
+                    incomingShare = sharedState,
+                    onConsumeShare = { sharedState = null }
                 )
             }
         }
@@ -55,14 +48,15 @@ class MainActivity : ComponentActivity() {
         if (sharedText.isEmpty() && subject.isEmpty()) return null
 
         val urlRegex = Regex("""https?://\S+""")
-        val matchedUrl = urlRegex.find(sharedText)?.value
+        val rawUrl = urlRegex.find(sharedText)?.value
             ?: urlRegex.find(subject)?.value
             ?: sharedText
+        val matchedUrl = rawUrl.trimEnd('.', ',', ';', ':', ')', ']', '>')
 
-        val cleanTitle = if (subject.isNotBlank() && subject != matchedUrl) {
-            subject
-        } else {
-            sharedText.removePrefix(matchedUrl).trim()
+        val cleanTitle = when {
+            subject.isNotBlank() && subject != rawUrl && subject != matchedUrl -> subject
+            sharedText != rawUrl -> sharedText.replace(rawUrl, "").trim(' ', '-', '|', '–', '—')
+            else -> ""
         }
 
         return SharedPayload(url = matchedUrl, title = cleanTitle)
