@@ -80,6 +80,8 @@ fun ShaarliApp(
 
     var showSettings by remember { mutableStateOf(config.apiSecret.isBlank()) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var isCreatingLink by remember { mutableStateOf(false) }
+    var addLinkError by remember { mutableStateOf<String?>(null) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var editingLink by remember { mutableStateOf<EditableLink?>(null) }
     var deletingLink by remember { mutableStateOf<ShaarliLink?>(null) }
@@ -172,6 +174,7 @@ fun ShaarliApp(
         if (incomingShare != null) {
             draftUrl = incomingShare.url
             draftTitle = incomingShare.title
+            addLinkError = null
             showAddDialog = true
             onConsumeShare()
         }
@@ -285,6 +288,7 @@ fun ShaarliApp(
                 onOpenAddDialog = {
                     draftUrl = ""
                     draftTitle = ""
+                    addLinkError = null
                     showAddDialog = true
                 },
                 onOpenSettingsDialog = { showSettings = true },
@@ -331,20 +335,29 @@ fun ShaarliApp(
         AddLinkDialog(
             initialUrl = draftUrl,
             initialTitle = draftTitle,
-            onDismiss = { showAddDialog = false },
-            onSubmit = { newLink ->
+            isSubmitting = isCreatingLink,
+            errorMessage = addLinkError,
+            onDismiss = {
+                if (!isCreatingLink) {
+                    addLinkError = null
+                    showAddDialog = false
+                }
+            },
+            onSubmit = { newEditableLink ->
                 scope.launch {
-                    isLoading = true
-                    legacyApiClient.createLink(config, newLink)
+                    isCreatingLink = true
+                    addLinkError = null
+                    restApi.createLink(newEditableLink)
                         .onSuccess { created ->
-                            links = listOf(created) + links
+                            val createdId = created.id.toInt().takeIf { it != 0 } ?: (links.size + 1)
+                            links = listOf(created.toDomainLink(createdId)) + links
                             showAddDialog = false
                             snackbarHostState.showSnackbar("Lien ajouté à Shaarli.")
                         }
                         .onFailure { err ->
-                            snackbarHostState.showSnackbar("Échec : ${err.message}")
+                            addLinkError = err.message ?: "Échec de la création"
                         }
-                    isLoading = false
+                    isCreatingLink = false
                 }
             }
         )
