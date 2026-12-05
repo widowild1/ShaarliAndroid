@@ -11,10 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import android.net.Uri
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 
 enum class LinkVisibility(val apiValue: String?) {
     ALL(null),
@@ -451,59 +447,3 @@ class ShaarliRestApiV1(
         URLEncoder.encode(segment, StandardCharsets.UTF_8.name())
             .replace("+", "%20")
 }
-private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-
-/**
- * Renomme un tag existant via PUT /api/v1/tags/{name}.
- * Dans Shaarli REST API v1, le corps JSON attend {"name": "nouveau_nom"}.
- */
-suspend fun renameTag(oldName: String, newName: String): Result<String> =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanOld = oldName.trim().removePrefix("#")
-            val cleanNew = newName.trim().removePrefix("#")
-            require(cleanOld.isNotEmpty()) { "Nom de tag initial vide" }
-            require(cleanNew.isNotEmpty()) { "Nouveau nom de tag vide" }
-
-            val encodedTag = Uri.encode(cleanOld)
-            val endpoint = "${baseUrl.trimEnd('/')}/api/v1/tags/$encodedTag"
-            val payload = JSONObject().put("name", cleanNew).toString()
-
-            val request = buildAuthenticatedRequestBuilder(endpoint)
-                .put(payload.toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    error("HTTP ${response.code} lors du renommage du tag : $body")
-                }
-                cleanNew
-            }
-        }
-    }
-
-/**
- * Supprime un tag via DELETE /api/v1/tags/{name}.
- */
-suspend fun deleteTag(tagName: String): Result<Unit> =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanName = tagName.trim().removePrefix("#")
-            require(cleanName.isNotEmpty()) { "Nom de tag vide" }
-
-            val encodedTag = Uri.encode(cleanName)
-            val endpoint = "${baseUrl.trimEnd('/')}/api/v1/tags/$encodedTag"
-
-            val request = buildAuthenticatedRequestBuilder(endpoint)
-                .delete()
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    error("HTTP ${response.code} lors de la suppression du tag : $body")
-                }
-            }
-        }
-    }
