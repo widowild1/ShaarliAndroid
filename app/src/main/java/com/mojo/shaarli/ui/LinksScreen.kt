@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
@@ -83,6 +84,7 @@ fun LinksScreen(
     onPreviousPage: () -> Unit = {},
     onNextPage: () -> Unit = {},
     onRefresh: () -> Unit,
+    onOpenTagsScreen: () -> Unit = {},
     onOpenAddDialog: () -> Unit,
     onOpenSettingsDialog: () -> Unit,
     onOpenAboutDialog: () -> Unit = {},
@@ -116,6 +118,12 @@ fun LinksScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenTagsScreen) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Label,
+                            contentDescription = "Gérer les tags"
+                        )
+                    }
                     IconButton(onClick = onRefresh) {
                         Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
                     }
