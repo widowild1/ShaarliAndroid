@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
@@ -85,6 +86,7 @@ fun LinksScreen(
     onNextPage: () -> Unit = {},
     onRefresh: () -> Unit,
     onOpenTagsScreen: () -> Unit = {},
+    onOpenActivityScreen: () -> Unit = {},
     onOpenAddDialog: () -> Unit,
     onOpenSettingsDialog: () -> Unit,
     onOpenAboutDialog: () -> Unit = {},
@@ -118,6 +120,12 @@ fun LinksScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenActivityScreen) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = "Activité et instance"
+                        )
+                    }
                     IconButton(onClick = onOpenTagsScreen) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Label,
