@@ -159,7 +159,7 @@ fun ShaarliApp(
             onDismiss = { editingLink = null },
             onSaved = { savedLink ->
                 links = links.map { existing ->
-                    if (existing.id == savedLink.id) savedLink.toShaarliLink(existing) else existing
+                    if (existing.id.toLong() == savedLink.id) savedLink.toShaarliLink(existing) else existing
                 }
                 editingLink = null
                 scope.launch {
