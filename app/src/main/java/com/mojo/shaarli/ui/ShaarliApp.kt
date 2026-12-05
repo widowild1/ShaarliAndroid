@@ -1,6 +1,11 @@
 package com.mojo.shaarli.ui
 
+import android.content.Intent
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -8,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import com.mojo.shaarli.AboutDialog
 import com.mojo.shaarli.EditableLink
 import com.mojo.shaarli.EditLinkDialog
@@ -41,6 +47,7 @@ fun ShaarliApp(
     incomingShare: SharedPayload?,
     onConsumeShare: () -> Unit
 ) {
+    val context = LocalContext.current
     val apiClient = remember { ShaarliApiClient() }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -55,6 +62,8 @@ fun ShaarliApp(
     var showAddDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var editingLink by remember { mutableStateOf<EditableLink?>(null) }
+    var deletingLink by remember { mutableStateOf<ShaarliLink?>(null) }
+    var isDeleting by remember { mutableStateOf(false) }
     var draftUrl by remember { mutableStateOf("") }
     var draftTitle by remember { mutableStateOf("") }
 
@@ -111,7 +120,24 @@ fun ShaarliApp(
         },
         onOpenSettingsDialog = { showSettings = true },
         onOpenAboutDialog = { showAboutDialog = true },
-        onEditLink = { link -> editingLink = link.toEditableLink() }
+        onEditLink = { link -> editingLink = link.toEditableLink() },
+        onShareLink = { link ->
+            val shareText = if (link.title.isNotBlank()) "${link.title} - ${link.url}" else link.url
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                if (link.title.isNotBlank()) {
+                    putExtra(Intent.EXTRA_SUBJECT, link.title)
+                }
+                putExtra(Intent.EXTRA_TEXT, shareText)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Partager le lien").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        },
+        onDeleteLink = { link ->
+            deletingLink = link
+        }
     )
 
     if (showSettings) {
@@ -164,6 +190,46 @@ fun ShaarliApp(
                 editingLink = null
                 scope.launch {
                     snackbarHostState.showSnackbar("Entrée mise à jour.")
+                }
+            }
+        )
+    }
+
+    deletingLink?.let { target ->
+        AlertDialog(
+            onDismissRequest = { if (!isDeleting) deletingLink = null },
+            title = { Text("Supprimer l'entrée") },
+            text = {
+                Text("Supprimer « ${target.title.ifBlank { target.url }} » de Shaarli ?")
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isDeleting,
+                    onClick = {
+                        isDeleting = true
+                        scope.launch {
+                            linkUpdater.deleteLink(target.id.toLong())
+                                .onSuccess {
+                                    links = links.filterNot { it.id == target.id }
+                                    deletingLink = null
+                                    snackbarHostState.showSnackbar("Entrée supprimée.")
+                                }
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar("Échec suppression : ${err.message}")
+                                }
+                            isDeleting = false
+                        }
+                    }
+                ) {
+                    Text(if (isDeleting) "Suppression..." else "Supprimer")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeleting,
+                    onClick = { deletingLink = null }
+                ) {
+                    Text("Annuler")
                 }
             }
         )
