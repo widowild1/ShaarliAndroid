@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.mojo.shaarli.ShaarliRestApiV1
+import com.mojo.shaarli.ShaarliTagItem
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,15 +54,15 @@ fun TagsScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var tags by remember { mutableStateOf<List<String>>(emptyList()) }
+    var tags by remember { mutableStateOf<List<ShaarliTagItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    var renamingTag by remember { mutableStateOf<String?>(null) }
+    var renamingTag by remember { mutableStateOf<ShaarliTagItem?>(null) }
     var newTagName by remember { mutableStateOf("") }
     var isRenaming by remember { mutableStateOf(false) }
 
-    var deletingTag by remember { mutableStateOf<String?>(null) }
+    var deletingTag by remember { mutableStateOf<ShaarliTagItem?>(null) }
     var isDeleting by remember { mutableStateOf(false) }
 
     fun refreshTags() {
@@ -127,41 +128,46 @@ fun TagsScreen(
                 }
                 else -> {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(tags, key = { it }) { tagName ->
+                        items(tags, key = { it.name }) { tagItem ->
                             ListItem(
                                 headlineContent = {
                                     Text(
-                                        text = "#$tagName",
+                                        text = "#${tagItem.name}",
                                         modifier = Modifier.clickable {
-                                            onFilterLinksByTag(tagName)
+                                            onFilterLinksByTag(tagItem.name)
                                         }
                                     )
+                                },
+                                supportingContent = {
+                                    if (tagItem.count > 0) {
+                                        Text("${tagItem.count} lien(s)")
+                                    }
                                 },
                                 trailingContent = {
                                     Row {
                                         IconButton(
                                             onClick = {
-                                                renamingTag = tagName
-                                                newTagName = tagName
+                                                renamingTag = tagItem
+                                                newTagName = tagItem.name
                                             }
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Edit,
-                                                contentDescription = "Renommer le tag $tagName"
+                                                contentDescription = "Renommer le tag ${tagItem.name}"
                                             )
                                         }
                                         IconButton(
-                                            onClick = { deletingTag = tagName }
+                                            onClick = { deletingTag = tagItem }
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Delete,
-                                                contentDescription = "Supprimer le tag $tagName"
+                                                contentDescription = "Supprimer le tag ${tagItem.name}"
                                             )
                                         }
                                     }
                                 },
                                 modifier = Modifier.clickable {
-                                    onFilterLinksByTag(tagName)
+                                    onFilterLinksByTag(tagItem.name)
                                 }
                             )
                             HorizontalDivider()
@@ -175,7 +181,7 @@ fun TagsScreen(
     renamingTag?.let { currentTag ->
         AlertDialog(
             onDismissRequest = { if (!isRenaming) renamingTag = null },
-            title = { Text("Renommer #$currentTag") },
+            title = { Text("Renommer #${currentTag.name}") },
             text = {
                 OutlinedTextField(
                     value = newTagName,
@@ -193,11 +199,13 @@ fun TagsScreen(
                         val targetNew = newTagName.trim().removePrefix("#")
                         isRenaming = true
                         scope.launch {
-                            api.renameTag(currentTag, targetNew)
-                                .onSuccess { updatedName ->
-                                    tags = tags.map { if (it == currentTag) updatedName else it }.distinct()
+                            api.renameTag(currentTag.name, targetNew)
+                                .onSuccess {
+                                    tags = tags
+                                        .map { if (it.name == currentTag.name) it.copy(name = targetNew) else it }
+                                        .distinctBy { it.name }
                                     renamingTag = null
-                                    snackbarHostState.showSnackbar("Tag renommé en #$updatedName.")
+                                    snackbarHostState.showSnackbar("Tag renommé en #$targetNew.")
                                 }
                                 .onFailure { err ->
                                     snackbarHostState.showSnackbar("Échec renommage : ${err.message}")
@@ -224,18 +232,18 @@ fun TagsScreen(
         AlertDialog(
             onDismissRequest = { if (!isDeleting) deletingTag = null },
             title = { Text("Supprimer le tag") },
-            text = { Text("Supprimer le tag « #$targetTag » de Shaarli ?") },
+            text = { Text("Supprimer le tag « #${targetTag.name} » de Shaarli ?") },
             confirmButton = {
                 Button(
                     enabled = !isDeleting,
                     onClick = {
                         isDeleting = true
                         scope.launch {
-                            api.deleteTag(targetTag)
+                            api.deleteTag(targetTag.name)
                                 .onSuccess {
-                                    tags = tags.filterNot { it == targetTag }
+                                    tags = tags.filterNot { it.name == targetTag.name }
                                     deletingTag = null
-                                    snackbarHostState.showSnackbar("Tag #$targetTag supprimé.")
+                                    snackbarHostState.showSnackbar("Tag #${targetTag.name} supprimé.")
                                 }
                                 .onFailure { err ->
                                     snackbarHostState.showSnackbar("Échec suppression : ${err.message}")
