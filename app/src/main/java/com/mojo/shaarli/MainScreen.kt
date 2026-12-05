@@ -144,3 +144,19 @@ private fun LinkEntryCard(
         }
     }
 }
+private fun ShaarliLink.toEditableLink(): EditableLink = EditableLink(
+    id = id.toLong(),
+    url = url,
+    title = title,
+    description = description,
+    tags = tags,
+    isPrivate = isPrivate
+)
+
+private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = original.copy(
+    url = url,
+    title = title,
+    description = description,
+    tags = tags,
+    isPrivate = isPrivate
+)
