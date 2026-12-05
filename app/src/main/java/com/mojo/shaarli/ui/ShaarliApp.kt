@@ -46,7 +46,7 @@ private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = ori
 
 private fun EditableLink.toDomainLink(
     originalId: Int = id.toInt(),
-    createdEpoch: Long = System.currentTimeMillis() / 1000L
+    createdLabel: String = ""
 ): ShaarliLink = ShaarliLink(
     id = originalId,
     url = url,
@@ -54,7 +54,7 @@ private fun EditableLink.toDomainLink(
     description = description,
     tags = tags,
     isPrivate = isPrivate,
-    created = createdEpoch
+    created = createdLabel
 )
 
 @Composable
