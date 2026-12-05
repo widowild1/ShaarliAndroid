@@ -405,3 +405,7 @@ fun ShaarliApp(
         )
     }
 }
+ActivityScreen(
+    api = restApi,
+    onBack = { currentScreen = "links" }
+)
