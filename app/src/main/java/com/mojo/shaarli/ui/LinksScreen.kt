@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,7 +67,9 @@ fun LinksScreen(
     onOpenAddDialog: () -> Unit,
     onOpenSettingsDialog: () -> Unit,
     onOpenAboutDialog: () -> Unit = {},
-    onEditLink: (ShaarliLink) -> Unit = {}
+    onEditLink: (ShaarliLink) -> Unit = {},
+    onShareLink: (ShaarliLink) -> Unit = {},
+    onDeleteLink: (ShaarliLink) -> Unit = {}
 ) {
     val clipboardManager = LocalClipboardManager.current
 
@@ -189,8 +193,18 @@ fun LinksScreen(
                                                 Icons.Default.Public
                                             },
                                             contentDescription = if (item.isPrivate) "Privé" else "Public",
-                                            modifier = Modifier.padding(start = 8.dp)
+                                            modifier = Modifier.padding(start = 6.dp)
                                         )
+                                        IconButton(
+                                            onClick = { onShareLink(item) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Share,
+                                                contentDescription = "Partager",
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                         IconButton(
                                             onClick = { onEditLink(item) },
                                             modifier = Modifier.size(36.dp)
@@ -198,6 +212,16 @@ fun LinksScreen(
                                             Icon(
                                                 imageVector = Icons.Default.Edit,
                                                 contentDescription = "Éditer",
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteLink(item) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Supprimer",
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
