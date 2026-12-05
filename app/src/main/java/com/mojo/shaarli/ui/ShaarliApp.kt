@@ -176,6 +176,7 @@ fun ShaarliApp(
 
     LaunchedEffect(incomingShare) {
         if (incomingShare != null) {
+            currentScreen = "links"
             draftUrl = incomingShare.url
             draftTitle = incomingShare.title
             addLinkError = null
