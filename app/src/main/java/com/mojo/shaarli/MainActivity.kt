@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,21 +28,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             var currentShare by remember { mutableStateOf(sharedState) }
             currentShare = sharedState
+
             MaterialTheme {
-                ShaarliMainScreen(
-                    baseUrl = "https://votre-shaarli.exemple",
-                    apiSecret = "votre_secret_api",
-                    initialLinks = emptyList()
+                ShaarliApp(
+                    configRepository = configRepo,
+                    incomingShare = currentShare,
+                    onConsumeShare = {
+                        sharedState = null
+                        currentShare = null
+                    }
                 )
             }
-            ShaarliApp(
-                configRepository = configRepo,
-                incomingShare = currentShare,
-                onConsumeShare = {
-                    sharedState = null
-                    currentShare = null
-                }
-            )
         }
     }
 
