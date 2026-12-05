@@ -29,13 +29,18 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -50,6 +55,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mojo.shaarli.LinkVisibility
 import com.mojo.shaarli.data.ShaarliLink
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -58,11 +64,24 @@ fun LinksScreen(
     instanceLabel: String,
     links: List<ShaarliLink>,
     searchQuery: String,
+    selectedVisibility: LinkVisibility = LinkVisibility.ALL,
+    selectedTags: List<String> = emptyList(),
+    tagFilterInput: String = "",
+    offset: Int = 0,
+    limit: Int = 20,
+    totalCount: Int? = null,
     isLoading: Boolean,
     errorMessage: String?,
     snackbarHostState: SnackbarHostState,
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
+    onVisibilityChange: (LinkVisibility) -> Unit = {},
+    onTagFilterInputChange: (String) -> Unit = {},
+    onAddTagFilter: (String) -> Unit = {},
+    onRemoveTagFilter: (String) -> Unit = {},
+    onClearAllFilters: () -> Unit = {},
+    onPreviousPage: () -> Unit = {},
+    onNextPage: () -> Unit = {},
     onRefresh: () -> Unit,
     onOpenAddDialog: () -> Unit,
     onOpenSettingsDialog: () -> Unit,
@@ -72,6 +91,15 @@ fun LinksScreen(
     onDeleteLink: (ShaarliLink) -> Unit = {}
 ) {
     val clipboardManager = LocalClipboardManager.current
+
+    val hasPrevious = offset > 0
+    val hasNext = if (totalCount != null) {
+        offset + links.size < totalCount
+    } else {
+        links.size >= limit
+    }
+    val currentPage = (offset / limit.coerceAtLeast(1)) + 1
+    val totalPages = totalCount?.let { ((it - 1) / limit.coerceAtLeast(1)) + 1 }
 
     Scaffold(
         topBar = {
@@ -116,7 +144,7 @@ fun LinksScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
-                placeholder = { Text("Rechercher un lien ou un tag...") },
+                placeholder = { Text("Rechercher un lien...") },
                 singleLine = true,
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
@@ -131,8 +159,90 @@ fun LinksScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp)
+                    .padding(top = 8.dp)
             )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            ) {
+                FilterChip(
+                    selected = selectedVisibility == LinkVisibility.ALL,
+                    onClick = { onVisibilityChange(LinkVisibility.ALL) },
+                    label = { Text("Tous") }
+                )
+                FilterChip(
+                    selected = selectedVisibility == LinkVisibility.PUBLIC,
+                    onClick = { onVisibilityChange(LinkVisibility.PUBLIC) },
+                    label = { Text("Publics") }
+                )
+                FilterChip(
+                    selected = selectedVisibility == LinkVisibility.PRIVATE,
+                    onClick = { onVisibilityChange(LinkVisibility.PRIVATE) },
+                    label = { Text("Privés") }
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            ) {
+                OutlinedTextField(
+                    value = tagFilterInput,
+                    onValueChange = onTagFilterInputChange,
+                    placeholder = { Text("Filtrer par tag...") },
+                    singleLine = true,
+                    trailingIcon = {
+                        if (tagFilterInput.isNotBlank()) {
+                            IconButton(onClick = { onTagFilterInputChange("") }) {
+                                Icon(Icons.Default.Clear, contentDescription = "Effacer tag")
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    enabled = tagFilterInput.isNotBlank(),
+                    onClick = { onAddTagFilter(tagFilterInput) }
+                ) {
+                    Text("Ajouter")
+                }
+            }
+
+            if (selectedTags.isNotEmpty() || selectedVisibility != LinkVisibility.ALL || searchQuery.isNotBlank()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                ) {
+                    selectedTags.forEach { tag ->
+                        InputChip(
+                            selected = true,
+                            onClick = { onRemoveTagFilter(tag) },
+                            label = { Text("#$tag") },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Clear,
+                                    contentDescription = "Retirer le tag $tag",
+                                    modifier = Modifier.size(InputChipDefaults.IconSize)
+                                )
+                            }
+                        )
+                    }
+                    AssistChip(
+                        onClick = onClearAllFilters,
+                        label = { Text("Réinitialiser filtres") }
+                    )
+                }
+            }
 
             if (errorMessage != null) {
                 Text(
@@ -160,7 +270,7 @@ fun LinksScreen(
             } else {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 84.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(links, key = { "${it.id}-${it.url}" }) { item ->
@@ -249,15 +359,43 @@ fun LinksScreen(
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         item.tags.forEach { tag ->
                                             AssistChip(
-                                                onClick = {
-                                                    onSearchQueryChange(tag)
-                                                    onSearchSubmit()
-                                                },
+                                                onClick = { onAddTagFilter(tag) },
                                                 label = { Text("#$tag") }
                                             )
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    item(key = "pagination-controls") {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                        ) {
+                            OutlinedButton(
+                                enabled = hasPrevious && !isLoading,
+                                onClick = onPreviousPage
+                            ) {
+                                Text("Précédent")
+                            }
+                            Text(
+                                text = if (totalPages != null) {
+                                    "Page $currentPage / $totalPages (${totalCount})"
+                                } else {
+                                    "Page $currentPage"
+                                },
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Button(
+                                enabled = hasNext && !isLoading,
+                                onClick = onNextPage
+                            ) {
+                                Text("Suivant")
                             }
                         }
                     }
