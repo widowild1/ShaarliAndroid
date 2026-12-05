@@ -40,9 +40,17 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         sharedState = extractSharedPayload(intent)
     }
-
     private fun extractSharedPayload(intent: Intent?): SharedPayload? {
-        if (intent?.action != Intent.ACTION_SEND) return null
+        if (intent == null) return null
+
+        if (intent.action == Intent.ACTION_VIEW) {
+        val rawUri = intent.dataString?.trim().orEmpty()
+        if (rawUri.isEmpty()) return null
+        val cleanUrl = rawUri.trimEnd('.', ',', ';', ':', ')', ']', '>')
+        return SharedPayload(url = cleanUrl, title = "")
+        }
+
+        if (intent.action != Intent.ACTION_SEND) return null
         val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
         val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
         if (sharedText.isEmpty() && subject.isEmpty()) return null
