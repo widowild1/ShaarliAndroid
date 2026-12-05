@@ -11,9 +11,12 @@ on:
 
 jobs:
   build-apk:
-    runs-on: docker
-    container:
-      image: mingc/android-build-box:latest
+    runs-on: native
+
+    env:
+      ANDROID_HOME: /opt/android-sdk
+      ANDROID_SDK_ROOT: /opt/android-sdk
+      GRADLE_OPTS: "-Xmx1024m -Dorg.gradle.daemon=false"
 
     steps:
       - name: Checkout repository
@@ -21,6 +24,7 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           if [ -x ./gradlew ]; then
             ./gradlew assembleDebug --no-daemon --stacktrace
           else
