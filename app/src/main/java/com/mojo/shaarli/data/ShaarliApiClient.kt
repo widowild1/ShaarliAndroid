@@ -1,0 +1,146 @@
+package com.mojo.shaarli.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+data class ShaarliLink(
+    val id: Int,
+    val title: String,
+    val url: String,
+    val description: String,
+    val tags: List<String>,
+    val isPrivate: Boolean,
+    val created: String
+)
+
+data class NewShaarliLink(
+    val url: String,
+    val title: String,
+    val description: String,
+    val tags: List<String>,
+    val isPrivate: Boolean
+)
+
+class ShaarliApiClient {
+
+    suspend fun fetchLinks(
+        config: ShaarliConfig,
+        query: String = "",
+        limit: Int = 40
+    ): Result<List<ShaarliLink>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanBase = config.baseUrl.trim().trimEnd('/')
+            require(cleanBase.isNotEmpty()) { "URL Shaarli manquante." }
+            require(config.apiSecret.isNotEmpty()) { "Clé secrète API manquante." }
+
+            val token = ShaarliJwt.generateToken(config.apiSecret)
+            val encodedSearch = URLEncoder.encode(query.trim(), "UTF-8")
+            val endpoint = if (query.isBlank()) {
+                "$cleanBase/api/v1/links?limit=$limit"
+            } else {
+                "$cleanBase/api/v1/links?limit=$limit&searchterm=$encodedSearch"
+            }
+
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/json")
+                connectTimeout = 12_000
+                readTimeout = 15_000
+            }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = BufferedReader(InputStreamReader(stream)).use { it.readText() }
+            conn.disconnect()
+
+            if (code !in 200..299) {
+                error("Erreur HTTP $code : $body")
+            }
+
+            parseLinks(body)
+        }
+    }
+
+    suspend fun createLink(
+        config: ShaarliConfig,
+        link: NewShaarliLink
+    ): Result<ShaarliLink> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanBase = config.baseUrl.trim().trimEnd('/')
+            require(cleanBase.isNotEmpty()) { "URL Shaarli manquante." }
+            require(config.apiSecret.isNotEmpty()) { "Clé secrète API manquante." }
+            require(link.url.isNotBlank()) { "L'URL ne peut pas être vide." }
+
+            val token = ShaarliJwt.generateToken(config.apiSecret)
+            val payload = JSONObject().apply {
+                put("url", link.url.trim())
+                put("title", link.title.trim().ifEmpty { link.url.trim() })
+                put("description", link.description.trim())
+                put("tags", JSONArray(link.tags))
+                put("private", link.isPrivate)
+            }
+
+            val conn = (URL("$cleanBase/api/v1/links").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "application/json")
+                connectTimeout = 12_000
+                readTimeout = 15_000
+            }
+
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(payload.toString())
+                writer.flush()
+            }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = BufferedReader(InputStreamReader(stream)).use { it.readText() }
+            conn.disconnect()
+
+            if (code !in 200..299) {
+                error("Erreur HTTP $code : $body")
+            }
+
+            parseSingleLink(JSONObject(body))
+        }
+    }
+
+    private fun parseLinks(jsonText: String): List<ShaarliLink> {
+        val array = JSONArray(jsonText)
+        val result = mutableListOf<ShaarliLink>()
+        for (i in 0 until array.length()) {
+            result.add(parseSingleLink(array.getJSONObject(i)))
+        }
+        return result
+    }
+
+    private fun parseSingleLink(obj: JSONObject): ShaarliLink {
+        val tagsArray = obj.optJSONArray("tags") ?: JSONArray()
+        val tagsList = mutableListOf<String>()
+        for (i in 0 until tagsArray.length()) {
+            val tag = tagsArray.optString(i, "").trim()
+            if (tag.isNotEmpty()) tagsList.add(tag)
+        }
+        return ShaarliLink(
+            id = obj.optInt("id", 0),
+            title = obj.optString("title", "").ifBlank { obj.optString("url", "") },
+            url = obj.optString("url", ""),
+            description = obj.optString("description", ""),
+            tags = tagsList,
+            isPrivate = obj.optBoolean("private", false),
+            created = obj.optString("created", "")
+        )
+    }
+}
