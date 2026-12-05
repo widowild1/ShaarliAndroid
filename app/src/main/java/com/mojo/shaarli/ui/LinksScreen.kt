@@ -271,12 +271,15 @@ fun LinksScreen(
                 }
             }
 
-            if (errorMessage != null) {
+            if (!errorMessage.isNullOrBlank() && !isLoading) {
+                val cleanError = errorMessage.replace(Regex("""\s+"""), " ").take(200)
                 Text(
-                    text = errorMessage,
+                    text = cleanError,
                     color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(vertical = 8.dp)
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = 6.dp)
                 )
             }
 
@@ -318,7 +321,7 @@ fun LinksScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = item.title,
+                                        text = item.title.ifBlank { item.url },
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 2,
