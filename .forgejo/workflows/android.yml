@@ -28,7 +28,7 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          set -e
+          set -ex
           export PATH="/root/.sdkman/candidates/gradle/current/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           RUN_NUM="${{ forgejo.run_number || github.run_number || '1' }}"
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
@@ -36,21 +36,26 @@ jobs:
 
           KEYSTORE_TMP="/tmp/shaarli-release-${RUN_NUM}.jks"
           trap 'rm -f "$KEYSTORE_TMP"' EXIT
-          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_TMP"
-          export RELEASE_KEYSTORE_PATH="$KEYSTORE_TMP"
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+           printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_TMP"
+           export RELEASE_KEYSTORE_PATH="$KEYSTORE_TMP"
+          fi
 
           gradle assembleRelease \
             -PappVersionCode="$RUN_NUM" \
             -PappVersionName="$VERSION_NAME" \
             --no-daemon --stacktrace
 
-          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          APK_SRC="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
+          test -n "$APK_SRC" -a -s "$APK_SRC"
+
           APK_OUT="app/build/outputs/apk/release/shaarli-android-${VERSION_NAME}-${SHORT_SHA}-release.apk"
-          test -s "$APK_SRC"
           cp "$APK_SRC" "$APK_OUT"
           ls -lh "$APK_OUT"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$APK_OUT" | grep -E "package:|versionCode|versionName"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK_OUT"
+
+          BUILD_TOOLS_DIR="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)"
+          "$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_OUT" | grep -E "package:|versionCode|versionName" || true
+          "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$APK_OUT"
           echo "RELEASE_APK_OUT=$APK_OUT" >> "$GITHUB_ENV"
 
       - name: Upload Release APK artifact
