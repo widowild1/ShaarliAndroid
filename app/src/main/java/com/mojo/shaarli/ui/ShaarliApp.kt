@@ -64,6 +64,7 @@ fun ShaarliApp(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    var currentScreen by remember { mutableStateOf("links") }
     var config by remember { mutableStateOf(configRepository.loadConfig()) }
     var links by remember { mutableStateOf<List<ShaarliLink>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
@@ -176,100 +177,129 @@ fun ShaarliApp(
         }
     }
 
-    LinksScreen(
-        instanceLabel = config.baseUrl,
-        links = links,
-        searchQuery = searchQuery,
-        selectedVisibility = selectedVisibility,
-        selectedTags = selectedTags,
-        tagFilterInput = tagFilterInput,
-        offset = offset,
-        limit = limit,
-        totalCount = totalCount,
-        isLoading = isLoading,
-        errorMessage = errorMessage,
-        snackbarHostState = snackbarHostState,
-        onSearchQueryChange = { newQuery ->
-            searchQuery = newQuery
-            offset = 0
-            loadLinks(query = newQuery, pageOffset = 0)
-        },
-        onSearchSubmit = {
-            offset = 0
-            loadLinks(pageOffset = 0)
-        },
-        onVisibilityChange = { newVisibility ->
-            selectedVisibility = newVisibility
-            offset = 0
-            loadLinks(visibility = newVisibility, pageOffset = 0)
-        },
-        onTagFilterInputChange = { tagFilterInput = it },
-        onAddTagFilter = { rawTag ->
-            val cleanTag = rawTag.trim().removePrefix("#")
-            if (cleanTag.isNotEmpty() && selectedTags.none { it.equals(cleanTag, ignoreCase = true) }) {
-                val updatedTags = selectedTags + cleanTag
+    if (currentScreen == "tags") {
+        TagsScreen(
+            api = restApi,
+            onBack = { currentScreen = "links" },
+            onFilterLinksByTag = { tagName ->
+                val cleanTag = tagName.trim().removePrefix("#")
+                val updatedTags = if (
+                    cleanTag.isNotEmpty() &&
+                    selectedTags.none { it.equals(cleanTag, ignoreCase = true) }
+                ) {
+                    selectedTags + cleanTag
+                } else {
+                    selectedTags
+                }
                 selectedTags = updatedTags
                 tagFilterInput = ""
                 offset = 0
-                loadLinks(tags = updatedTags, pageOffset = 0)
+                currentScreen = "links"
+                loadLinks(
+                    query = searchQuery,
+                    visibility = selectedVisibility,
+                    tags = updatedTags,
+                    pageOffset = 0
+                )
             }
-        },
-        onRemoveTagFilter = { tagToRemove ->
-            val updatedTags = selectedTags.filterNot { it.equals(tagToRemove, ignoreCase = true) }
-            selectedTags = updatedTags
-            offset = 0
-            loadLinks(tags = updatedTags, pageOffset = 0)
-        },
-        onClearAllFilters = {
-            searchQuery = ""
-            selectedVisibility = LinkVisibility.ALL
-            selectedTags = emptyList()
-            tagFilterInput = ""
-            offset = 0
-            loadLinks(
-                query = "",
-                visibility = LinkVisibility.ALL,
-                tags = emptyList(),
-                pageOffset = 0
-            )
-        },
-        onPreviousPage = {
-            val prevOffset = (offset - limit).coerceAtLeast(0)
-            offset = prevOffset
-            loadLinks(pageOffset = prevOffset)
-        },
-        onNextPage = {
-            val nextOffset = offset + limit
-            offset = nextOffset
-            loadLinks(pageOffset = nextOffset)
-        },
-        onRefresh = { loadLinks(pageOffset = offset) },
-        onOpenAddDialog = {
-            draftUrl = ""
-            draftTitle = ""
-            showAddDialog = true
-        },
-        onOpenSettingsDialog = { showSettings = true },
-        onOpenAboutDialog = { showAboutDialog = true },
-        onEditLink = { link -> editingLink = link.toEditableLink() },
-        onShareLink = { link ->
-            val shareText = if (link.title.isNotBlank()) "${link.title} - ${link.url}" else link.url
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                if (link.title.isNotBlank()) {
-                    putExtra(Intent.EXTRA_SUBJECT, link.title)
+        )
+    } else {
+        LinksScreen(
+            instanceLabel = config.baseUrl,
+            links = links,
+            searchQuery = searchQuery,
+            selectedVisibility = selectedVisibility,
+            selectedTags = selectedTags,
+            tagFilterInput = tagFilterInput,
+            offset = offset,
+            limit = limit,
+            totalCount = totalCount,
+            isLoading = isLoading,
+            errorMessage = errorMessage,
+            snackbarHostState = snackbarHostState,
+            onSearchQueryChange = { newQuery ->
+                searchQuery = newQuery
+                offset = 0
+                loadLinks(query = newQuery, pageOffset = 0)
+            },
+            onSearchSubmit = {
+                offset = 0
+                loadLinks(pageOffset = 0)
+            },
+            onVisibilityChange = { newVisibility ->
+                selectedVisibility = newVisibility
+                offset = 0
+                loadLinks(visibility = newVisibility, pageOffset = 0)
+            },
+            onTagFilterInputChange = { tagFilterInput = it },
+            onAddTagFilter = { rawTag ->
+                val cleanTag = rawTag.trim().removePrefix("#")
+                if (cleanTag.isNotEmpty() && selectedTags.none { it.equals(cleanTag, ignoreCase = true) }) {
+                    val updatedTags = selectedTags + cleanTag
+                    selectedTags = updatedTags
+                    tagFilterInput = ""
+                    offset = 0
+                    loadLinks(tags = updatedTags, pageOffset = 0)
                 }
-                putExtra(Intent.EXTRA_TEXT, shareText)
+            },
+            onRemoveTagFilter = { tagToRemove ->
+                val updatedTags = selectedTags.filterNot { it.equals(tagToRemove, ignoreCase = true) }
+                selectedTags = updatedTags
+                offset = 0
+                loadLinks(tags = updatedTags, pageOffset = 0)
+            },
+            onClearAllFilters = {
+                searchQuery = ""
+                selectedVisibility = LinkVisibility.ALL
+                selectedTags = emptyList()
+                tagFilterInput = ""
+                offset = 0
+                loadLinks(
+                    query = "",
+                    visibility = LinkVisibility.ALL,
+                    tags = emptyList(),
+                    pageOffset = 0
+                )
+            },
+            onPreviousPage = {
+                val prevOffset = (offset - limit).coerceAtLeast(0)
+                offset = prevOffset
+                loadLinks(pageOffset = prevOffset)
+            },
+            onNextPage = {
+                val nextOffset = offset + limit
+                offset = nextOffset
+                loadLinks(pageOffset = nextOffset)
+            },
+            onRefresh = { loadLinks(pageOffset = offset) },
+            onOpenTagsScreen = { currentScreen = "tags" },
+            onOpenAddDialog = {
+                draftUrl = ""
+                draftTitle = ""
+                showAddDialog = true
+            },
+            onOpenSettingsDialog = { showSettings = true },
+            onOpenAboutDialog = { showAboutDialog = true },
+            onEditLink = { link -> editingLink = link.toEditableLink() },
+            onShareLink = { link ->
+                val shareText = if (link.title.isNotBlank()) "${link.title} - ${link.url}" else link.url
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    if (link.title.isNotBlank()) {
+                        putExtra(Intent.EXTRA_SUBJECT, link.title)
+                    }
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                }
+                val chooser = Intent.createChooser(sendIntent, "Partager le lien").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            },
+            onDeleteLink = { link ->
+                deletingLink = link
             }
-            val chooser = Intent.createChooser(sendIntent, "Partager le lien").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(chooser)
-        },
-        onDeleteLink = { link ->
-            deletingLink = link
-        }
-    )
+        )
+    }
 
     if (showSettings) {
         SettingsDialog(
@@ -375,16 +405,3 @@ fun ShaarliApp(
         )
     }
 }
-TagsScreen(
-    api = restApi,
-    onBack = { currentScreen = "links" },
-    onFilterLinksByTag = { tagName ->
-        val clean = tagName.trim().removePrefix("#")
-        if (clean.isNotEmpty() && selectedTags.none { it.equals(clean, ignoreCase = true) }) {
-            selectedTags = selectedTags + clean
-        }
-        offset = 0
-        currentScreen = "links"
-        loadLinks(tags = selectedTags, pageOffset = 0)
-    }
-)
