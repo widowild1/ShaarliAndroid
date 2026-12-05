@@ -375,3 +375,16 @@ fun ShaarliApp(
         )
     }
 }
+TagsScreen(
+    api = restApi,
+    onBack = { currentScreen = "links" },
+    onFilterLinksByTag = { tagName ->
+        val clean = tagName.trim().removePrefix("#")
+        if (clean.isNotEmpty() && selectedTags.none { it.equals(clean, ignoreCase = true) }) {
+            selectedTags = selectedTags + clean
+        }
+        offset = 0
+        currentScreen = "links"
+        loadLinks(tags = selectedTags, pageOffset = 0)
+    }
+)
