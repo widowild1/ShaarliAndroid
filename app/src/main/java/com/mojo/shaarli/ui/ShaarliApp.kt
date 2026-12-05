@@ -8,6 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.mojo.shaarli.AboutDialog
+import com.mojo.shaarli.EditableLink
+import com.mojo.shaarli.EditLinkDialog
+import com.mojo.shaarli.ShaarliRestLinkUpdater
 import com.mojo.shaarli.SharedPayload
 import com.mojo.shaarli.data.ConfigRepository
 import com.mojo.shaarli.data.ShaarliApiClient
