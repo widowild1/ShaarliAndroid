@@ -4,7 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -17,34 +21,43 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.mojo.shaarli.data.NewShaarliLink
+import com.mojo.shaarli.EditableLink
+
+private fun parseNewLinkTags(raw: String): List<String> =
+    raw.split(",", " ")
+        .map { it.trim().removePrefix("#") }
+        .filter { it.isNotEmpty() }
+        .distinct()
 
 @Composable
 fun AddLinkDialog(
     initialUrl: String = "",
     initialTitle: String = "",
+    isSubmitting: Boolean = false,
+    errorMessage: String? = null,
     onDismiss: () -> Unit,
-    onSubmit: (NewShaarliLink) -> Unit
+    onSubmit: (EditableLink) -> Unit
 ) {
     var url by remember(initialUrl) { mutableStateOf(initialUrl) }
     var title by remember(initialTitle) { mutableStateOf(initialTitle) }
     var description by remember { mutableStateOf("") }
-    var tagsRaw by remember { mutableStateOf("") }
+    var tagsText by remember { mutableStateOf("") }
     var isPrivate by remember { mutableStateOf(false) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = { Text("Ajouter un lien") },
         text = {
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    label = { Text("URL *") },
+                    label = { Text("URL") },
                     singleLine = true,
+                    enabled = !isSubmitting,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -52,13 +65,7 @@ fun AddLinkDialog(
                     onValueChange = { title = it },
                     label = { Text("Titre") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = tagsRaw,
-                    onValueChange = { tagsRaw = it },
-                    label = { Text("Tags (séparés par espaces)") },
-                    singleLine = true,
+                    enabled = !isSubmitting,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -67,45 +74,68 @@ fun AddLinkDialog(
                     label = { Text("Description") },
                     minLines = 2,
                     maxLines = 4,
+                    enabled = !isSubmitting,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = tagsText,
+                    onValueChange = { tagsText = it },
+                    label = { Text("Tags (séparés par virgule ou espace)") },
+                    singleLine = true,
+                    enabled = !isSubmitting,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Lien privé")
+                    Text("Entrée privée")
                     Switch(
                         checked = isPrivate,
-                        onCheckedChange = { isPrivate = it }
+                        onCheckedChange = { isPrivate = it },
+                        enabled = !isSubmitting
+                    )
+                }
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = url.isNotBlank(),
+            Button(
+                enabled = !isSubmitting && url.isNotBlank(),
                 onClick = {
-                    val parsedTags = tagsRaw
-                        .split(" ", ",")
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
                     onSubmit(
-                        NewShaarliLink(
+                        EditableLink(
+                            id = 0L,
                             url = url.trim(),
-                            title = title.trim().ifEmpty { url.trim() },
+                            title = title.trim(),
                             description = description.trim(),
-                            tags = parsedTags,
+                            tags = parseNewLinkTags(tagsText),
                             isPrivate = isPrivate
                         )
                     )
                 }
             ) {
-                Text("Publier")
+                if (isSubmitting) {
+                    CircularProgressIndicator()
+                } else {
+                    Text("Ajouter")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                enabled = !isSubmitting,
+                onClick = onDismiss
+            ) {
                 Text("Annuler")
             }
         }
