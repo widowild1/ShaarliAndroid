@@ -1,0 +1,148 @@
+package com.mojo.shaarli
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ShaarliMainScreen(
+    baseUrl: String,
+    apiSecret: String,
+    initialLinks: List<EditableLink> = emptyList()
+) {
+    val updater = remember(baseUrl, apiSecret) {
+        ShaarliRestLinkUpdater(baseUrl = baseUrl, apiSecret = apiSecret)
+    }
+    val links = remember {
+        mutableStateListOf<EditableLink>().apply { addAll(initialLinks) }
+    }
+
+    var editingLink by remember { mutableStateOf<EditableLink?>(null) }
+    var showAboutDialog by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("ShaarliAndroid") },
+                actions = {
+                    TextButton(onClick = { showAboutDialog = true }) {
+                        Text("À propos")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(links, key = { it.id }) { item ->
+                LinkEntryCard(
+                    link = item,
+                    onEditClick = { editingLink = item }
+                )
+            }
+        }
+    }
+
+    editingLink?.let { targetLink ->
+        EditLinkDialog(
+            link = targetLink,
+            updater = updater,
+            onDismiss = { editingLink = null },
+            onSaved = { savedLink ->
+                val index = links.indexOfFirst { it.id == savedLink.id }
+                if (index >= 0) {
+                    links[index] = savedLink
+                }
+                editingLink = null
+            }
+        )
+    }
+
+    if (showAboutDialog) {
+        AboutDialog(
+            baseUrl = baseUrl,
+            apiSecret = apiSecret,
+            onDismiss = { showAboutDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun LinkEntryCard(
+    link: EditableLink,
+    onEditClick: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = link.title.ifBlank { link.url },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = link.url,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (link.tags.isNotEmpty()) {
+                    Text(
+                        text = link.tags.joinToString(" ") { "#$it" },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            TextButton(onClick = onEditClick) {
+                Text("Éditer")
+            }
+        }
+    }
+}
