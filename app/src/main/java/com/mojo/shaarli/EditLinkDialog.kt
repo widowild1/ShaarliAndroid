@@ -24,6 +24,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+private fun parseTagsInput(raw: String): List<String> =
+    raw.split(",", " ")
+        .map { it.trim().removePrefix("#") }
+        .filter { it.isNotEmpty() }
+        .distinct()
+
 @Composable
 fun EditLinkDialog(
     link: EditableLink,
@@ -113,7 +119,7 @@ fun EditLinkDialog(
                         url = url.trim(),
                         title = title.trim(),
                         description = description.trim(),
-                        tags = updater.parseTagsInput(tagsText),
+                        tags = parseTagsInput(tagsText),
                         isPrivate = isPrivate
                     )
                     isSaving = true
