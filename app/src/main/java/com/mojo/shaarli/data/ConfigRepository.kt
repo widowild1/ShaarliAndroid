@@ -5,9 +5,13 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
 data class ShaarliConfig(
-    val baseUrl: String = "https://shaarli.mojo.ovh",
+    val baseUrl: String = DEFAULT_BASE_URL,
     val apiSecret: String = ""
-)
+) {
+    companion object {
+        const val DEFAULT_BASE_URL = "https://shaarli.example.org"
+    }
+}
 
 class ConfigRepository(context: Context) {
     private val masterKey = MasterKey.Builder(context)
@@ -23,17 +27,22 @@ class ConfigRepository(context: Context) {
     )
 
     fun loadConfig(): ShaarliConfig {
-        val url = prefs.getString(KEY_BASE_URL, "https://shaarli.mojo.ovh")
+        val url = prefs.getString(KEY_BASE_URL, ShaarliConfig.DEFAULT_BASE_URL)
             ?.trim()
-            ?.ifEmpty { "https://shaarli.mojo.ovh" }
-            ?: "https://shaarli.mojo.ovh"
+            ?.trimEnd('/')
+            ?.ifEmpty { ShaarliConfig.DEFAULT_BASE_URL }
+            ?: ShaarliConfig.DEFAULT_BASE_URL
         val secret = prefs.getString(KEY_API_SECRET, "")?.trim() ?: ""
         return ShaarliConfig(baseUrl = url, apiSecret = secret)
     }
 
     fun saveConfig(config: ShaarliConfig) {
+        val cleanUrl = config.baseUrl
+            .trim()
+            .trimEnd('/')
+            .ifEmpty { ShaarliConfig.DEFAULT_BASE_URL }
         prefs.edit()
-            .putString(KEY_BASE_URL, config.baseUrl.trim().trimEnd('/'))
+            .putString(KEY_BASE_URL, cleanUrl)
             .putString(KEY_API_SECRET, config.apiSecret.trim())
             .apply()
     }
