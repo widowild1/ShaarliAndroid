@@ -13,11 +13,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -60,7 +63,9 @@ fun LinksScreen(
     onSearchSubmit: () -> Unit,
     onRefresh: () -> Unit,
     onOpenAddDialog: () -> Unit,
-    onOpenSettingsDialog: () -> Unit
+    onOpenSettingsDialog: () -> Unit,
+    onOpenAboutDialog: () -> Unit = {},
+    onEditLink: (ShaarliLink) -> Unit = {}
 ) {
     val clipboardManager = LocalClipboardManager.current
 
@@ -81,6 +86,9 @@ fun LinksScreen(
                 actions = {
                     IconButton(onClick = onRefresh) {
                         Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
+                    }
+                    IconButton(onClick = onOpenAboutDialog) {
+                        Icon(Icons.Default.Info, contentDescription = "À propos")
                     }
                     IconButton(onClick = onOpenSettingsDialog) {
                         Icon(Icons.Default.Settings, contentDescription = "Paramètres")
@@ -173,15 +181,27 @@ fun LinksScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Icon(
-                                        imageVector = if (item.isPrivate) {
-                                            Icons.Default.Lock
-                                        } else {
-                                            Icons.Default.Public
-                                        },
-                                        contentDescription = if (item.isPrivate) "Privé" else "Public",
-                                        modifier = Modifier.padding(start = 8.dp)
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = if (item.isPrivate) {
+                                                Icons.Default.Lock
+                                            } else {
+                                                Icons.Default.Public
+                                            },
+                                            contentDescription = if (item.isPrivate) "Privé" else "Public",
+                                            modifier = Modifier.padding(start = 8.dp)
+                                        )
+                                        IconButton(
+                                            onClick = { onEditLink(item) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = "Éditer",
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
