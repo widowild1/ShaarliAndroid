@@ -1,5 +1,9 @@
 package com.mojo.shaarli.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
@@ -50,15 +55,19 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mojo.shaarli.LinkVisibility
 import com.mojo.shaarli.data.ShaarliLink
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -94,6 +103,8 @@ fun LinksScreen(
     onShareLink: (ShaarliLink) -> Unit = {},
     onDeleteLink: (ShaarliLink) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
 
     val hasPrevious = offset > 0
@@ -295,6 +306,9 @@ fun LinksScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     clipboardManager.setText(AnnotatedString(item.url))
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("URL copiée dans le presse-papiers.")
+                                    }
                                 }
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
@@ -321,6 +335,23 @@ fun LinksScreen(
                                             contentDescription = if (item.isPrivate) "Privé" else "Public",
                                             modifier = Modifier.padding(start = 6.dp)
                                         )
+                                        IconButton(
+                                            onClick = {
+                                                openLinkInBrowser(
+                                                    context = context,
+                                                    rawUrl = item.url,
+                                                    scope = scope,
+                                                    snackbarHostState = snackbarHostState
+                                                )
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                contentDescription = "Ouvrir dans le navigateur",
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                         IconButton(
                                             onClick = { onShareLink(item) },
                                             modifier = Modifier.size(36.dp)
@@ -359,7 +390,15 @@ fun LinksScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clickable {
+                                        openLinkInBrowser(
+                                            context = context,
+                                            rawUrl = item.url,
+                                            scope = scope,
+                                            snackbarHostState = snackbarHostState
+                                        )
+                                    }
                                 )
                                 if (item.description.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(4.dp))
@@ -417,6 +456,47 @@ fun LinksScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+private fun openLinkInBrowser(
+    context: Context,
+    rawUrl: String,
+    scope: CoroutineScope,
+    snackbarHostState: SnackbarHostState
+) {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) {
+        scope.launch { snackbarHostState.showSnackbar("URL du lien vide.") }
+        return
+    }
+
+    val normalizedUrl = if (
+        trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        trimmed
+    } else {
+        "https://$trimmed"
+    }
+
+    val uri = Uri.parse(normalizedUrl)
+    val scheme = uri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") {
+        scope.launch { snackbarHostState.showSnackbar("Schéma d'URL non pris en charge.") }
+        return
+    }
+
+    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        scope.launch {
+            snackbarHostState.showSnackbar("Aucun navigateur disponible pour ouvrir ce lien.")
         }
     }
 }
