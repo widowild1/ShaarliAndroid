@@ -47,13 +47,10 @@ android {
         maybeCreate("release").apply {
             val keystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
             if (!keystorePath.isNullOrBlank()) {
-                val ksFile = file(keystorePath)
-                if (ksFile.exists()) {
-                    storeFile = ksFile
-                    storePassword = System.getenv("RELEASE_STORE_PASSWORD")
-                    keyAlias = System.getenv("RELEASE_KEY_ALIAS")
-                    keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
-                }
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("RELEASE_STORE_PASSWORD")
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
             }
         }
     }
