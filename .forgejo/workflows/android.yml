@@ -13,30 +13,22 @@ on:
 jobs:
   build-apk:
     runs-on: native
-
     env:
       ANDROID_HOME: /opt/android-sdk
       ANDROID_SDK_ROOT: /opt/android-sdk
       GRADLE_OPTS: "-Xmx768m -XX:MaxMetaspaceSize=384m -Dorg.gradle.daemon=false"
-    run: |
-          RUN_NUM="${{ forgejo.run_number || github.run_number || '1' }}"
-          gradle assembleDebug \
-            -PappVersionCode="$RUN_NUM" \
-            -PappVersionName="0.1.$RUN_NUM" \
-            --no-daemon --stacktrace
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Build Debug APK
         run: |
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          if [ -x ./gradlew ]; then
-            ./gradlew assembleDebug --no-daemon --stacktrace
-          else
-            gradle assembleDebug --no-daemon --stacktrace
-          fi
+          export PATH="/root/.sdkman/candidates/gradle/current/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          RUN_NUM="${{ forgejo.run_number || github.run_number || '1' }}"
+          gradle assembleDebug \
+            -PappVersionCode="$RUN_NUM" \
+            -PappVersionName="0.1.$RUN_NUM" \
+            --no-daemon --stacktrace
           ls -lh app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK artifact
