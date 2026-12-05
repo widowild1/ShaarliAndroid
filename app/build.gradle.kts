@@ -25,7 +25,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            val releaseConfig = signingConfigs.getByName("release")
+            val releaseConfig = signingConfigs.maybeCreate("release")
             if (releaseConfig.storeFile != null) {
                 signingConfig = releaseConfig
             }
@@ -44,7 +44,7 @@ android {
         compose = true
     }
     signingConfigs {
-        create("release") {
+        maybeCreate("release").apply {
             val keystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
             if (!keystorePath.isNullOrBlank()) {
                 val ksFile = file(keystorePath)
