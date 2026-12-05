@@ -44,13 +44,17 @@ private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = ori
     isPrivate = isPrivate
 )
 
-private fun EditableLink.toDomainLink(originalId: Int = id.toInt()): ShaarliLink = ShaarliLink(
+private fun EditableLink.toDomainLink(
+    originalId: Int = id.toInt(),
+    createdEpoch: Long = System.currentTimeMillis() / 1000L
+): ShaarliLink = ShaarliLink(
     id = originalId,
     url = url,
     title = title,
     description = description,
     tags = tags,
-    isPrivate = isPrivate
+    isPrivate = isPrivate,
+    created = createdEpoch
 )
 
 @Composable
