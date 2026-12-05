@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mojo.shaarli.data.ShaarliLink
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -154,6 +155,23 @@ private fun ShaarliLink.toEditableLink(): EditableLink = EditableLink(
 )
 
 private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = original.copy(
+    url = url,
+    title = title,
+    description = description,
+    tags = tags,
+    isPrivate = isPrivate
+)
+
+fun ShaarliLink.toEditableLink(): EditableLink = EditableLink(
+    id = id.toLong(),
+    url = url,
+    title = title,
+    description = description,
+    tags = tags,
+    isPrivate = isPrivate
+)
+
+fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = original.copy(
     url = url,
     title = title,
     description = description,
