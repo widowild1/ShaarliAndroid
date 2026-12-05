@@ -18,6 +18,12 @@ jobs:
       ANDROID_HOME: /opt/android-sdk
       ANDROID_SDK_ROOT: /opt/android-sdk
       GRADLE_OPTS: "-Xmx768m -XX:MaxMetaspaceSize=384m -Dorg.gradle.daemon=false"
+    run: |
+          RUN_NUM="${{ forgejo.run_number || github.run_number || '1' }}"
+          gradle assembleDebug \
+            -PappVersionCode="$RUN_NUM" \
+            -PappVersionName="0.1.$RUN_NUM" \
+            --no-daemon --stacktrace
 
     steps:
       - name: Checkout repository
