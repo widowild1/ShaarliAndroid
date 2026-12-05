@@ -21,7 +21,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build Debug APK
+      - name: Build Release APK
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -e
           export PATH="/root/.sdkman/candidates/gradle/current/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
@@ -29,22 +34,28 @@ jobs:
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           VERSION_NAME="0.1.$RUN_NUM"
 
-          gradle assembleDebug \
+          KEYSTORE_TMP="/tmp/shaarli-release-${RUN_NUM}.jks"
+          trap 'rm -f "$KEYSTORE_TMP"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_TMP"
+          export RELEASE_KEYSTORE_PATH="$KEYSTORE_TMP"
+
+          gradle assembleRelease \
             -PappVersionCode="$RUN_NUM" \
             -PappVersionName="$VERSION_NAME" \
             --no-daemon --stacktrace
 
-          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
-          APK_OUT="app/build/outputs/apk/debug/shaarli-android-${VERSION_NAME}-${SHORT_SHA}-debug.apk"
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          APK_OUT="app/build/outputs/apk/release/shaarli-android-${VERSION_NAME}-${SHORT_SHA}-release.apk"
           test -s "$APK_SRC"
           cp "$APK_SRC" "$APK_OUT"
           ls -lh "$APK_OUT"
           "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$APK_OUT" | grep -E "package:|versionCode|versionName"
-          echo "APK_OUT=$APK_OUT" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK_OUT"
+          echo "RELEASE_APK_OUT=$APK_OUT" >> "$GITHUB_ENV"
 
-      - name: Upload APK artifact
+      - name: Upload Release APK artifact
         uses: actions/upload-artifact@v3
         with:
-          name: shaarli-android-debug-apk
-          path: ${{ env.APK_OUT }}
+          name: shaarli-android-release-apk
+          path: ${{ env.RELEASE_APK_OUT }}
           if-no-files-found: error
