@@ -18,6 +18,23 @@ import com.mojo.shaarli.data.ShaarliApiClient
 import com.mojo.shaarli.data.ShaarliLink
 import kotlinx.coroutines.launch
 
+private fun ShaarliLink.toEditableLink(): EditableLink = EditableLink(
+    id = id,
+    url = url,
+    title = title,
+    description = description,
+    tags = tags,
+    isPrivate = isPrivate
+)
+
+private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = original.copy(
+    url = url,
+    title = title,
+    description = description,
+    tags = tags,
+    isPrivate = isPrivate
+)
+
 @Composable
 fun ShaarliApp(
     configRepository: ConfigRepository,
@@ -36,8 +53,17 @@ fun ShaarliApp(
 
     var showSettings by remember { mutableStateOf(config.apiSecret.isBlank()) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
+    var editingLink by remember { mutableStateOf<EditableLink?>(null) }
     var draftUrl by remember { mutableStateOf("") }
     var draftTitle by remember { mutableStateOf("") }
+
+    val linkUpdater = remember(config.baseUrl, config.apiSecret) {
+        ShaarliRestLinkUpdater(
+            baseUrl = config.baseUrl,
+            apiSecret = config.apiSecret
+        )
+    }
 
     fun loadLinks(query: String = searchQuery) {
         scope.launch {
@@ -83,7 +109,9 @@ fun ShaarliApp(
             draftTitle = ""
             showAddDialog = true
         },
-        onOpenSettingsDialog = { showSettings = true }
+        onOpenSettingsDialog = { showSettings = true },
+        onOpenAboutDialog = { showAboutDialog = true },
+        onEditLink = { link -> editingLink = link.toEditableLink() }
     )
 
     if (showSettings) {
@@ -121,6 +149,31 @@ fun ShaarliApp(
                     isLoading = false
                 }
             }
+        )
+    }
+
+    editingLink?.let { targetLink ->
+        EditLinkDialog(
+            link = targetLink,
+            updater = linkUpdater,
+            onDismiss = { editingLink = null },
+            onSaved = { savedLink ->
+                links = links.map { existing ->
+                    if (existing.id == savedLink.id) savedLink.toShaarliLink(existing) else existing
+                }
+                editingLink = null
+                scope.launch {
+                    snackbarHostState.showSnackbar("Entrée mise à jour.")
+                }
+            }
+        )
+    }
+
+    if (showAboutDialog) {
+        AboutDialog(
+            baseUrl = config.baseUrl,
+            apiSecret = config.apiSecret,
+            onDismiss = { showAboutDialog = false }
         )
     }
 }
