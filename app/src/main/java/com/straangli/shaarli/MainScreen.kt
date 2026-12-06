@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -35,6 +36,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.straangli.shaarli.data.ShaarliApiClient
 import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.data.ShaarliLink
+import com.straangli.shaarli.ui.CreateLinkScreen
+import com.straangli.shaarli.ui.CreateLinkViewModel
 import com.straangli.shaarli.ui.ShaarliBackupSection
 import com.straangli.shaarli.ui.ShaarliBackupViewModel
 import kotlinx.coroutines.launch
@@ -46,7 +49,8 @@ fun ShaarliMainScreen(
     apiSecret: String,
     initialLinks: List<EditableLink> = emptyList(),
     onAvailableTagsChanged: (List<ShaarliTagItem>) -> Unit = {},
-    backupViewModel: ShaarliBackupViewModel = viewModel()
+    backupViewModel: ShaarliBackupViewModel = viewModel(),
+    createLinkViewModel: CreateLinkViewModel = viewModel()
 ) {
     val coroutineScope = rememberCoroutineScope()
     val config = remember(baseUrl, apiSecret) {
@@ -66,6 +70,7 @@ fun ShaarliMainScreen(
     var availableTags by remember { mutableStateOf<List<ShaarliTagItem>>(emptyList()) }
     var refreshKey by remember { mutableIntStateOf(0) }
     var editingLink by remember { mutableStateOf<EditableLink?>(null) }
+    var showCreateDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
 
@@ -110,6 +115,11 @@ fun ShaarliMainScreen(
                     }
                 }
             )
+        },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { showCreateDialog = true }) {
+                Text("+")
+            }
         }
     ) { innerPadding ->
         LazyColumn(
@@ -126,6 +136,28 @@ fun ShaarliMainScreen(
                 )
             }
         }
+    }
+
+    if (showCreateDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text("Nouveau lien ou note") },
+            text = {
+                CreateLinkScreen(
+                    config = config,
+                    viewModel = createLinkViewModel,
+                    onLinkCreated = {
+                        showCreateDialog = false
+                        refreshLinksAndTags()
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showCreateDialog = false }) {
+                    Text("Fermer")
+                }
+            }
+        )
     }
 
     if (showBackupDialog) {
