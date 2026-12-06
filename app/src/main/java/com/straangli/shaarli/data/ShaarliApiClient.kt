@@ -76,15 +76,23 @@ class ShaarliApiClient {
     ): Result<ShaarliLink> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanBase = config.baseUrl.trim().trimEnd('/')
+            val cleanUrl = link.url.trim()
+            val cleanDescription = link.description.trim()
+
             require(cleanBase.isNotEmpty()) { "URL Shaarli manquante." }
             require(config.apiSecret.isNotEmpty()) { "Clé secrète API manquante." }
-            require(link.url.isNotBlank()) { "L'URL ne peut pas être vide." }
+            require(cleanUrl.isNotEmpty() || cleanDescription.isNotEmpty()) {
+                "Renseignez au moins une URL ou une description."
+            }
+
+            val resolvedUrl = if (cleanUrl.isNotEmpty()) cleanUrl else cleanBase
+            val cleanTitle = link.title.trim().ifEmpty { resolvedUrl }
 
             val token = ShaarliJwt.generateToken(config.apiSecret)
             val payload = JSONObject().apply {
-                put("url", link.url.trim())
-                put("title", link.title.trim().ifEmpty { link.url.trim() })
-                put("description", link.description.trim())
+                put("url", resolvedUrl)
+                put("title", cleanTitle)
+                put("description", cleanDescription)
                 put("tags", JSONArray(link.tags))
                 put("private", link.isPrivate)
             }
