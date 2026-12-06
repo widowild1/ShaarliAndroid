@@ -27,6 +27,13 @@ import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.EditableLink
 import com.straangli.shaarli.ShaarliTagItem
 
+private val ignoredContextTokens = setOf(
+    "http", "https", "www", "com", "org", "net", "io", "dev", "app", "fr", "en",
+    "html", "htm", "php", "asp", "jsp", "index", "page", "article", "post", "blog",
+    "the", "and", "for", "with", "from", "into", "that", "this", "your", "are",
+    "les", "des", "une", "pour", "avec", "dans", "sur", "par", "est", "sont", "qui", "que"
+)
+
 private fun parseNewLinkTags(raw: String): List<String> =
     raw.split(",", " ")
         .map { it.trim().removePrefix("#") }
@@ -57,6 +64,72 @@ private fun applyTagSuggestion(raw: String, selectedTag: String): String {
     }
 }
 
+private fun extractContextKeywords(url: String, title: String): List<String> {
+    val rawSource = buildString {
+        if (url.isNotBlank()) {
+            append(
+                url.lowercase()
+                    .substringAfter("://", url.lowercase())
+                    .substringBefore("?")
+                    .substringBefore("#")
+            )
+            append(" ")
+        }
+        if (title.isNotBlank()) {
+            append(title.lowercase())
+        }
+    }
+
+    if (rawSource.isBlank()) return emptyList()
+
+    return rawSource
+        .split(Regex("""[^a-z0-9àâäéèêëîïôöùûüç_-]+"""))
+        .map { it.trim('-', '_') }
+        .filter { token ->
+            token.length >= 3 &&
+                token !in ignoredContextTokens &&
+                token.any { it.isLetter() }
+        }
+        .distinct()
+}
+
+private fun buildContextualTagSuggestions(
+    url: String,
+    title: String,
+    availableTags: List<ShaarliTagItem>,
+    selectedSet: Set<String>
+): List<ShaarliTagItem> {
+    val keywords = extractContextKeywords(url, title)
+    if (keywords.isEmpty()) return emptyList()
+
+    val normalizedAvailable = availableTags
+        .map { it.copy(name = it.name.trim().removePrefix("#")) }
+        .filter { it.name.isNotEmpty() && it.name.lowercase() !in selectedSet }
+
+    val matchedExisting = normalizedAvailable
+        .filter { tag ->
+            val lower = tag.name.lowercase()
+            keywords.any { kw ->
+                lower == kw || lower.contains(kw) || kw.contains(lower)
+            }
+        }
+        .sortedWith(
+            compareByDescending<ShaarliTagItem> { tag ->
+                val lower = tag.name.lowercase()
+                keywords.count { kw -> lower == kw || lower.contains(kw) || kw.contains(kw) }
+            }
+                .thenByDescending { it.count }
+                .thenBy { it.name.lowercase() }
+        )
+
+    val existingLower = matchedExisting.map { it.name.lowercase() }.toSet()
+    val syntheticFromKeywords = keywords
+        .filter { it !in selectedSet && it !in existingLower }
+        .map { kw -> ShaarliTagItem(name = kw, count = 0) }
+
+    return (matchedExisting + syntheticFromKeywords).take(8)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddLinkDialog(
@@ -74,12 +147,18 @@ fun AddLinkDialog(
     var tagsText by remember { mutableStateOf("") }
     var isPrivate by remember { mutableStateOf(false) }
 
-    val tagSuggestions = remember(tagsText, availableTags) {
+    val tagSuggestions = remember(tagsText, availableTags, url, title) {
+        val selectedSet = parseNewLinkTags(tagsText).map { it.lowercase() }.toSet()
         val activePrefix = extractActiveTagPrefix(tagsText).lowercase()
+
         if (activePrefix.isEmpty()) {
-            emptyList()
+            buildContextualTagSuggestions(
+                url = url,
+                title = title,
+                availableTags = availableTags,
+                selectedSet = selectedSet
+            )
         } else {
-            val selectedSet = parseNewLinkTags(tagsText).map { it.lowercase() }.toSet()
             val candidates = availableTags
                 .map { it.copy(name = it.name.trim().removePrefix("#")) }
                 .filter { it.name.isNotEmpty() && it.name.lowercase() !in selectedSet }
