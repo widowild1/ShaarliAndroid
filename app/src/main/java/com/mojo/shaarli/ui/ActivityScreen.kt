@@ -42,9 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mojo.shaarli.ShaarliActionItem
-import com.mojo.shaarli.ShaarliInstanceInfo
-import com.mojo.shaarli.ShaarliRestApiV1
+import com.straangli.shaarli.ShaarliActionItem
+import com.straangli.shaarli.ShaarliInstanceInfo
+import com.straangli.shaarli.ShaarliRestApiV1
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
