@@ -1,4 +1,4 @@
-com.straangli.shaarlipackage com.straangli.shaarli
+package com.straangli.shaarli
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
