@@ -34,9 +34,11 @@ data class NewShaarliLink(
 
 class ShaarliApiClient {
 
-    private val requestMutex = Mutex()
-    private val jwtMutex = Mutex()
-    private var lastIssuedEpochSeconds: Long = 0L
+    companion object {
+        private val requestMutex = Mutex()
+        private val jwtMutex = Mutex()
+        private var lastIssuedEpochSeconds: Long = 0L
+    }
 
     private suspend fun nextFreshToken(apiSecret: String): String = jwtMutex.withLock {
         val now = System.currentTimeMillis() / 1000L
