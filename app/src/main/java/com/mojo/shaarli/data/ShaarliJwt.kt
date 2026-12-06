@@ -1,4 +1,4 @@
-package com.mojo.shaarli.data
+package com.straangli.shaarli.data
 
 import java.nio.charset.StandardCharsets
 import java.util.Base64
