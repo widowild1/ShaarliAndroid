@@ -416,7 +416,7 @@ class ShaarliRestApiV1(
         return list
     }
 
-    private fun requestJson(
+    private suspend fun requestJson(
         method: String,
         pathWithQuery: String,
         jsonPayload: String? = null
@@ -425,49 +425,43 @@ class ShaarliRestApiV1(
         require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
         require(apiSecret.isNotBlank()) { "Clé secrète API manquante" }
 
-        val jwt = ShaarliJwtSigner.createHs512Token(apiSecret)
         val endpoint = URL("$cleanBase$pathWithQuery")
-        val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 15_000
-            readTimeout = 15_000
-            setRequestProperty("Authorization", "Bearer $jwt")
-            setRequestProperty("Accept", "application/json")
-            if (jsonPayload != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            }
-        }
 
-        try {
-            if (jsonPayload != null) {
-                OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
-                    writer.write(jsonPayload)
-                    writer.flush()
-                }
-            }
-
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.let { input ->
-                BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-            }.orEmpty()
-
-            if (code !in 200..299) {
-                val snippet = extractCompactErrorSnippet(body)
-                error(
-                    if (snippet.isNotBlank()) {
-                        "Erreur HTTP $code ($method) : $snippet"
-                    } else {
-                        "Erreur HTTP $code ($method)"
+        return ShaarliJwtGate.runWithSingle401Retry(
+            apiSecret = apiSecret,
+            sendOnce = { jwt ->
+                val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+                    requestMethod = method
+                    connectTimeout = 15_000
+                    readTimeout = 15_000
+                    setRequestProperty("Authorization", "Bearer $jwt")
+                    setRequestProperty("Accept", "application/json")
+                    if (jsonPayload != null) {
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     }
-                )
-            }
+                }
 
-            return body
-        } finally {
-            connection.disconnect()
-        }
+                try {
+                    if (jsonPayload != null) {
+                        OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
+                            writer.write(jsonPayload)
+                            writer.flush()
+                        }
+                    }
+
+                    val code = connection.responseCode
+                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                    val body = stream?.let { input ->
+                        BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
+                    }.orEmpty()
+                    code to body
+                } finally {
+                    connection.disconnect()
+                }
+            },
+            onSuccessBody = { body -> body }
+        )
     }
 
     private fun extractCompactErrorSnippet(rawBody: String, maxLength: Int = 160): String {
