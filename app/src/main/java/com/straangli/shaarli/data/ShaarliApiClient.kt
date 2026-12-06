@@ -1,6 +1,9 @@
 package com.straangli.shaarli.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,6 +34,45 @@ data class NewShaarliLink(
 
 class ShaarliApiClient {
 
+    private val requestMutex = Mutex()
+    private val jwtMutex = Mutex()
+    private var lastIssuedEpochSeconds: Long = 0L
+
+    private suspend fun nextFreshToken(apiSecret: String): String = jwtMutex.withLock {
+        val now = System.currentTimeMillis() / 1000L
+        val iat = if (now <= lastIssuedEpochSeconds) {
+            lastIssuedEpochSeconds + 1L
+        } else {
+            now
+        }
+        lastIssuedEpochSeconds = iat
+        ShaarliJwt.generateToken(apiSecret = apiSecret, epochSeconds = iat)
+    }
+
+    private suspend fun <T> executeRequestWithSingle401Retry(
+        apiSecret: String,
+        sendOnce: (token: String) -> Pair<Int, String>,
+        onSuccessBody: (body: String) -> T
+    ): T = requestMutex.withLock {
+        val firstToken = nextFreshToken(apiSecret)
+        val (firstCode, firstBody) = sendOnce(firstToken)
+        if (firstCode in 200..299) {
+            return@withLock onSuccessBody(firstBody)
+        }
+
+        if (firstCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+            delay(250L)
+            val retryToken = nextFreshToken(apiSecret)
+            val (retryCode, retryBody) = sendOnce(retryToken)
+            if (retryCode in 200..299) {
+                return@withLock onSuccessBody(retryBody)
+            }
+            error("Erreur HTTP $retryCode : $retryBody")
+        }
+
+        error("Erreur HTTP $firstCode : $firstBody")
+    }
+
     suspend fun fetchLinks(
         config: ShaarliConfig,
         query: String = "",
@@ -41,7 +83,6 @@ class ShaarliApiClient {
             require(cleanBase.isNotEmpty()) { "URL Shaarli manquante." }
             require(config.apiSecret.isNotEmpty()) { "Clé secrète API manquante." }
 
-            val token = ShaarliJwt.generateToken(config.apiSecret)
             val encodedSearch = URLEncoder.encode(query.trim(), "UTF-8")
             val endpoint = if (query.isBlank()) {
                 "$cleanBase/api/v1/links?limit=$limit"
@@ -49,24 +90,29 @@ class ShaarliApiClient {
                 "$cleanBase/api/v1/links?limit=$limit&searchterm=$encodedSearch"
             }
 
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("Authorization", "Bearer $token")
-                setRequestProperty("Accept", "application/json")
-                connectTimeout = 12_000
-                readTimeout = 15_000
-            }
-
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = BufferedReader(InputStreamReader(stream)).use { it.readText() }
-            conn.disconnect()
-
-            if (code !in 200..299) {
-                error("Erreur HTTP $code : $body")
-            }
-
-            parseLinks(body)
+            executeRequestWithSingle401Retry(
+                apiSecret = config.apiSecret,
+                sendOnce = { token ->
+                    val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("Authorization", "Bearer $token")
+                        setRequestProperty("Accept", "application/json")
+                        connectTimeout = 12_000
+                        readTimeout = 15_000
+                    }
+                    try {
+                        val code = conn.responseCode
+                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                        val body = stream?.let {
+                            BufferedReader(InputStreamReader(it)).use { reader -> reader.readText() }
+                        }.orEmpty()
+                        code to body
+                    } finally {
+                        conn.disconnect()
+                    }
+                },
+                onSuccessBody = { body -> parseLinks(body) }
+            )
         }
     }
 
@@ -103,40 +149,45 @@ class ShaarliApiClient {
                 }
             }
 
-            val token = ShaarliJwt.generateToken(config.apiSecret)
             val payload = JSONObject().apply {
                 put("url", resolvedUrl)
                 put("title", resolvedTitle)
                 put("description", cleanDescription)
                 put("tags", JSONArray(resolvedTags))
                 put("private", link.isPrivate)
-            }
+            }.toString()
 
-            val conn = (URL("$cleanBase/api/v1/links").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                setRequestProperty("Authorization", "Bearer $token")
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("Accept", "application/json")
-                connectTimeout = 12_000
-                readTimeout = 15_000
-            }
+            val endpoint = "$cleanBase/api/v1/links"
 
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(payload.toString())
-                writer.flush()
-            }
-
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = BufferedReader(InputStreamReader(stream)).use { it.readText() }
-            conn.disconnect()
-
-            if (code !in 200..299) {
-                error("Erreur HTTP $code : $body")
-            }
-
-            parseSingleLink(JSONObject(body))
+            executeRequestWithSingle401Retry(
+                apiSecret = config.apiSecret,
+                sendOnce = { token ->
+                    val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        setRequestProperty("Authorization", "Bearer $token")
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        setRequestProperty("Accept", "application/json")
+                        connectTimeout = 12_000
+                        readTimeout = 15_000
+                    }
+                    try {
+                        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                            writer.write(payload)
+                            writer.flush()
+                        }
+                        val code = conn.responseCode
+                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                        val body = stream?.let {
+                            BufferedReader(InputStreamReader(it)).use { reader -> reader.readText() }
+                        }.orEmpty()
+                        code to body
+                    } finally {
+                        conn.disconnect()
+                    }
+                },
+                onSuccessBody = { body -> parseSingleLink(JSONObject(body)) }
+            )
         }
     }
 
