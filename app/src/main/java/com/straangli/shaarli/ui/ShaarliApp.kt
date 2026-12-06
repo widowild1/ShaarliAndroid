@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.straangli.shaarli.AboutDialog
 import com.straangli.shaarli.EditableLink
 import com.straangli.shaarli.EditLinkDialog
@@ -62,7 +63,8 @@ private fun EditableLink.toDomainLink(
 fun ShaarliApp(
     configRepository: ConfigRepository,
     incomingShare: SharedPayload?,
-    onConsumeShare: () -> Unit
+    onConsumeShare: () -> Unit,
+    backupViewModel: ShaarliBackupViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val legacyApiClient = remember { ShaarliApiClient() }
@@ -85,6 +87,7 @@ fun ShaarliApp(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     var showSettings by remember { mutableStateOf(config.apiSecret.isBlank()) }
+    var showBackupDialog by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var isCreatingLink by remember { mutableStateOf(false) }
     var addLinkError by remember { mutableStateOf<String?>(null) }
@@ -315,6 +318,10 @@ fun ShaarliApp(
                 },
                 onOpenTagsScreen = { currentScreen = "tags" },
                 onOpenActivityScreen = { currentScreen = "activity" },
+                onOpenBackupDialog = {
+                    backupViewModel.clearMessage()
+                    showBackupDialog = true
+                },
                 onOpenAddDialog = {
                     draftUrl = ""
                     draftTitle = ""
@@ -351,6 +358,36 @@ fun ShaarliApp(
                 }
             )
         }
+    }
+
+    if (showBackupDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                backupViewModel.clearMessage()
+                showBackupDialog = false
+            },
+            title = { Text("Export / Import") },
+            text = {
+                ShaarliBackupSection(
+                    config = config,
+                    viewModel = backupViewModel,
+                    onRefreshLinks = {
+                        refreshTags()
+                        loadLinks(pageOffset = offset)
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        backupViewModel.clearMessage()
+                        showBackupDialog = false
+                    }
+                ) {
+                    Text("Fermer")
+                }
+            }
+        )
     }
 
     if (showSettings) {
