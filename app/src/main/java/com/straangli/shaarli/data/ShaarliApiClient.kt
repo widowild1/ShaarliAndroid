@@ -140,6 +140,54 @@ class ShaarliApiClient {
         }
     }
 
+    suspend fun exportLinksJson(
+        config: ShaarliConfig,
+        limit: Int = 500
+    ): Result<String> {
+        return fetchLinks(config = config, query = "", limit = limit).map { links ->
+            ShaarliBackup.exportToJson(links)
+        }
+    }
+
+    suspend fun exportLinksHtml(
+        config: ShaarliConfig,
+        limit: Int = 500
+    ): Result<String> {
+        return fetchLinks(config = config, query = "", limit = limit).map { links ->
+            ShaarliBackup.exportToNetscapeHtml(links)
+        }
+    }
+
+    suspend fun importLinksJson(
+        config: ShaarliConfig,
+        jsonText: String,
+        skipExistingSameUrlAndDescription: Boolean = true
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val toImport = ShaarliBackup.parseImportJson(jsonText)
+            val existingKeys: MutableSet<String> = if (skipExistingSameUrlAndDescription) {
+                fetchLinks(config = config, query = "", limit = 500)
+                    .getOrDefault(emptyList())
+                    .map { "${it.url.trim()}|${it.description.trim()}" }
+                    .toHashSet()
+            } else {
+                mutableSetOf()
+            }
+
+            var importedCount = 0
+            for (item in toImport) {
+                val key = "${item.url.trim()}|${item.description.trim()}"
+                if (skipExistingSameUrlAndDescription && key in existingKeys) {
+                    continue
+                }
+                val created = createLink(config = config, link = item).getOrThrow()
+                existingKeys.add("${created.url.trim()}|${created.description.trim()}")
+                importedCount++
+            }
+            importedCount
+        }
+    }
+
     private fun buildDefaultNoteTitle(description: String, maxLength: Int = 60): String {
         val firstLine = description.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
         if (firstLine.isEmpty()) return "Note"
@@ -175,43 +223,5 @@ class ShaarliApiClient {
             isPrivate = obj.optBoolean("private", false),
             created = obj.optString("created", "")
         )
-    }
-}
-suspend fun exportLinksJson(
-    config: ShaarliConfig,
-    limit: Int = 500
-): Result<String> {
-    return fetchLinks(config = config, query = "", limit = limit).map { links ->
-        ShaarliBackup.exportToJson(links)
-    }
-}
-
-suspend fun importLinksJson(
-    config: ShaarliConfig,
-    jsonText: String,
-    skipExistingSameUrlAndDescription: Boolean = true
-): Result<Int> = withContext(Dispatchers.IO) {
-    runCatching {
-        val toImport = ShaarliBackup.parseImportJson(jsonText)
-        val existingKeys = if (skipExistingSameUrlAndDescription) {
-            fetchLinks(config = config, query = "", limit = 500)
-                .getOrDefault(emptyList())
-                .map { "${it.url.trim()}|${it.description.trim()}" }
-                .toHashSet()
-        } else {
-            emptySet()
-        }
-
-        var importedCount = 0
-        for (item in toImport) {
-            val key = "${item.url.trim()}|${item.description.trim()}"
-            if (skipExistingSameUrlAndDescription && key in existingKeys) {
-                continue
-            }
-            val created = createLink(config = config, link = item).getOrThrow()
-            existingKeys.add("${created.url.trim()}|${created.description.trim()}")
-            importedCount++
-        }
-        importedCount
     }
 }
