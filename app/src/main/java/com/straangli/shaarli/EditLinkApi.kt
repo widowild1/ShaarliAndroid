@@ -55,17 +55,34 @@ object ShaarliJwtSigner {
 }
 
 internal object ShaarliJwtGate {
+    private const val MAX_FUTURE_SKEW_SECONDS = 1L
     private val requestMutex = Mutex()
     private val jwtMutex = Mutex()
     private var lastIssuedEpochSeconds: Long = 0L
 
     internal suspend fun nextToken(apiSecret: String): String = jwtMutex.withLock {
-        val now = System.currentTimeMillis() / 1000L
-        val iat = if (now <= lastIssuedEpochSeconds) {
+        var now = System.currentTimeMillis() / 1000L
+        var iat = if (now <= lastIssuedEpochSeconds) {
             lastIssuedEpochSeconds + 1L
         } else {
             now
         }
+
+        val maxAllowedIat = now + MAX_FUTURE_SKEW_SECONDS
+        if (iat > maxAllowedIat) {
+            val waitMs = ((iat - maxAllowedIat) * 1000L).coerceIn(50L, 1_500L)
+            delay(waitMs)
+            now = System.currentTimeMillis() / 1000L
+            iat = if (now <= lastIssuedEpochSeconds) {
+                lastIssuedEpochSeconds + 1L
+            } else {
+                now
+            }
+            if (iat > now + MAX_FUTURE_SKEW_SECONDS) {
+                iat = now + MAX_FUTURE_SKEW_SECONDS
+            }
+        }
+
         lastIssuedEpochSeconds = iat
         ShaarliJwtSigner.createHs512Token(apiSecret = apiSecret, nowEpochSeconds = iat)
     }
