@@ -52,7 +52,7 @@ object ShaarliBackup {
         )
         val hrefRegex = Regex("""\bHREF\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
         val tagsRegex = Regex("""\bTAGS\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
-        val privateRegex = Regex("""\bPRIVATE\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", Regex.IGNORE_CASE)
+        val privateRegex = Regex("""\bPRIVATE\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", RegexOption.IGNORE_CASE)
         val ddRegex = Regex("""^\s*<DD\b[^>]*>(.*)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
         val imported = mutableListOf<NewShaarliLink>()
