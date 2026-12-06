@@ -1,8 +1,6 @@
 package com.straangli.shaarli.data
 
 import android.util.Base64
-import okhttp3.Interceptor
-import okhttp3.Response
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
