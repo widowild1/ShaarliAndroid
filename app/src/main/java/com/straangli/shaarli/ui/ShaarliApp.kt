@@ -87,8 +87,6 @@ fun ShaarliApp(
 
     var showSettings by remember { mutableStateOf(config.apiSecret.isBlank()) }
     var showAddDialog by remember { mutableStateOf(false) }
-    var isCreatingLink by remember { mutableStateOf(false) }
-    var addLinkError by remember { mutableStateOf<String?>(null) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var editingLink by remember { mutableStateOf<EditableLink?>(null) }
     var deletingLink by remember { mutableStateOf<ShaarliLink?>(null) }
@@ -197,7 +195,6 @@ fun ShaarliApp(
             currentScreen = "links"
             draftUrl = incomingShare.url
             draftTitle = incomingShare.title
-            addLinkError = null
             refreshTags()
             showAddDialog = true
             onConsumeShare()
@@ -319,7 +316,6 @@ fun ShaarliApp(
                 onOpenAddDialog = {
                     draftUrl = ""
                     draftTitle = ""
-                    addLinkError = null
                     if (availableTags.isEmpty()) {
                         refreshTags()
                     }
@@ -372,33 +368,18 @@ fun ShaarliApp(
 
     if (showAddDialog) {
         AddLinkDialog(
+            api = restApi,
+            availableTags = availableTags,
             initialUrl = draftUrl,
             initialTitle = draftTitle,
-            availableTags = availableTags,
-            isSubmitting = isCreatingLink,
-            errorMessage = addLinkError,
-            onDismiss = {
-                if (!isCreatingLink) {
-                    addLinkError = null
-                    showAddDialog = false
-                }
-            },
-            onSubmit = { newEditableLink ->
+            onDismiss = { showAddDialog = false },
+            onCreated = { created ->
+                val createdId = created.id.toInt().takeIf { it != 0 } ?: (links.size + 1)
+                links = listOf(created.toDomainLink(createdId)) + links
+                showAddDialog = false
+                refreshTags()
                 scope.launch {
-                    isCreatingLink = true
-                    addLinkError = null
-                    restApi.createLink(newEditableLink)
-                        .onSuccess { created ->
-                            val createdId = created.id.toInt().takeIf { it != 0 } ?: (links.size + 1)
-                            links = listOf(created.toDomainLink(createdId)) + links
-                            showAddDialog = false
-                            refreshTags()
-                            snackbarHostState.showSnackbar("Lien ajouté à Shaarli.")
-                        }
-                        .onFailure { err ->
-                            addLinkError = err.message ?: "Échec de la création"
-                        }
-                    isCreatingLink = false
+                    snackbarHostState.showSnackbar("Lien ajouté à Shaarli.")
                 }
             }
         )
