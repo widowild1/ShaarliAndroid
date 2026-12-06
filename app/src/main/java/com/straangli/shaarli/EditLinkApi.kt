@@ -55,7 +55,7 @@ object ShaarliJwtSigner {
 }
 
 internal object ShaarliJwtGate {
-    private const val MAX_FUTURE_SKEW_SECONDS = 1L
+    private const val MAX_FUTURE_SKEW_SECONDS = 0L
     private val requestMutex = Mutex()
     private val jwtMutex = Mutex()
     private var lastIssuedEpochSeconds: Long = 0L
