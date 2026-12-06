@@ -17,7 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,7 +36,8 @@ import com.straangli.shaarli.data.ShaarliLink
 fun ShaarliMainScreen(
     baseUrl: String,
     apiSecret: String,
-    initialLinks: List<EditableLink> = emptyList()
+    initialLinks: List<EditableLink> = emptyList(),
+    onAvailableTagsChanged: (List<ShaarliTagItem>) -> Unit = {}
 ) {
     val updater = remember(baseUrl, apiSecret) {
         ShaarliRestLinkUpdater(baseUrl = baseUrl, apiSecret = apiSecret)
@@ -43,14 +46,34 @@ fun ShaarliMainScreen(
         mutableStateListOf<EditableLink>().apply { addAll(initialLinks) }
     }
 
+    var availableTags by remember { mutableStateOf<List<ShaarliTagItem>>(emptyList()) }
+    var refreshKey by remember { mutableIntStateOf(0) }
     var editingLink by remember { mutableStateOf<EditableLink?>(null) }
     var showAboutDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(baseUrl, apiSecret, refreshKey) {
+        if (baseUrl.isNotBlank() && apiSecret.isNotBlank()) {
+            ShaarliRestApiV1.fetchTags(
+                baseUrl = baseUrl,
+                apiSecret = apiSecret
+            ).onSuccess { fetchedTags ->
+                availableTags = fetchedTags
+                onAvailableTagsChanged(fetchedTags)
+            }
+        } else {
+            availableTags = emptyList()
+            onAvailableTagsChanged(emptyList())
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("ShaarliAndroid") },
                 actions = {
+                    TextButton(onClick = { refreshKey++ }) {
+                        Text("Tags")
+                    }
                     TextButton(onClick = { showAboutDialog = true }) {
                         Text("À propos")
                     }
