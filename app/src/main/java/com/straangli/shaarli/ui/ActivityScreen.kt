@@ -59,6 +59,7 @@ fun ActivityScreen(
     val pageSize = 30
     var instanceInfo by remember { mutableStateOf<ShaarliInstanceInfo?>(null) }
     var actions by remember { mutableStateOf<List<ShaarliActionItem>>(emptyList()) }
+    var actionsUnsupported by remember { mutableStateOf(false) }
     var offset by remember { mutableIntStateOf(0) }
     var hasMoreActions by remember { mutableStateOf(false) }
 
@@ -78,22 +79,35 @@ fun ActivityScreen(
                     errorMessage = err.message ?: "Erreur lors de la lecture de /info"
                 }
 
-            api.fetchActions(offset = 0, limit = pageSize)
-                .onSuccess { fetched ->
-                    actions = fetched
-                    hasMoreActions = fetched.size >= pageSize
-                }
-                .onFailure { err ->
-                    val msg = err.message ?: "Erreur lors de la lecture de /actions"
-                    errorMessage = if (errorMessage != null) "$errorMessage — $msg" else msg
-                }
+            if (!actionsUnsupported) {
+                api.fetchActions(offset = 0, limit = pageSize)
+                    .onSuccess { fetched ->
+                        actions = fetched
+                        hasMoreActions = fetched.size >= pageSize
+                    }
+                    .onFailure { err ->
+                        val msg = err.message.orEmpty()
+                        if (msg.contains("404")) {
+                            actionsUnsupported = true
+                            actions = emptyList()
+                            hasMoreActions = false
+                        } else {
+                            val displayMsg = msg.ifBlank { "Erreur lors de la lecture de /actions" }
+                            errorMessage = if (errorMessage != null) {
+                                "$errorMessage — $displayMsg"
+                            } else {
+                                displayMsg
+                            }
+                        }
+                    }
+            }
 
             isLoading = false
         }
     }
 
     fun loadMoreActions() {
-        if (isLoadingMore || !hasMoreActions) return
+        if (isLoadingMore || !hasMoreActions || actionsUnsupported) return
         scope.launch {
             isLoadingMore = true
             val nextOffset = offset + pageSize
@@ -104,7 +118,13 @@ fun ActivityScreen(
                     hasMoreActions = fetched.size >= pageSize
                 }
                 .onFailure { err ->
-                    snackbarHostState.showSnackbar("Échec chargement suite : ${err.message}")
+                    val msg = err.message.orEmpty()
+                    if (msg.contains("404")) {
+                        actionsUnsupported = true
+                        hasMoreActions = false
+                    } else {
+                        snackbarHostState.showSnackbar("Échec chargement suite : ${err.message}")
+                    }
                 }
             isLoadingMore = false
         }
@@ -173,18 +193,33 @@ fun ActivityScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "${actions.size} entrée(s)",
+                    text = if (actionsUnsupported) {
+                        "Non disponible"
+                    } else {
+                        "${actions.size} entrée(s)"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            if (isLoading && actions.isEmpty()) {
+            if (isLoading && actions.isEmpty() && !actionsUnsupported) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize()
                 ) {
                     CircularProgressIndicator()
+                }
+            } else if (actionsUnsupported) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Text(
+                        text = "Le journal d'actions n'est pas exposé par l'API v1 de cette instance Shaarli.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             } else if (actions.isEmpty()) {
                 Box(
