@@ -66,7 +66,7 @@ class ShaarliBackupViewModel(
                 .onSuccess { count ->
                     _uiState.value = BackupUiState(
                         isBusy = false,
-                        statusMessage = "$count entrée(s) importée(s)."
+                        statusMessage = "$count entrée(s) JSON importée(s)."
                     )
                     onImported()
                 }
@@ -74,6 +74,26 @@ class ShaarliBackupViewModel(
                     _uiState.value = BackupUiState(
                         isBusy = false,
                         statusMessage = "Import JSON échoué : ${err.message}"
+                    )
+                }
+        }
+    }
+
+    fun importHtml(config: ShaarliConfig, htmlText: String, onImported: () -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.value = BackupUiState(isBusy = true, statusMessage = null)
+            apiClient.importLinksHtml(config, htmlText)
+                .onSuccess { count ->
+                    _uiState.value = BackupUiState(
+                        isBusy = false,
+                        statusMessage = "$count entrée(s) HTML importée(s)."
+                    )
+                    onImported()
+                }
+                .onFailure { err ->
+                    _uiState.value = BackupUiState(
+                        isBusy = false,
+                        statusMessage = "Import HTML échoué : ${err.message}"
                     )
                 }
         }
