@@ -1,4 +1,4 @@
-package com.mojo.shaarli.ui
+package com.straangli.shaarli.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
