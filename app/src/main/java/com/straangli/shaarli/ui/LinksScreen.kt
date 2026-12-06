@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
@@ -100,6 +101,7 @@ fun LinksScreen(
     onRefresh: () -> Unit,
     onOpenTagsScreen: () -> Unit = {},
     onOpenActivityScreen: () -> Unit = {},
+    onOpenBackupDialog: () -> Unit = {},
     onOpenAddDialog: () -> Unit,
     onOpenSettingsDialog: () -> Unit,
     onOpenAboutDialog: () -> Unit = {},
@@ -157,6 +159,12 @@ fun LinksScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenBackupDialog) {
+                        Icon(
+                            imageVector = Icons.Default.ImportExport,
+                            contentDescription = "Export / Import"
+                        )
+                    }
                     IconButton(onClick = onOpenActivityScreen) {
                         Icon(
                             imageVector = Icons.Default.History,
