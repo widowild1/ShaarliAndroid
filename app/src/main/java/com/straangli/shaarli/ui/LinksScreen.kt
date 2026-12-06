@@ -52,9 +52,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.LinkVisibility
+import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.data.ShaarliLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -74,6 +77,7 @@ import kotlinx.coroutines.launch
 fun LinksScreen(
     instanceLabel: String,
     links: List<ShaarliLink>,
+    availableTags: List<ShaarliTagItem> = emptyList(),
     searchQuery: String,
     selectedVisibility: LinkVisibility = LinkVisibility.ALL,
     selectedTags: List<String> = emptyList(),
@@ -106,6 +110,28 @@ fun LinksScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
+
+    val tagSuggestions = remember(tagFilterInput, availableTags, selectedTags) {
+        val query = tagFilterInput.trim().removePrefix("#").lowercase()
+        if (query.isEmpty()) {
+            emptyList()
+        } else {
+            val selectedSet = selectedTags.map { it.trim().removePrefix("#").lowercase() }.toSet()
+            val candidates = availableTags
+                .map { it.copy(name = it.name.trim().removePrefix("#")) }
+                .filter { it.name.isNotEmpty() && it.name.lowercase() !in selectedSet }
+
+            val startsWith = candidates
+                .filter { it.name.lowercase().startsWith(query) }
+                .sortedWith(compareByDescending<ShaarliTagItem> { it.count }.thenBy { it.name.lowercase() })
+
+            val contains = candidates
+                .filter { !it.name.lowercase().startsWith(query) && it.name.lowercase().contains(query) }
+                .sortedWith(compareByDescending<ShaarliTagItem> { it.count }.thenBy { it.name.lowercase() })
+
+            (startsWith + contains).take(8)
+        }
+    }
 
     val hasPrevious = offset > 0
     val hasNext = if (totalCount != null) {
@@ -239,6 +265,31 @@ fun LinksScreen(
                     onClick = { onAddTagFilter(tagFilterInput) }
                 ) {
                     Text("Ajouter")
+                }
+            }
+
+            if (tagSuggestions.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                ) {
+                    tagSuggestions.forEach { tag ->
+                        SuggestionChip(
+                            onClick = {
+                                onAddTagFilter(tag.name)
+                                onTagFilterInputChange("")
+                            },
+                            label = {
+                                Text(
+                                    if (tag.count > 0) "#${tag.name} (${tag.count})"
+                                    else "#${tag.name}"
+                                )
+                            }
+                        )
+                    }
                 }
             }
 
