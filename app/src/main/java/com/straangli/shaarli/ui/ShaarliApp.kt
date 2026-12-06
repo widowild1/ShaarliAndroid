@@ -21,6 +21,7 @@ import com.straangli.shaarli.EditLinkDialog
 import com.straangli.shaarli.LinkVisibility
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.ShaarliRestLinkUpdater
+import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.SharedPayload
 import com.straangli.shaarli.data.ConfigRepository
 import com.straangli.shaarli.data.ShaarliApiClient
@@ -71,6 +72,7 @@ fun ShaarliApp(
     var currentScreen by remember { mutableStateOf("links") }
     var config by remember { mutableStateOf(configRepository.loadConfig()) }
     var links by remember { mutableStateOf<List<ShaarliLink>>(emptyList()) }
+    var availableTags by remember { mutableStateOf<List<ShaarliTagItem>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedVisibility by remember { mutableStateOf(LinkVisibility.ALL) }
     var selectedTags by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -105,6 +107,18 @@ fun ShaarliApp(
             baseUrl = config.baseUrl,
             apiSecret = config.apiSecret
         )
+    }
+
+    fun refreshTags() {
+        if (config.baseUrl.isBlank() || config.apiSecret.isBlank()) {
+            availableTags = emptyList()
+            return
+        }
+        scope.launch {
+            restApi.fetchTags().onSuccess { fetchedTags ->
+                availableTags = fetchedTags
+            }
+        }
     }
 
     fun loadLinks(
@@ -165,12 +179,15 @@ fun ShaarliApp(
     LaunchedEffect(config.baseUrl, config.apiSecret) {
         if (config.apiSecret.isNotBlank()) {
             offset = 0
+            refreshTags()
             loadLinks(
                 query = searchQuery,
                 visibility = selectedVisibility,
                 tags = selectedTags,
                 pageOffset = 0
             )
+        } else {
+            availableTags = emptyList()
         }
     }
 
@@ -180,6 +197,7 @@ fun ShaarliApp(
             draftUrl = incomingShare.url
             draftTitle = incomingShare.title
             addLinkError = null
+            refreshTags()
             showAddDialog = true
             onConsumeShare()
         }
@@ -189,7 +207,10 @@ fun ShaarliApp(
         "tags" -> {
             TagsScreen(
                 api = restApi,
-                onBack = { currentScreen = "links" },
+                onBack = {
+                    refreshTags()
+                    currentScreen = "links"
+                },
                 onFilterLinksByTag = { tagName ->
                     val cleanTag = tagName.trim().removePrefix("#")
                     val updatedTags = if (
@@ -223,6 +244,7 @@ fun ShaarliApp(
             LinksScreen(
                 instanceLabel = config.baseUrl,
                 links = links,
+                availableTags = availableTags,
                 searchQuery = searchQuery,
                 selectedVisibility = selectedVisibility,
                 selectedTags = selectedTags,
@@ -287,18 +309,29 @@ fun ShaarliApp(
                     offset = nextOffset
                     loadLinks(pageOffset = nextOffset)
                 },
-                onRefresh = { loadLinks(pageOffset = offset) },
+                onRefresh = {
+                    refreshTags()
+                    loadLinks(pageOffset = offset)
+                },
                 onOpenTagsScreen = { currentScreen = "tags" },
                 onOpenActivityScreen = { currentScreen = "activity" },
                 onOpenAddDialog = {
                     draftUrl = ""
                     draftTitle = ""
                     addLinkError = null
+                    if (availableTags.isEmpty()) {
+                        refreshTags()
+                    }
                     showAddDialog = true
                 },
                 onOpenSettingsDialog = { showSettings = true },
                 onOpenAboutDialog = { showAboutDialog = true },
-                onEditLink = { link -> editingLink = link.toEditableLink() },
+                onEditLink = { link ->
+                    if (availableTags.isEmpty()) {
+                        refreshTags()
+                    }
+                    editingLink = link.toEditableLink()
+                },
                 onShareLink = { link ->
                     val shareText = if (link.title.isNotBlank()) "${link.title} - ${link.url}" else link.url
                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -340,6 +373,7 @@ fun ShaarliApp(
         AddLinkDialog(
             initialUrl = draftUrl,
             initialTitle = draftTitle,
+            availableTags = availableTags,
             isSubmitting = isCreatingLink,
             errorMessage = addLinkError,
             onDismiss = {
@@ -357,6 +391,7 @@ fun ShaarliApp(
                             val createdId = created.id.toInt().takeIf { it != 0 } ?: (links.size + 1)
                             links = listOf(created.toDomainLink(createdId)) + links
                             showAddDialog = false
+                            refreshTags()
                             snackbarHostState.showSnackbar("Lien ajouté à Shaarli.")
                         }
                         .onFailure { err ->
@@ -372,12 +407,14 @@ fun ShaarliApp(
         EditLinkDialog(
             link = targetLink,
             updater = linkUpdater,
+            availableTags = availableTags,
             onDismiss = { editingLink = null },
             onSaved = { savedLink ->
                 links = links.map { existing ->
                     if (existing.id.toLong() == savedLink.id) savedLink.toShaarliLink(existing) else existing
                 }
                 editingLink = null
+                refreshTags()
                 scope.launch {
                     snackbarHostState.showSnackbar("Entrée mise à jour.")
                 }
