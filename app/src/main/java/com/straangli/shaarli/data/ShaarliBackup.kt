@@ -117,12 +117,11 @@ object ShaarliBackup {
             val isPrivate = obj.optBoolean("private", false)
 
             val tagsArray = obj.optJSONArray("tags") ?: JSONArray()
-            val tags = buildList {
-                for (t in 0 until tagsArray.length()) {
-                    val tag = tagsArray.optString(t, "").trim()
-                    if (tag.isNotEmpty() && none { it.equals(tag, ignoreCase = true) }) {
-                        add(tag)
-                    }
+            val tags = mutableListOf<String>()
+            for (t in 0 until tagsArray.length()) {
+                val tag = tagsArray.optString(t, "").trim()
+                if (tag.isNotEmpty() && tags.none { it.equals(tag, ignoreCase = true) }) {
+                    tags.add(tag)
                 }
             }
 
