@@ -1,556 +1,240 @@
-package com.straangli.shaarli.ui
+package com.straangli.shaarli
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
-import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.straangli.shaarli.LinkVisibility
-import com.straangli.shaarli.ShaarliTagItem
-import com.straangli.shaarli.data.ShaarliLink
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun LinksScreen(
-    instanceLabel: String,
-    links: List<ShaarliLink>,
-    availableTags: List<ShaarliTagItem> = emptyList(),
-    searchQuery: String,
-    selectedVisibility: LinkVisibility = LinkVisibility.ALL,
-    selectedTags: List<String> = emptyList(),
-    tagFilterInput: String = "",
-    offset: Int = 0,
-    limit: Int = 20,
-    totalCount: Int? = null,
-    isLoading: Boolean,
-    errorMessage: String?,
-    snackbarHostState: SnackbarHostState,
-    onSearchQueryChange: (String) -> Unit,
-    onSearchSubmit: () -> Unit,
-    onVisibilityChange: (LinkVisibility) -> Unit = {},
-    onTagFilterInputChange: (String) -> Unit = {},
-    onAddTagFilter: (String) -> Unit = {},
-    onRemoveTagFilter: (String) -> Unit = {},
-    onClearAllFilters: () -> Unit = {},
-    onPreviousPage: () -> Unit = {},
-    onNextPage: () -> Unit = {},
-    onRefresh: () -> Unit,
-    onOpenTagsScreen: () -> Unit = {},
-    onOpenActivityScreen: () -> Unit = {},
-    onOpenAddDialog: () -> Unit,
-    onOpenSettingsDialog: () -> Unit,
-    onOpenAboutDialog: () -> Unit = {},
-    onEditLink: (ShaarliLink) -> Unit = {},
-    onShareLink: (ShaarliLink) -> Unit = {},
-    onDeleteLink: (ShaarliLink) -> Unit = {}
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val clipboardManager = LocalClipboardManager.current
+private fun parseNewLinkTags(raw: String): List<String> =
+    raw.split(",", " ")
+        .map { it.trim().removePrefix("#") }
+        .filter { it.isNotEmpty() }
+        .distinct()
 
-    val tagSuggestions = remember(tagFilterInput, availableTags, selectedTags) {
-        val query = tagFilterInput.trim().removePrefix("#").lowercase()
-        if (query.isEmpty()) {
+private fun extractNewLinkActiveTagPrefix(raw: String): String {
+    val lastSpace = raw.lastIndexOf(' ')
+    val lastComma = raw.lastIndexOf(',')
+    val splitIndex = maxOf(lastSpace, lastComma)
+    val token = if (splitIndex >= 0) raw.substring(splitIndex + 1) else raw
+    return token.trim().removePrefix("#")
+}
+
+private fun applyNewLinkTagAutocomplete(raw: String, selectedTag: String): String {
+    val cleanTag = selectedTag.trim().removePrefix("#")
+    if (cleanTag.isEmpty()) return raw
+
+    val lastSpace = raw.lastIndexOf(' ')
+    val lastComma = raw.lastIndexOf(',')
+    val splitIndex = maxOf(lastSpace, lastComma)
+
+    return if (splitIndex >= 0) {
+        val prefixPart = raw.substring(0, splitIndex + 1).trimEnd()
+        if (prefixPart.isEmpty()) "$cleanTag, " else "$prefixPart $cleanTag, "
+    } else {
+        "$cleanTag, "
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AddLinkDialog(
+    api: ShaarliRestApiV1,
+    availableTags: List<ShaarliTagItem> = emptyList(),
+    initialUrl: String = "",
+    initialTitle: String = "",
+    onDismiss: () -> Unit,
+    onCreated: (EditableLink) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+
+    var title by remember { mutableStateOf(initialTitle) }
+    var url by remember { mutableStateOf(initialUrl) }
+    var description by remember { mutableStateOf("") }
+    var tagsText by remember { mutableStateOf("") }
+    var isPrivate by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val tagSuggestions = remember(tagsText, availableTags) {
+        val activePrefix = extractNewLinkActiveTagPrefix(tagsText).lowercase()
+        if (activePrefix.isEmpty()) {
             emptyList()
         } else {
-            val selectedSet = selectedTags.map { it.trim().removePrefix("#").lowercase() }.toSet()
+            val alreadySelected = parseNewLinkTags(tagsText)
+                .map { it.lowercase() }
+                .toSet()
+
             val candidates = availableTags
                 .map { it.copy(name = it.name.trim().removePrefix("#")) }
-                .filter { it.name.isNotEmpty() && it.name.lowercase() !in selectedSet }
+                .filter { it.name.isNotEmpty() && it.name.lowercase() !in alreadySelected }
 
             val startsWith = candidates
-                .filter { it.name.lowercase().startsWith(query) }
-                .sortedWith(compareByDescending<ShaarliTagItem> { it.count }.thenBy { it.name.lowercase() })
+                .filter { it.name.lowercase().startsWith(activePrefix) }
+                .sortedWith(
+                    compareByDescending<ShaarliTagItem> { it.count }
+                        .thenBy { it.name.lowercase() }
+                )
 
             val contains = candidates
-                .filter { !it.name.lowercase().startsWith(query) && it.name.lowercase().contains(query) }
-                .sortedWith(compareByDescending<ShaarliTagItem> { it.count }.thenBy { it.name.lowercase() })
+                .filter {
+                    val lower = it.name.lowercase()
+                    !lower.startsWith(activePrefix) && lower.contains(activePrefix)
+                }
+                .sortedWith(
+                    compareByDescending<ShaarliTagItem> { it.count }
+                        .thenBy { it.name.lowercase() }
+                )
 
             (startsWith + contains).take(8)
         }
     }
 
-    val hasPrevious = offset > 0
-    val hasNext = if (totalCount != null) {
-        offset + links.size < totalCount
-    } else {
-        links.size >= limit
-    }
-    val currentPage = (offset / limit.coerceAtLeast(1)) + 1
-    val totalPages = totalCount?.let { ((it - 1) / limit.coerceAtLeast(1)) + 1 }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Shaarli", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = instanceLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onOpenActivityScreen) {
-                        Icon(
-                            imageVector = Icons.Default.History,
-                            contentDescription = "Activité et instance"
-                        )
-                    }
-                    IconButton(onClick = onOpenTagsScreen) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Label,
-                            contentDescription = "Gérer les tags"
-                        )
-                    }
-                    IconButton(onClick = onRefresh) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
-                    }
-                    IconButton(onClick = onOpenAboutDialog) {
-                        Icon(Icons.Default.Info, contentDescription = "À propos")
-                    }
-                    IconButton(onClick = onOpenSettingsDialog) {
-                        Icon(Icons.Default.Settings, contentDescription = "Paramètres")
-                    }
-                }
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(onClick = onOpenAddDialog) {
-                Icon(Icons.Default.Add, contentDescription = "Ajouter un lien")
-            }
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 12.dp)
-        ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = { Text("Rechercher un lien...") },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = {
-                            onSearchQueryChange("")
-                            onSearchSubmit()
-                        }) {
-                            Icon(Icons.Default.Clear, contentDescription = "Effacer")
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp)
-            ) {
-                FilterChip(
-                    selected = selectedVisibility == LinkVisibility.ALL,
-                    onClick = { onVisibilityChange(LinkVisibility.ALL) },
-                    label = { Text("Tous") }
-                )
-                FilterChip(
-                    selected = selectedVisibility == LinkVisibility.PUBLIC,
-                    onClick = { onVisibilityChange(LinkVisibility.PUBLIC) },
-                    label = { Text("Publics") }
-                )
-                FilterChip(
-                    selected = selectedVisibility == LinkVisibility.PRIVATE,
-                    onClick = { onVisibilityChange(LinkVisibility.PRIVATE) },
-                    label = { Text("Privés") }
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp)
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        title = { Text("Ajouter un lien") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
-                    value = tagFilterInput,
-                    onValueChange = onTagFilterInputChange,
-                    placeholder = { Text("Filtrer par tag...") },
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("URL") },
                     singleLine = true,
-                    trailingIcon = {
-                        if (tagFilterInput.isNotBlank()) {
-                            IconButton(onClick = { onTagFilterInputChange("") }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Effacer tag")
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedButton(
-                    enabled = tagFilterInput.isNotBlank(),
-                    onClick = { onAddTagFilter(tagFilterInput) }
-                ) {
-                    Text("Ajouter")
-                }
-            }
-
-            if (tagSuggestions.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp)
-                ) {
-                    tagSuggestions.forEach { tag ->
-                        SuggestionChip(
-                            onClick = {
-                                onAddTagFilter(tag.name)
-                                onTagFilterInputChange("")
-                            },
-                            label = {
-                                Text(
-                                    if (tag.count > 0) "#${tag.name} (${tag.count})"
-                                    else "#${tag.name}"
-                                )
-                            }
-                        )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Titre") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description") },
+                    minLines = 2,
+                    maxLines = 4,
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = tagsText,
+                    onValueChange = { tagsText = it },
+                    label = { Text("Tags (séparés par virgule ou espace)") },
+                    singleLine = true,
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!isSaving && tagSuggestions.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        tagSuggestions.forEach { tag ->
+                            SuggestionChip(
+                                onClick = {
+                                    tagsText = applyNewLinkTagAutocomplete(tagsText, tag.name)
+                                },
+                                label = {
+                                    Text(
+                                        if (tag.count > 0) "#${tag.name} (${tag.count})"
+                                        else "#${tag.name}"
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
-            }
-
-            if (selectedTags.isNotEmpty() || selectedVisibility != LinkVisibility.ALL || searchQuery.isNotBlank()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp)
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    selectedTags.forEach { tag ->
-                        InputChip(
-                            selected = true,
-                            onClick = { onRemoveTagFilter(tag) },
-                            label = { Text("#$tag") },
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = "Retirer le tag $tag",
-                                    modifier = Modifier.size(InputChipDefaults.IconSize)
-                                )
-                            }
-                        )
-                    }
-                    AssistChip(
-                        onClick = onClearAllFilters,
-                        label = { Text("Réinitialiser filtres") }
+                    Text("Entrée privée")
+                    Switch(
+                        checked = isPrivate,
+                        onCheckedChange = { isPrivate = it },
+                        enabled = !isSaving
+                    )
+                }
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
             }
-
-            if (!errorMessage.isNullOrBlank() && !isLoading) {
-                val cleanError = errorMessage.replace(Regex("""\s+"""), " ").take(200)
-                Text(
-                    text = cleanError,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(vertical = 6.dp)
-                )
-            }
-
-            if (isLoading && links.isEmpty()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize()
-                ) {
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving && url.isNotBlank(),
+                onClick = {
+                    val draft = EditableLink(
+                        id = 0L,
+                        url = url.trim(),
+                        title = title.trim(),
+                        description = description.trim(),
+                        tags = parseNewLinkTags(tagsText),
+                        isPrivate = isPrivate
+                    )
+                    isSaving = true
+                    errorMessage = null
+                    scope.launch {
+                        val result = api.createLink(draft)
+                        isSaving = false
+                        result.onSuccess { created ->
+                            onCreated(created)
+                        }.onFailure { err ->
+                            errorMessage = err.message ?: "Échec de la création du lien"
+                        }
+                    }
+                }
+            ) {
+                if (isSaving) {
                     CircularProgressIndicator()
-                }
-            } else if (links.isEmpty()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Text("Aucun lien trouvé.")
-                }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(links, key = { "${it.id}-${it.url}" }) { item ->
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    clipboardManager.setText(AnnotatedString(item.url))
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("URL copiée dans le presse-papiers.")
-                                    }
-                                }
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = item.title.ifBlank { item.url },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = if (item.isPrivate) {
-                                                Icons.Default.Lock
-                                            } else {
-                                                Icons.Default.Public
-                                            },
-                                            contentDescription = if (item.isPrivate) "Privé" else "Public",
-                                            modifier = Modifier.padding(start = 6.dp)
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                openLinkInBrowser(
-                                                    context = context,
-                                                    rawUrl = item.url,
-                                                    scope = scope,
-                                                    snackbarHostState = snackbarHostState
-                                                )
-                                            },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                                contentDescription = "Ouvrir dans le navigateur",
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onShareLink(item) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Share,
-                                                contentDescription = "Partager",
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onEditLink(item) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Edit,
-                                                contentDescription = "Éditer",
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onDeleteLink(item) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = "Supprimer",
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = item.url,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable {
-                                        openLinkInBrowser(
-                                            context = context,
-                                            rawUrl = item.url,
-                                            scope = scope,
-                                            snackbarHostState = snackbarHostState
-                                        )
-                                    }
-                                )
-                                if (item.description.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = item.description,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (item.tags.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        item.tags.forEach { tag ->
-                                            AssistChip(
-                                                onClick = { onAddTagFilter(tag) },
-                                                label = { Text("#$tag") }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item(key = "pagination-controls") {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp)
-                        ) {
-                            OutlinedButton(
-                                enabled = hasPrevious && !isLoading,
-                                onClick = onPreviousPage
-                            ) {
-                                Text("Précédent")
-                            }
-                            Text(
-                                text = if (totalPages != null) {
-                                    "Page $currentPage / $totalPages (${totalCount})"
-                                } else {
-                                    "Page $currentPage"
-                                },
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Button(
-                                enabled = hasNext && !isLoading,
-                                onClick = onNextPage
-                            ) {
-                                Text("Suivant")
-                            }
-                        }
-                    }
+                } else {
+                    Text("Ajouter")
                 }
             }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSaving,
+                onClick = onDismiss
+            ) {
+                Text("Annuler")
+            }
         }
-    }
-}
-
-private fun openLinkInBrowser(
-    context: Context,
-    rawUrl: String,
-    scope: CoroutineScope,
-    snackbarHostState: SnackbarHostState
-) {
-    val trimmed = rawUrl.trim()
-    if (trimmed.isEmpty()) {
-        scope.launch { snackbarHostState.showSnackbar("URL du lien vide.") }
-        return
-    }
-
-    val normalizedUrl = if (
-        trimmed.startsWith("http://", ignoreCase = true) ||
-        trimmed.startsWith("https://", ignoreCase = true)
-    ) {
-        trimmed
-    } else {
-        "https://$trimmed"
-    }
-
-    val uri = Uri.parse(normalizedUrl)
-    val scheme = uri.scheme?.lowercase()
-    if (scheme != "http" && scheme != "https") {
-        scope.launch { snackbarHostState.showSnackbar("Schéma d'URL non pris en charge.") }
-        return
-    }
-
-    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-
-    try {
-        context.startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        scope.launch {
-            snackbarHostState.showSnackbar("Aucun navigateur disponible pour ouvrir ce lien.")
-        }
-    }
+    )
 }
