@@ -16,7 +16,7 @@ jobs:
     env:
       ANDROID_HOME: /opt/android-sdk
       ANDROID_SDK_ROOT: /opt/android-sdk
-      GRADLE_OPTS: "-Xmx768m -XX:MaxMetaspaceSize=384m -Dorg.gradle.daemon=false"
+      GRADLE_OPTS: "-Xmx768m -XX:MaxMetaspaceSize=384m -Dorg.gradle.daemon=false -Dorg.gradle.configuration-cache=false"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
