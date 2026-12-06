@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -23,13 +24,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.straangli.shaarli.data.ShaarliApiClient
+import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.data.ShaarliLink
+import com.straangli.shaarli.ui.ShaarliBackupSection
+import com.straangli.shaarli.ui.ShaarliBackupViewModel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -37,8 +45,14 @@ fun ShaarliMainScreen(
     baseUrl: String,
     apiSecret: String,
     initialLinks: List<EditableLink> = emptyList(),
-    onAvailableTagsChanged: (List<ShaarliTagItem>) -> Unit = {}
+    onAvailableTagsChanged: (List<ShaarliTagItem>) -> Unit = {},
+    backupViewModel: ShaarliBackupViewModel = viewModel()
 ) {
+    val coroutineScope = rememberCoroutineScope()
+    val config = remember(baseUrl, apiSecret) {
+        ShaarliConfig(baseUrl = baseUrl, apiSecret = apiSecret)
+    }
+    val apiClient = remember { ShaarliApiClient() }
     val restApi = remember(baseUrl, apiSecret) {
         ShaarliRestApiV1(baseUrl = baseUrl, apiSecret = apiSecret)
     }
@@ -52,7 +66,21 @@ fun ShaarliMainScreen(
     var availableTags by remember { mutableStateOf<List<ShaarliTagItem>>(emptyList()) }
     var refreshKey by remember { mutableIntStateOf(0) }
     var editingLink by remember { mutableStateOf<EditableLink?>(null) }
+    var showBackupDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+
+    val refreshLinksAndTags: () -> Unit = {
+        refreshKey++
+        if (config.baseUrl.isNotBlank() && config.apiSecret.isNotBlank()) {
+            coroutineScope.launch {
+                apiClient.fetchLinks(config = config, query = "", limit = 100)
+                    .onSuccess { fetched ->
+                        links.clear()
+                        links.addAll(fetched.map { it.toEditableLink() })
+                    }
+            }
+        }
+    }
 
     LaunchedEffect(baseUrl, apiSecret, refreshKey) {
         if (baseUrl.isNotBlank() && apiSecret.isNotBlank()) {
@@ -71,6 +99,9 @@ fun ShaarliMainScreen(
             TopAppBar(
                 title = { Text("ShaarliAndroid") },
                 actions = {
+                    TextButton(onClick = { showBackupDialog = true }) {
+                        Text("Sauvegarde")
+                    }
                     TextButton(onClick = { refreshKey++ }) {
                         Text("Tags")
                     }
@@ -95,6 +126,33 @@ fun ShaarliMainScreen(
                 )
             }
         }
+    }
+
+    if (showBackupDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                backupViewModel.clearMessage()
+                showBackupDialog = false
+            },
+            title = { Text("Export / Import") },
+            text = {
+                ShaarliBackupSection(
+                    config = config,
+                    viewModel = backupViewModel,
+                    onRefreshLinks = refreshLinksAndTags
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        backupViewModel.clearMessage()
+                        showBackupDialog = false
+                    }
+                ) {
+                    Text("Fermer")
+                }
+            }
+        )
     }
 
     editingLink?.let { targetLink ->
