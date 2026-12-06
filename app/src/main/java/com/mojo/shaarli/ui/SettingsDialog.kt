@@ -47,7 +47,7 @@ fun SettingsDialog(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
                     label = { Text("URL de l'instance") },
-                    placeholder = { Text("https://shaarli.mojo.ovh") },
+                    placeholder = { Text("https://shaarli.example.org") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth()
