@@ -162,9 +162,28 @@ class ShaarliApiClient {
         config: ShaarliConfig,
         jsonText: String,
         skipExistingSameUrlAndDescription: Boolean = true
+    ): Result<Int> = importEntries(
+        config = config,
+        entries = ShaarliBackup.parseImportJson(jsonText),
+        skipExistingSameUrlAndDescription = skipExistingSameUrlAndDescription
+    )
+
+    suspend fun importLinksHtml(
+        config: ShaarliConfig,
+        htmlText: String,
+        skipExistingSameUrlAndDescription: Boolean = true
+    ): Result<Int> = importEntries(
+        config = config,
+        entries = ShaarliBackup.parseImportHtml(htmlText),
+        skipExistingSameUrlAndDescription = skipExistingSameUrlAndDescription
+    )
+
+    private suspend fun importEntries(
+        config: ShaarliConfig,
+        entries: List<NewShaarliLink>,
+        skipExistingSameUrlAndDescription: Boolean
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val toImport = ShaarliBackup.parseImportJson(jsonText)
             val existingKeys: MutableSet<String> = if (skipExistingSameUrlAndDescription) {
                 fetchLinks(config = config, query = "", limit = 500)
                     .getOrDefault(emptyList())
@@ -175,7 +194,7 @@ class ShaarliApiClient {
             }
 
             var importedCount = 0
-            for (item in toImport) {
+            for (item in entries) {
                 val key = "${item.url.trim()}|${item.description.trim()}"
                 if (skipExistingSameUrlAndDescription && key in existingKeys) {
                     continue
