@@ -1,4 +1,4 @@
-package com.mojo.shaarli.ui
+package com.straangli.shaarli.ui
 
 import android.content.ActivityNotFoundException
 import android.content.Context
