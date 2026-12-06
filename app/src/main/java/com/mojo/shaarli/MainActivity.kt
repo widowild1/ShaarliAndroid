@@ -8,8 +8,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.mojo.shaarli.data.ConfigRepository
-import com.mojo.shaarli.ui.ShaarliApp
+import com.straangli.shaarli.data.ConfigRepository
+import com.straangli.shaarli.ui.ShaarliApp
 
 data class SharedPayload(
     val url: String,
