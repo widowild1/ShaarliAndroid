@@ -23,7 +23,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.mojo.shaarli.data.ShaarliConfig
+import com.straangli.shaarli.data.ShaarliConfig
 
 @Composable
 fun SettingsDialog(
