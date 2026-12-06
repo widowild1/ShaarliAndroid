@@ -1,4 +1,4 @@
-package com.mojo.shaarli
+package com.straangli.shaarli
 
 import java.io.BufferedReader
 import java.io.InputStreamReader
