@@ -1,4 +1,4 @@
-package com.straangli.shaarli
+com.straangli.shaarlipackage com.straangli.shaarli
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,7 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mojo.shaarli.data.ShaarliLink
+import com.straangli.shaarli.data.ShaarliLink
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
