@@ -99,7 +99,7 @@ internal object ShaarliJwtGate {
         }
 
         if (firstCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
-            delay(250L)
+            delay(1_100L)
             val retryToken = nextToken(apiSecret)
             val (retryCode, retryBody) = sendOnce(retryToken)
             if (retryCode in 200..299) {
