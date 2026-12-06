@@ -1,18 +1,16 @@
 package com.straangli.shaarli.data
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
+import com.straangli.shaarli.ShaarliJwtGate
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class ShaarliLink(
     val id: Int,
@@ -34,47 +32,6 @@ data class NewShaarliLink(
 
 class ShaarliApiClient {
 
-    companion object {
-        private val requestMutex = Mutex()
-        private val jwtMutex = Mutex()
-        private var lastIssuedEpochSeconds: Long = 0L
-    }
-
-    private suspend fun nextFreshToken(apiSecret: String): String = jwtMutex.withLock {
-        val now = System.currentTimeMillis() / 1000L
-        val iat = if (now <= lastIssuedEpochSeconds) {
-            lastIssuedEpochSeconds + 1L
-        } else {
-            now
-        }
-        lastIssuedEpochSeconds = iat
-        ShaarliJwt.generateToken(apiSecret = apiSecret, epochSeconds = iat)
-    }
-
-    private suspend fun <T> executeRequestWithSingle401Retry(
-        apiSecret: String,
-        sendOnce: (token: String) -> Pair<Int, String>,
-        onSuccessBody: (body: String) -> T
-    ): T = requestMutex.withLock {
-        val firstToken = nextFreshToken(apiSecret)
-        val (firstCode, firstBody) = sendOnce(firstToken)
-        if (firstCode in 200..299) {
-            return@withLock onSuccessBody(firstBody)
-        }
-
-        if (firstCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
-            delay(250L)
-            val retryToken = nextFreshToken(apiSecret)
-            val (retryCode, retryBody) = sendOnce(retryToken)
-            if (retryCode in 200..299) {
-                return@withLock onSuccessBody(retryBody)
-            }
-            error("Erreur HTTP $retryCode : $retryBody")
-        }
-
-        error("Erreur HTTP $firstCode : $firstBody")
-    }
-
     suspend fun fetchLinks(
         config: ShaarliConfig,
         query: String = "",
@@ -92,7 +49,7 @@ class ShaarliApiClient {
                 "$cleanBase/api/v1/links?limit=$limit&searchterm=$encodedSearch"
             }
 
-            executeRequestWithSingle401Retry(
+            ShaarliJwtGate.runWithSingle401Retry(
                 apiSecret = config.apiSecret,
                 sendOnce = { token ->
                     val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -161,7 +118,7 @@ class ShaarliApiClient {
 
             val endpoint = "$cleanBase/api/v1/links"
 
-            executeRequestWithSingle401Retry(
+            ShaarliJwtGate.runWithSingle401Retry(
                 apiSecret = config.apiSecret,
                 sendOnce = { token ->
                     val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
