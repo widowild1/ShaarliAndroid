@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "org.straangli.android"
+    namespace = "com.straangli.shaarli"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "org.straangli.android"
+        applicationId = "com.straangli.shaarli"
         minSdk = 26
         targetSdk = 35
         versionCode = runVersionCode
