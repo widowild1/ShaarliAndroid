@@ -1,472 +1,225 @@
 package com.straangli.shaarli.ui
 
-import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import com.straangli.shaarli.AboutDialog
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.EditableLink
-import com.straangli.shaarli.EditLinkDialog
-import com.straangli.shaarli.LinkVisibility
-import com.straangli.shaarli.ShaarliRestApiV1
-import com.straangli.shaarli.ShaarliRestLinkUpdater
 import com.straangli.shaarli.ShaarliTagItem
-import com.straangli.shaarli.SharedPayload
-import com.straangli.shaarli.data.ConfigRepository
-import com.straangli.shaarli.data.ShaarliApiClient
-import com.straangli.shaarli.data.ShaarliLink
-import kotlinx.coroutines.launch
 
-private fun ShaarliLink.toEditableLink(): EditableLink = EditableLink(
-    id = id.toLong(),
-    url = url,
-    title = title,
-    description = description,
-    tags = tags,
-    isPrivate = isPrivate
-)
+private fun parseNewLinkTags(raw: String): List<String> =
+    raw.split(",", " ")
+        .map { it.trim().removePrefix("#") }
+        .filter { it.isNotEmpty() }
+        .distinct()
 
-private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = original.copy(
-    url = url,
-    title = title,
-    description = description,
-    tags = tags,
-    isPrivate = isPrivate
-)
+private fun extractActiveTagPrefix(raw: String): String {
+    val lastSpace = raw.lastIndexOf(' ')
+    val lastComma = raw.lastIndexOf(',')
+    val splitIndex = maxOf(lastSpace, lastComma)
+    val token = if (splitIndex >= 0) raw.substring(splitIndex + 1) else raw
+    return token.trim().removePrefix("#")
+}
 
-private fun EditableLink.toDomainLink(
-    originalId: Int = id.toInt(),
-    createdLabel: String = ""
-): ShaarliLink = ShaarliLink(
-    id = originalId,
-    url = url,
-    title = title,
-    description = description,
-    tags = tags,
-    isPrivate = isPrivate,
-    created = createdLabel
-)
+private fun applyTagSuggestion(raw: String, selectedTag: String): String {
+    val cleanTag = selectedTag.trim().removePrefix("#")
+    if (cleanTag.isEmpty()) return raw
 
+    val lastSpace = raw.lastIndexOf(' ')
+    val lastComma = raw.lastIndexOf(',')
+    val splitIndex = maxOf(lastSpace, lastComma)
+
+    return if (splitIndex >= 0) {
+        val prefixPart = raw.substring(0, splitIndex + 1).trimEnd()
+        if (prefixPart.isEmpty()) "$cleanTag, " else "$prefixPart $cleanTag, "
+    } else {
+        "$cleanTag, "
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ShaarliApp(
-    configRepository: ConfigRepository,
-    incomingShare: SharedPayload?,
-    onConsumeShare: () -> Unit
+fun AddLinkDialog(
+    initialUrl: String = "",
+    initialTitle: String = "",
+    availableTags: List<ShaarliTagItem> = emptyList(),
+    isSubmitting: Boolean = false,
+    errorMessage: String? = null,
+    onDismiss: () -> Unit,
+    onSubmit: (EditableLink) -> Unit
 ) {
-    val context = LocalContext.current
-    val legacyApiClient = remember { ShaarliApiClient() }
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
+    var url by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
+    var description by remember { mutableStateOf("") }
+    var tagsText by remember { mutableStateOf("") }
+    var isPrivate by remember { mutableStateOf(false) }
 
-    var currentScreen by remember { mutableStateOf("links") }
-    var config by remember { mutableStateOf(configRepository.loadConfig()) }
-    var links by remember { mutableStateOf<List<ShaarliLink>>(emptyList()) }
-    var availableTags by remember { mutableStateOf<List<ShaarliTagItem>>(emptyList()) }
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedVisibility by remember { mutableStateOf(LinkVisibility.ALL) }
-    var selectedTags by remember { mutableStateOf<List<String>>(emptyList()) }
-    var tagFilterInput by remember { mutableStateOf("") }
-    var offset by remember { mutableIntStateOf(0) }
-    val limit = 20
-    var totalCount by remember { mutableStateOf<Int?>(null) }
-
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    var showSettings by remember { mutableStateOf(config.apiSecret.isBlank()) }
-    var showAddDialog by remember { mutableStateOf(false) }
-    var isCreatingLink by remember { mutableStateOf(false) }
-    var addLinkError by remember { mutableStateOf<String?>(null) }
-    var showAboutDialog by remember { mutableStateOf(false) }
-    var editingLink by remember { mutableStateOf<EditableLink?>(null) }
-    var deletingLink by remember { mutableStateOf<ShaarliLink?>(null) }
-    var isDeleting by remember { mutableStateOf(false) }
-    var draftUrl by remember { mutableStateOf("") }
-    var draftTitle by remember { mutableStateOf("") }
-
-    val restApi = remember(config.baseUrl, config.apiSecret) {
-        ShaarliRestApiV1(
-            baseUrl = config.baseUrl,
-            apiSecret = config.apiSecret
-        )
-    }
-
-    val linkUpdater = remember(config.baseUrl, config.apiSecret) {
-        ShaarliRestLinkUpdater(
-            baseUrl = config.baseUrl,
-            apiSecret = config.apiSecret
-        )
-    }
-
-    fun refreshTags() {
-        if (config.baseUrl.isBlank() || config.apiSecret.isBlank()) {
-            availableTags = emptyList()
-            return
-        }
-        scope.launch {
-            restApi.fetchTags().onSuccess { fetchedTags ->
-                availableTags = fetchedTags
-            }
-        }
-    }
-
-    fun loadLinks(
-        query: String = searchQuery,
-        visibility: LinkVisibility = selectedVisibility,
-        tags: List<String> = selectedTags,
-        pageOffset: Int = offset
-    ) {
-        scope.launch {
-            isLoading = true
-            errorMessage = null
-
-            val useRestV1 = config.baseUrl.isNotBlank() && config.apiSecret.isNotBlank()
-            if (useRestV1) {
-                restApi.fetchLinks(
-                    offset = pageOffset,
-                    limit = limit,
-                    searchTerm = query,
-                    searchTags = tags,
-                    visibility = visibility
-                ).onSuccess { page ->
-                    links = page.items.mapIndexed { idx, editable ->
-                        editable.toDomainLink(
-                            originalId = editable.id.toInt().takeIf { it != 0 } ?: (pageOffset + idx + 1)
-                        )
-                    }
-                    totalCount = page.totalCount
-                }.onFailure { err ->
-                    errorMessage = err.message ?: "Erreur réseau"
-                }
-            } else {
-                legacyApiClient.fetchLinks(config, query = query)
-                    .onSuccess { fetched ->
-                        val filteredByVisibility = when (visibility) {
-                            LinkVisibility.ALL -> fetched
-                            LinkVisibility.PUBLIC -> fetched.filter { !it.isPrivate }
-                            LinkVisibility.PRIVATE -> fetched.filter { it.isPrivate }
-                        }
-                        val cleanTags = tags.map { it.lowercase() }
-                        val filteredByTags = if (cleanTags.isEmpty()) {
-                            filteredByVisibility
-                        } else {
-                            filteredByVisibility.filter { item ->
-                                val itemTags = item.tags.map { it.lowercase() }.toSet()
-                                cleanTags.all { it in itemTags }
-                            }
-                        }
-                        totalCount = filteredByTags.size
-                        links = filteredByTags.drop(pageOffset).take(limit)
-                    }
-                    .onFailure { err -> errorMessage = err.message ?: "Erreur réseau" }
-            }
-
-            isLoading = false
-        }
-    }
-
-    LaunchedEffect(config.baseUrl, config.apiSecret) {
-        if (config.apiSecret.isNotBlank()) {
-            offset = 0
-            refreshTags()
-            loadLinks(
-                query = searchQuery,
-                visibility = selectedVisibility,
-                tags = selectedTags,
-                pageOffset = 0
-            )
+    val tagSuggestions = remember(tagsText, availableTags) {
+        val activePrefix = extractActiveTagPrefix(tagsText).lowercase()
+        if (activePrefix.isEmpty()) {
+            emptyList()
         } else {
-            availableTags = emptyList()
+            val selectedSet = parseNewLinkTags(tagsText).map { it.lowercase() }.toSet()
+            val candidates = availableTags
+                .map { it.copy(name = it.name.trim().removePrefix("#")) }
+                .filter { it.name.isNotEmpty() && it.name.lowercase() !in selectedSet }
+
+            val startsWith = candidates
+                .filter { it.name.lowercase().startsWith(activePrefix) }
+                .sortedWith(
+                    compareByDescending<ShaarliTagItem> { it.count }
+                        .thenBy { it.name.lowercase() }
+                )
+
+            val contains = candidates
+                .filter {
+                    val lower = it.name.lowercase()
+                    !lower.startsWith(activePrefix) && lower.contains(activePrefix)
+                }
+                .sortedWith(
+                    compareByDescending<ShaarliTagItem> { it.count }
+                        .thenBy { it.name.lowercase() }
+                )
+
+            (startsWith + contains).take(8)
         }
     }
 
-    LaunchedEffect(incomingShare) {
-        if (incomingShare != null) {
-            currentScreen = "links"
-            draftUrl = incomingShare.url
-            draftTitle = incomingShare.title
-            addLinkError = null
-            refreshTags()
-            showAddDialog = true
-            onConsumeShare()
-        }
-    }
-
-    when (currentScreen) {
-        "tags" -> {
-            TagsScreen(
-                api = restApi,
-                onBack = {
-                    refreshTags()
-                    currentScreen = "links"
-                },
-                onFilterLinksByTag = { tagName ->
-                    val cleanTag = tagName.trim().removePrefix("#")
-                    val updatedTags = if (
-                        cleanTag.isNotEmpty() &&
-                        selectedTags.none { it.equals(cleanTag, ignoreCase = true) }
+    AlertDialog(
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        title = { Text("Ajouter un lien") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("URL") },
+                    singleLine = true,
+                    enabled = !isSubmitting,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Titre") },
+                    singleLine = true,
+                    enabled = !isSubmitting,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description") },
+                    minLines = 2,
+                    maxLines = 4,
+                    enabled = !isSubmitting,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = tagsText,
+                    onValueChange = { tagsText = it },
+                    label = { Text("Tags (séparés par virgule ou espace)") },
+                    singleLine = true,
+                    enabled = !isSubmitting,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!isSubmitting && tagSuggestions.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        selectedTags + cleanTag
-                    } else {
-                        selectedTags
+                        tagSuggestions.forEach { tag ->
+                            SuggestionChip(
+                                onClick = {
+                                    tagsText = applyTagSuggestion(tagsText, tag.name)
+                                },
+                                label = {
+                                    Text(
+                                        if (tag.count > 0) "#${tag.name} (${tag.count})"
+                                        else "#${tag.name}"
+                                    )
+                                }
+                            )
+                        }
                     }
-                    selectedTags = updatedTags
-                    tagFilterInput = ""
-                    offset = 0
-                    currentScreen = "links"
-                    loadLinks(
-                        query = searchQuery,
-                        visibility = selectedVisibility,
-                        tags = updatedTags,
-                        pageOffset = 0
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Entrée privée")
+                    Switch(
+                        checked = isPrivate,
+                        onCheckedChange = { isPrivate = it },
+                        enabled = !isSubmitting
                     )
                 }
-            )
-        }
-        "activity" -> {
-            ActivityScreen(
-                api = restApi,
-                onBack = { currentScreen = "links" }
-            )
-        }
-        else -> {
-            LinksScreen(
-                instanceLabel = config.baseUrl,
-                links = links,
-                availableTags = availableTags,
-                searchQuery = searchQuery,
-                selectedVisibility = selectedVisibility,
-                selectedTags = selectedTags,
-                tagFilterInput = tagFilterInput,
-                offset = offset,
-                limit = limit,
-                totalCount = totalCount,
-                isLoading = isLoading,
-                errorMessage = errorMessage,
-                snackbarHostState = snackbarHostState,
-                onSearchQueryChange = { newQuery ->
-                    searchQuery = newQuery
-                    offset = 0
-                    loadLinks(query = newQuery, pageOffset = 0)
-                },
-                onSearchSubmit = {
-                    offset = 0
-                    loadLinks(pageOffset = 0)
-                },
-                onVisibilityChange = { newVisibility ->
-                    selectedVisibility = newVisibility
-                    offset = 0
-                    loadLinks(visibility = newVisibility, pageOffset = 0)
-                },
-                onTagFilterInputChange = { tagFilterInput = it },
-                onAddTagFilter = { rawTag ->
-                    val cleanTag = rawTag.trim().removePrefix("#")
-                    if (cleanTag.isNotEmpty() && selectedTags.none { it.equals(cleanTag, ignoreCase = true) }) {
-                        val updatedTags = selectedTags + cleanTag
-                        selectedTags = updatedTags
-                        tagFilterInput = ""
-                        offset = 0
-                        loadLinks(tags = updatedTags, pageOffset = 0)
-                    }
-                },
-                onRemoveTagFilter = { tagToRemove ->
-                    val updatedTags = selectedTags.filterNot { it.equals(tagToRemove, ignoreCase = true) }
-                    selectedTags = updatedTags
-                    offset = 0
-                    loadLinks(tags = updatedTags, pageOffset = 0)
-                },
-                onClearAllFilters = {
-                    searchQuery = ""
-                    selectedVisibility = LinkVisibility.ALL
-                    selectedTags = emptyList()
-                    tagFilterInput = ""
-                    offset = 0
-                    loadLinks(
-                        query = "",
-                        visibility = LinkVisibility.ALL,
-                        tags = emptyList(),
-                        pageOffset = 0
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
                     )
-                },
-                onPreviousPage = {
-                    val prevOffset = (offset - limit).coerceAtLeast(0)
-                    offset = prevOffset
-                    loadLinks(pageOffset = prevOffset)
-                },
-                onNextPage = {
-                    val nextOffset = offset + limit
-                    offset = nextOffset
-                    loadLinks(pageOffset = nextOffset)
-                },
-                onRefresh = {
-                    refreshTags()
-                    loadLinks(pageOffset = offset)
-                },
-                onOpenTagsScreen = { currentScreen = "tags" },
-                onOpenActivityScreen = { currentScreen = "activity" },
-                onOpenAddDialog = {
-                    draftUrl = ""
-                    draftTitle = ""
-                    addLinkError = null
-                    if (availableTags.isEmpty()) {
-                        refreshTags()
-                    }
-                    showAddDialog = true
-                },
-                onOpenSettingsDialog = { showSettings = true },
-                onOpenAboutDialog = { showAboutDialog = true },
-                onEditLink = { link ->
-                    if (availableTags.isEmpty()) {
-                        refreshTags()
-                    }
-                    editingLink = link.toEditableLink()
-                },
-                onShareLink = { link ->
-                    val shareText = if (link.title.isNotBlank()) "${link.title} - ${link.url}" else link.url
-                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        if (link.title.isNotBlank()) {
-                            putExtra(Intent.EXTRA_SUBJECT, link.title)
-                        }
-                        putExtra(Intent.EXTRA_TEXT, shareText)
-                    }
-                    val chooser = Intent.createChooser(sendIntent, "Partager le lien").apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(chooser)
-                },
-                onDeleteLink = { link ->
-                    deletingLink = link
                 }
-            )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSubmitting && url.isNotBlank(),
+                onClick = {
+                    onSubmit(
+                        EditableLink(
+                            id = 0L,
+                            url = url.trim(),
+                            title = title.trim(),
+                            description = description.trim(),
+                            tags = parseNewLinkTags(tagsText),
+                            isPrivate = isPrivate
+                        )
+                    )
+                }
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator()
+                } else {
+                    Text("Ajouter")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSubmitting,
+                onClick = onDismiss
+            ) {
+                Text("Annuler")
+            }
         }
-    }
-
-    if (showSettings) {
-        SettingsDialog(
-            currentConfig = config,
-            onDismiss = { showSettings = false },
-            onSave = { updated ->
-                configRepository.saveConfig(updated)
-                config = updated
-                showSettings = false
-                if (updated.apiSecret.isNotBlank()) {
-                    offset = 0
-                    loadLinks(pageOffset = 0)
-                }
-            }
-        )
-    }
-
-    if (showAddDialog) {
-        AddLinkDialog(
-            initialUrl = draftUrl,
-            initialTitle = draftTitle,
-            availableTags = availableTags,
-            isSubmitting = isCreatingLink,
-            errorMessage = addLinkError,
-            onDismiss = {
-                if (!isCreatingLink) {
-                    addLinkError = null
-                    showAddDialog = false
-                }
-            },
-            onSubmit = { newEditableLink ->
-                scope.launch {
-                    isCreatingLink = true
-                    addLinkError = null
-                    restApi.createLink(newEditableLink)
-                        .onSuccess { created ->
-                            val createdId = created.id.toInt().takeIf { it != 0 } ?: (links.size + 1)
-                            links = listOf(created.toDomainLink(createdId)) + links
-                            showAddDialog = false
-                            refreshTags()
-                            snackbarHostState.showSnackbar("Lien ajouté à Shaarli.")
-                        }
-                        .onFailure { err ->
-                            addLinkError = err.message ?: "Échec de la création"
-                        }
-                    isCreatingLink = false
-                }
-            }
-        )
-    }
-
-    editingLink?.let { targetLink ->
-        EditLinkDialog(
-            link = targetLink,
-            updater = linkUpdater,
-            availableTags = availableTags,
-            onDismiss = { editingLink = null },
-            onSaved = { savedLink ->
-                links = links.map { existing ->
-                    if (existing.id.toLong() == savedLink.id) savedLink.toShaarliLink(existing) else existing
-                }
-                editingLink = null
-                refreshTags()
-                scope.launch {
-                    snackbarHostState.showSnackbar("Entrée mise à jour.")
-                }
-            }
-        )
-    }
-
-    deletingLink?.let { target ->
-        AlertDialog(
-            onDismissRequest = { if (!isDeleting) deletingLink = null },
-            title = { Text("Supprimer l'entrée") },
-            text = {
-                Text("Supprimer « ${target.title.ifBlank { target.url }} » de Shaarli ?")
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isDeleting,
-                    onClick = {
-                        isDeleting = true
-                        scope.launch {
-                            linkUpdater.deleteLink(target.id.toLong())
-                                .onSuccess {
-                                    links = links.filterNot { it.id == target.id }
-                                    deletingLink = null
-                                    snackbarHostState.showSnackbar("Entrée supprimée.")
-                                }
-                                .onFailure { err ->
-                                    snackbarHostState.showSnackbar("Échec suppression : ${err.message}")
-                                }
-                            isDeleting = false
-                        }
-                    }
-                ) {
-                    Text(if (isDeleting) "Suppression..." else "Supprimer")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isDeleting,
-                    onClick = { deletingLink = null }
-                ) {
-                    Text("Annuler")
-                }
-            }
-        )
-    }
-
-    if (showAboutDialog) {
-        AboutDialog(
-            baseUrl = config.baseUrl,
-            apiSecret = config.apiSecret,
-            onDismiss = { showAboutDialog = false }
-        )
-    }
+    )
 }
