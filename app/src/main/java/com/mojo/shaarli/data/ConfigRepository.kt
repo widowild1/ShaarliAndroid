@@ -1,4 +1,4 @@
-package com.mojo.shaarli.data
+package com.straangli.shaarli.data
 
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
