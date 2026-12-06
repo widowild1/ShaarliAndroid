@@ -285,7 +285,7 @@ class ShaarliRestApiV1(
             val version = infoObj.optString("version")
                 .ifBlank { infoObj.optString("shaarli_version") }
                 .trim()
-            require(version.isNotEmpty()) { "Version Shaarli absente de la réponse API" }
+                .ifEmpty { "dev" }
 
             ShaarliInstanceInfo(
                 version = version,
@@ -345,12 +345,35 @@ class ShaarliRestApiV1(
     }
 
     private fun parseTagsResponse(body: String): List<ShaarliTagItem> {
-        val root = JSONObject(body)
+        val trimmed = body.trimStart()
+        val list = mutableListOf<ShaarliTagItem>()
+
+        if (trimmed.startsWith("[")) {
+            val rootArray = JSONArray(trimmed)
+            for (i in 0 until rootArray.length()) {
+                val item = rootArray.opt(i)
+                when (item) {
+                    is JSONObject -> {
+                        val name = item.optString("name", item.optString("tag", "")).trim()
+                        if (name.isNotEmpty()) {
+                            list.add(ShaarliTagItem(name = name, count = item.optInt("count", 0)))
+                        }
+                    }
+                    is String -> {
+                        val clean = item.trim()
+                        if (clean.isNotEmpty()) {
+                            list.add(ShaarliTagItem(name = clean, count = 0))
+                        }
+                    }
+                }
+            }
+            return list
+        }
+
+        val root = JSONObject(trimmed)
         val dataArray = root.optJSONArray("data")
         val rootArray = root.optJSONArray("items")
         val dataObj = root.optJSONObject("data")
-
-        val list = mutableListOf<ShaarliTagItem>()
 
         val array = dataArray ?: rootArray
         if (array != null) {
