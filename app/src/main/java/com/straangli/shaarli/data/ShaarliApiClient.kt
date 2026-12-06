@@ -85,15 +85,30 @@ class ShaarliApiClient {
                 "Renseignez au moins une URL ou une description."
             }
 
+            val isNoteWithoutUrl = cleanUrl.isEmpty() && cleanDescription.isNotEmpty()
             val resolvedUrl = if (cleanUrl.isNotEmpty()) cleanUrl else cleanBase
-            val cleanTitle = link.title.trim().ifEmpty { resolvedUrl }
+            val resolvedTitle = when {
+                link.title.trim().isNotEmpty() -> link.title.trim()
+                isNoteWithoutUrl -> buildDefaultNoteTitle(cleanDescription)
+                else -> resolvedUrl
+            }
+            val resolvedTags = buildList {
+                link.tags
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinctBy { it.lowercase() }
+                    .let(::addAll)
+                if (isNoteWithoutUrl && none { it.equals("note", ignoreCase = true) }) {
+                    add("note")
+                }
+            }
 
             val token = ShaarliJwt.generateToken(config.apiSecret)
             val payload = JSONObject().apply {
                 put("url", resolvedUrl)
-                put("title", cleanTitle)
+                put("title", resolvedTitle)
                 put("description", cleanDescription)
-                put("tags", JSONArray(link.tags))
+                put("tags", JSONArray(resolvedTags))
                 put("private", link.isPrivate)
             }
 
@@ -122,6 +137,16 @@ class ShaarliApiClient {
             }
 
             parseSingleLink(JSONObject(body))
+        }
+    }
+
+    private fun buildDefaultNoteTitle(description: String, maxLength: Int = 60): String {
+        val firstLine = description.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        if (firstLine.isEmpty()) return "Note"
+        return if (firstLine.length <= maxLength) {
+            firstLine
+        } else {
+            firstLine.take(maxLength).trimEnd() + "…"
         }
     }
 
