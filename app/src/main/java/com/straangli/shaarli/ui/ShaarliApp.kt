@@ -363,6 +363,7 @@ fun ShaarliApp(
                 showSettings = false
                 if (updated.apiSecret.isNotBlank()) {
                     offset = 0
+                    refreshTags()
                     loadLinks(pageOffset = 0)
                 }
             }
