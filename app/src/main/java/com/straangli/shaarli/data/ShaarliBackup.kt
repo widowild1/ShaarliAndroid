@@ -45,35 +45,66 @@ object ShaarliBackup {
         appendLine("</DL><p>")
     }
 
-    private fun escapeHtmlAttr(value: String): String = value
-        .replace("&", "&amp;")
-        .replace("\"", "&quot;")
-        .replace("'", "&#39;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
+    fun parseImportHtml(htmlText: String): List<NewShaarliLink> {
+        val anchorRegex = Regex(
+            pattern = """<A\b([^>]*)>(.*?)</A>""",
+            options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val hrefRegex = Regex("""\bHREF\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
+        val tagsRegex = Regex("""\bTAGS\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
+        val privateRegex = Regex("""\bPRIVATE\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", RegexOption.IGNORE_CASE)
+        val ddRegex = Regex("""^\s*<DD\b[^>]*>(.*)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
-    private fun escapeHtmlText(value: String): String = value
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
+        val imported = mutableListOf<NewShaarliLink>()
+        val matches = anchorRegex.findAll(htmlText).toList()
 
-    private fun parseCreatedToUnixSeconds(created: String): Long? {
-        val trimmed = created.trim()
-        if (trimmed.isEmpty()) return null
-        trimmed.toLongOrNull()?.let { return it }
-        return try {
-            OffsetDateTime.parse(trimmed).toEpochSecond()
-        } catch (_: Exception) {
-            try {
-                Instant.parse(trimmed).epochSecond
-            } catch (_: Exception) {
-                try {
-                    LocalDateTime.parse(trimmed).toEpochSecond(ZoneOffset.UTC)
-                } catch (_: Exception) {
-                    null
+        for (i in matches.indices) {
+            val current = matches[i]
+            val attrs = current.groupValues[1]
+            val rawTitle = current.groupValues[2]
+
+            val href = extractAttr(hrefRegex, attrs)?.trim().orEmpty()
+            val title = decodeHtmlEntities(stripInnerTags(rawTitle)).trim()
+
+            val tagsRaw = extractAttr(tagsRegex, attrs).orEmpty()
+            val tags = mutableListOf<String>()
+            for (rawTag in tagsRaw.split(',')) {
+                val cleanTag = decodeHtmlEntities(rawTag).trim()
+                if (cleanTag.isNotEmpty() && tags.none { it.equals(cleanTag, ignoreCase = true) }) {
+                    tags.add(cleanTag)
                 }
             }
+
+            val privateVal = extractAttr(privateRegex, attrs)?.trim().orEmpty()
+            val isPrivate = privateVal == "1" || privateVal.equals("true", ignoreCase = true)
+
+            val afterEnd = current.range.last + 1
+            val nextStart = if (i + 1 < matches.size) matches[i + 1].range.first else htmlText.length
+            val trailingSegment = if (afterEnd < nextStart) {
+                htmlText.substring(afterEnd, nextStart)
+            } else {
+                ""
+            }
+
+            val description = ddRegex.find(trailingSegment)?.groupValues?.get(1)?.let { ddBody ->
+                val beforeNextDt = ddBody.substringBefore("<DT", ddBody).substringBefore("</DL", ddBody)
+                decodeHtmlEntities(stripInnerTags(beforeNextDt)).trim()
+            }.orEmpty()
+
+            if (href.isNotEmpty() || description.isNotEmpty()) {
+                imported.add(
+                    NewShaarliLink(
+                        url = href,
+                        title = title,
+                        description = description,
+                        tags = tags,
+                        isPrivate = isPrivate
+                    )
+                )
+            }
         }
+
+        return imported
     }
 
     fun exportToJson(links: List<ShaarliLink>): String {
@@ -138,5 +169,52 @@ object ShaarliBackup {
             }
         }
         return imported
+    }
+
+    private fun extractAttr(regex: Regex, attrs: String): String? {
+        val match = regex.find(attrs) ?: return null
+        return match.groupValues.drop(1).firstOrNull { it.isNotEmpty() }
+    }
+
+    private fun stripInnerTags(value: String): String =
+        value.replace(Regex("""<[^>]+>"""), " ")
+
+    private fun decodeHtmlEntities(value: String): String = value
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+
+    private fun escapeHtmlAttr(value: String): String = value
+        .replace("&", "&amp;")
+        .replace("\"", "&quot;")
+        .replace("'", "&#39;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+
+    private fun escapeHtmlText(value: String): String = value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+
+    private fun parseCreatedToUnixSeconds(created: String): Long? {
+        val trimmed = created.trim()
+        if (trimmed.isEmpty()) return null
+        trimmed.toLongOrNull()?.let { return it }
+        return try {
+            OffsetDateTime.parse(trimmed).toEpochSecond()
+        } catch (_: Exception) {
+            try {
+                Instant.parse(trimmed).epochSecond
+            } catch (_: Exception) {
+                try {
+                    LocalDateTime.parse(trimmed).toEpochSecond(ZoneOffset.UTC)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
     }
 }
