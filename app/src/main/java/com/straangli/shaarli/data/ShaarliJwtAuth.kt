@@ -14,7 +14,7 @@ object ShaarliJwtSigner {
             Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
         )
 
-    fun createToken(
+    fun createHs512Token(
         apiSecret: String,
         epochSeconds: Long = System.currentTimeMillis() / 1000L,
         quoteSecretAsJsonString: Boolean = true
@@ -38,6 +38,12 @@ object ShaarliJwtSigner {
 
         return "$signingInput.$encodedSignature"
     }
+
+    fun createToken(
+        apiSecret: String,
+        epochSeconds: Long = System.currentTimeMillis() / 1000L,
+        quoteSecretAsJsonString: Boolean = true
+    ): String = createHs512Token(apiSecret, epochSeconds, quoteSecretAsJsonString)
 }
 
 class ShaarliJwtInterceptor(
