@@ -10,6 +10,9 @@ import java.util.Base64
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -51,6 +54,47 @@ object ShaarliJwtSigner {
     }
 }
 
+internal object ShaarliJwtGate {
+    private val requestMutex = Mutex()
+    private val jwtMutex = Mutex()
+    private var lastIssuedEpochSeconds: Long = 0L
+
+    internal suspend fun nextToken(apiSecret: String): String = jwtMutex.withLock {
+        val now = System.currentTimeMillis() / 1000L
+        val iat = if (now <= lastIssuedEpochSeconds) {
+            lastIssuedEpochSeconds + 1L
+        } else {
+            now
+        }
+        lastIssuedEpochSeconds = iat
+        ShaarliJwtSigner.createHs512Token(apiSecret = apiSecret, nowEpochSeconds = iat)
+    }
+
+    internal suspend fun <T> runWithSingle401Retry(
+        apiSecret: String,
+        sendOnce: (token: String) -> Pair<Int, String>,
+        onSuccessBody: (body: String) -> T
+    ): T = requestMutex.withLock {
+        val firstToken = nextToken(apiSecret)
+        val (firstCode, firstBody) = sendOnce(firstToken)
+        if (firstCode in 200..299) {
+            return@withLock onSuccessBody(firstBody)
+        }
+
+        if (firstCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+            delay(250L)
+            val retryToken = nextToken(apiSecret)
+            val (retryCode, retryBody) = sendOnce(retryToken)
+            if (retryCode in 200..299) {
+                return@withLock onSuccessBody(retryBody)
+            }
+            error("Erreur HTTP $retryCode : $retryBody")
+        }
+
+        error("Erreur HTTP $firstCode : $firstBody")
+    }
+}
+
 class ShaarliRestLinkUpdater(
     private val baseUrl: String,
     private val apiSecret: String
@@ -62,45 +106,56 @@ class ShaarliRestLinkUpdater(
             require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
             require(apiSecret.isNotBlank()) { "Clé secrète API manquante" }
 
-            val jwt = ShaarliJwtSigner.createHs512Token(apiSecret)
             val endpoint = URL("$cleanBase/api/v1/links/${link.id}")
-            val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-                requestMethod = "PUT"
-                doOutput = true
-                connectTimeout = 15_000
-                readTimeout = 15_000
-                setRequestProperty("Authorization", "Bearer $jwt")
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("Accept", "application/json")
-            }
-
             val payload = JSONObject()
                 .put("url", link.url.trim())
                 .put("title", link.title.trim())
                 .put("description", link.description)
                 .put("tags", JSONArray(link.tags.map { it.trim() }.filter { it.isNotEmpty() }))
                 .put("private", link.isPrivate)
+                .toString()
 
-            try {
-                OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
-                    writer.write(payload.toString())
-                    writer.flush()
+            ShaarliJwtGate.runWithSingle401Retry(
+                apiSecret = apiSecret,
+                sendOnce = { jwt ->
+                    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "PUT"
+                        doOutput = true
+                        connectTimeout = 15_000
+                        readTimeout = 15_000
+                        setRequestProperty("Authorization", "Bearer $jwt")
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        setRequestProperty("Accept", "application/json")
+                    }
+
+                    try {
+                        OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
+                            writer.write(payload)
+                            writer.flush()
+                        }
+
+                        val code = connection.responseCode
+                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                        val responseBody = stream?.let { input ->
+                            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
+                        }.orEmpty()
+                        code to responseBody
+                    } finally {
+                        connection.disconnect()
+                    }
+                },
+                onSuccessBody = { responseBody ->
+                    if (responseBody.isBlank()) {
+                        link
+                    } else {
+                        val errorCodeMatch = Regex("""^HTTP_ERROR_(\d+):""").find(responseBody)
+                        if (errorCodeMatch != null) {
+                            error("Erreur HTTP ${errorCodeMatch.groupValues[1]} lors de la mise à jour")
+                        }
+                        parseUpdatedLink(responseBody, fallback = link)
+                    }
                 }
-
-                val code = connection.responseCode
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val responseBody = stream?.let { input ->
-                    BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-                }.orEmpty()
-
-                if (code !in 200..299) {
-                    error("Erreur HTTP $code lors de la mise à jour : $responseBody")
-                }
-
-                parseUpdatedLink(responseBody, fallback = link)
-            } finally {
-                connection.disconnect()
-            }
+            )
         }
     }
 
@@ -110,28 +165,32 @@ class ShaarliRestLinkUpdater(
             require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
             require(apiSecret.isNotBlank()) { "Clé secrète API manquante" }
 
-            val jwt = ShaarliJwtSigner.createHs512Token(apiSecret)
             val endpoint = URL("$cleanBase/api/v1/links/$linkId")
-            val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-                requestMethod = "DELETE"
-                connectTimeout = 15_000
-                readTimeout = 15_000
-                setRequestProperty("Authorization", "Bearer $jwt")
-                setRequestProperty("Accept", "application/json")
-            }
 
-            try {
-                val code = connection.responseCode
-                if (code !in 200..299) {
-                    val stream = connection.errorStream ?: connection.inputStream
-                    val errorBody = stream?.let { input ->
-                        BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-                    }.orEmpty()
-                    error("Erreur HTTP $code lors de la suppression : $errorBody")
-                }
-            } finally {
-                connection.disconnect()
-            }
+            ShaarliJwtGate.runWithSingle401Retry(
+                apiSecret = apiSecret,
+                sendOnce = { jwt ->
+                    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "DELETE"
+                        connectTimeout = 15_000
+                        readTimeout = 15_000
+                        setRequestProperty("Authorization", "Bearer $jwt")
+                        setRequestProperty("Accept", "application/json")
+                    }
+
+                    try {
+                        val code = connection.responseCode
+                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                        val body = stream?.let { input ->
+                            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
+                        }.orEmpty()
+                        code to body
+                    } finally {
+                        connection.disconnect()
+                    }
+                },
+                onSuccessBody = { Unit }
+            )
         }
     }
 
@@ -164,7 +223,7 @@ class ShaarliRestLinkUpdater(
     }
 }
 
-class ShaarliApiClient(
+class ShaarliInfoApiClient(
     private val baseUrl: String,
     private val apiSecret: String
 ) {
@@ -174,38 +233,41 @@ class ShaarliApiClient(
             require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
             require(apiSecret.isNotBlank()) { "Clé secrète API manquante" }
 
-            val jwt = ShaarliJwtSigner.createHs512Token(apiSecret)
             val endpoint = URL("$cleanBase/api/v1/info")
-            val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 15_000
-                readTimeout = 15_000
-                setRequestProperty("Authorization", "Bearer $jwt")
-                setRequestProperty("Accept", "application/json")
-            }
 
-            try {
-                val code = connection.responseCode
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val body = stream?.let { input ->
-                    BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-                }.orEmpty()
+            ShaarliJwtGate.runWithSingle401Retry(
+                apiSecret = apiSecret,
+                sendOnce = { jwt ->
+                    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 15_000
+                        readTimeout = 15_000
+                        setRequestProperty("Authorization", "Bearer $jwt")
+                        setRequestProperty("Accept", "application/json")
+                    }
 
-                if (code !in 200..299) {
-                    error("Erreur HTTP $code : $body")
+                    try {
+                        val code = connection.responseCode
+                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                        val body = stream?.let { input ->
+                            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
+                        }.orEmpty()
+                        code to body
+                    } finally {
+                        connection.disconnect()
+                    }
+                },
+                onSuccessBody = { body ->
+                    val json = JSONObject(body)
+                    val infoObj = json.optJSONObject("data") ?: json
+                    val version = infoObj.optString("version")
+                        .ifBlank { infoObj.optString("shaarli_version") }
+                        .trim()
+
+                    require(version.isNotEmpty()) { "Version Shaarli absente de la réponse API" }
+                    version
                 }
-
-                val json = JSONObject(body)
-                val infoObj = json.optJSONObject("data") ?: json
-                val version = infoObj.optString("version")
-                    .ifBlank { infoObj.optString("shaarli_version") }
-                    .trim()
-
-                require(version.isNotEmpty()) { "Version Shaarli absente de la réponse API" }
-                version
-            } finally {
-                connection.disconnect()
-            }
+            )
         }
     }
 }
