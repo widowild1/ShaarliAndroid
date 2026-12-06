@@ -21,7 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.mojo.shaarli.EditableLink
+import com.straangli.shaarli.EditableLink
 
 private fun parseNewLinkTags(raw: String): List<String> =
     raw.split(",", " ")
