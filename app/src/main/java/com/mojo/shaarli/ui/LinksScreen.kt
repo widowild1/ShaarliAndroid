@@ -64,8 +64,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mojo.shaarli.LinkVisibility
-import com.mojo.shaarli.data.ShaarliLink
+import com.straangli.shaarli.LinkVisibility
+import com.straangli.shaarli.data.ShaarliLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
