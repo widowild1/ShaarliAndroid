@@ -44,7 +44,7 @@ class ConfigRepository(context: Context) {
         prefs.edit()
             .putString(KEY_BASE_URL, cleanUrl)
             .putString(KEY_API_SECRET, config.apiSecret.trim())
-            .apply()
+            .commit()
     }
 
     companion object {
