@@ -1,4 +1,4 @@
-package com.mojo.shaarli.data
+package com.straangli.shaarli.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
