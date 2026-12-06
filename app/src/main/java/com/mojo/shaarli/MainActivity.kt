@@ -1,4 +1,4 @@
-package com.mojo.shaarli
+package com.straangli.shaarli
 
 import android.content.Intent
 import android.os.Bundle
