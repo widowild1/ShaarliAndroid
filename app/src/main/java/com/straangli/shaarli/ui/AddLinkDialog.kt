@@ -2,6 +2,8 @@ package com.straangli.shaarli.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -10,6 +12,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.EditableLink
+import com.straangli.shaarli.ShaarliTagItem
 
 private fun parseNewLinkTags(raw: String): List<String> =
     raw.split(",", " ")
@@ -29,10 +33,36 @@ private fun parseNewLinkTags(raw: String): List<String> =
         .filter { it.isNotEmpty() }
         .distinct()
 
+private fun extractActiveTagPrefix(raw: String): String {
+    val lastSpace = raw.lastIndexOf(' ')
+    val lastComma = raw.lastIndexOf(',')
+    val splitIndex = maxOf(lastSpace, lastComma)
+    val token = if (splitIndex >= 0) raw.substring(splitIndex + 1) else raw
+    return token.trim().removePrefix("#")
+}
+
+private fun applyTagSuggestion(raw: String, selectedTag: String): String {
+    val cleanTag = selectedTag.trim().removePrefix("#")
+    if (cleanTag.isEmpty()) return raw
+
+    val lastSpace = raw.lastIndexOf(' ')
+    val lastComma = raw.lastIndexOf(',')
+    val splitIndex = maxOf(lastSpace, lastComma)
+
+    return if (splitIndex >= 0) {
+        val prefixPart = raw.substring(0, splitIndex + 1).trimEnd()
+        if (prefixPart.isEmpty()) "$cleanTag, " else "$prefixPart $cleanTag, "
+    } else {
+        "$cleanTag, "
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddLinkDialog(
     initialUrl: String = "",
     initialTitle: String = "",
+    availableTags: List<ShaarliTagItem> = emptyList(),
     isSubmitting: Boolean = false,
     errorMessage: String? = null,
     onDismiss: () -> Unit,
@@ -43,6 +73,37 @@ fun AddLinkDialog(
     var description by remember { mutableStateOf("") }
     var tagsText by remember { mutableStateOf("") }
     var isPrivate by remember { mutableStateOf(false) }
+
+    val tagSuggestions = remember(tagsText, availableTags) {
+        val activePrefix = extractActiveTagPrefix(tagsText).lowercase()
+        if (activePrefix.isEmpty()) {
+            emptyList()
+        } else {
+            val selectedSet = parseNewLinkTags(tagsText).map { it.lowercase() }.toSet()
+            val candidates = availableTags
+                .map { it.copy(name = it.name.trim().removePrefix("#")) }
+                .filter { it.name.isNotEmpty() && it.name.lowercase() !in selectedSet }
+
+            val startsWith = candidates
+                .filter { it.name.lowercase().startsWith(activePrefix) }
+                .sortedWith(
+                    compareByDescending<ShaarliTagItem> { it.count }
+                        .thenBy { it.name.lowercase() }
+                )
+
+            val contains = candidates
+                .filter {
+                    val lower = it.name.lowercase()
+                    !lower.startsWith(activePrefix) && lower.contains(activePrefix)
+                }
+                .sortedWith(
+                    compareByDescending<ShaarliTagItem> { it.count }
+                        .thenBy { it.name.lowercase() }
+                )
+
+            (startsWith + contains).take(8)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
@@ -85,6 +146,27 @@ fun AddLinkDialog(
                     enabled = !isSubmitting,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!isSubmitting && tagSuggestions.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        tagSuggestions.forEach { tag ->
+                            SuggestionChip(
+                                onClick = {
+                                    tagsText = applyTagSuggestion(tagsText, tag.name)
+                                },
+                                label = {
+                                    Text(
+                                        if (tag.count > 0) "#${tag.name} (${tag.count})"
+                                        else "#${tag.name}"
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
