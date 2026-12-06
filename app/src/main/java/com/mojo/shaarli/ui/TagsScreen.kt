@@ -40,8 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.mojo.shaarli.ShaarliRestApiV1
-import com.mojo.shaarli.ShaarliTagItem
+import com.straangli.shaarli.ShaarliRestApiV1
+import com.straangli.shaarli.ShaarliTagItem
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
