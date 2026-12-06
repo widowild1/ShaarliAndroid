@@ -39,6 +39,9 @@ fun ShaarliMainScreen(
     initialLinks: List<EditableLink> = emptyList(),
     onAvailableTagsChanged: (List<ShaarliTagItem>) -> Unit = {}
 ) {
+    val restApi = remember(baseUrl, apiSecret) {
+        ShaarliRestApiV1(baseUrl = baseUrl, apiSecret = apiSecret)
+    }
     val updater = remember(baseUrl, apiSecret) {
         ShaarliRestLinkUpdater(baseUrl = baseUrl, apiSecret = apiSecret)
     }
@@ -53,10 +56,7 @@ fun ShaarliMainScreen(
 
     LaunchedEffect(baseUrl, apiSecret, refreshKey) {
         if (baseUrl.isNotBlank() && apiSecret.isNotBlank()) {
-            ShaarliRestApiV1.fetchTags(
-                baseUrl = baseUrl,
-                apiSecret = apiSecret
-            ).onSuccess { fetchedTags ->
+            restApi.fetchTags().onSuccess { fetchedTags ->
                 availableTags = fetchedTags
                 onAvailableTagsChanged(fetchedTags)
             }
@@ -101,6 +101,7 @@ fun ShaarliMainScreen(
         EditLinkDialog(
             link = targetLink,
             updater = updater,
+            availableTags = availableTags,
             onDismiss = { editingLink = null },
             onSaved = { savedLink ->
                 val index = links.indexOfFirst { it.id == savedLink.id }
