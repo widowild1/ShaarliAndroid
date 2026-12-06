@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.straangli.shaarli.AboutDialog
+import com.straangli.shaarli.AddLinkDialog
 import com.straangli.shaarli.EditableLink
 import com.straangli.shaarli.EditLinkDialog
 import com.straangli.shaarli.LinkVisibility
