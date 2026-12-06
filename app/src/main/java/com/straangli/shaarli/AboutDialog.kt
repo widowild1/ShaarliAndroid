@@ -66,6 +66,33 @@ fun getInstalledAppVersion(context: Context): AppVersionInfo {
     }
 }
 
+private fun extractShaarliVersionFromJson(rawBody: String): String {
+    val json = JSONObject(rawBody)
+    val dataObj = json.optJSONObject("data")
+    val settingsObj = dataObj?.optJSONObject("settings") ?: json.optJSONObject("settings")
+
+    val candidates = listOfNotNull(
+        json.optString("version").takeIf { it.isNotBlank() },
+        json.optString("shaarli_version").takeIf { it.isNotBlank() },
+        dataObj?.optString("version")?.takeIf { it.isNotBlank() },
+        dataObj?.optString("shaarli_version")?.takeIf { it.isNotBlank() },
+        settingsObj?.optString("version")?.takeIf { it.isNotBlank() },
+        settingsObj?.optString("shaarli_version")?.takeIf { it.isNotBlank() }
+    )
+
+    val detected = candidates.firstOrNull()?.trim().orEmpty()
+    if (detected.isNotEmpty()) {
+        return detected
+    }
+
+    val instanceTitle = settingsObj?.optString("title")?.takeIf { it.isNotBlank() }
+        ?: dataObj?.optString("title")?.takeIf { it.isNotBlank() }
+        ?: json.optString("title")?.takeIf { it.isNotBlank() }
+
+    return instanceTitle?.trim()?.let { "Instance ($it)" }
+        ?: error("Champ version absent de la réponse API")
+}
+
 suspend fun fetchShaarliVersion(
     baseUrl: String,
     apiSecret: String
@@ -100,13 +127,7 @@ suspend fun fetchShaarliVersion(
                 }
             },
             onSuccessBody = { body ->
-                val json = JSONObject(body)
-                val version = json.optString("version")
-                    .ifBlank { json.optString("shaarli_version") }
-                    .trim()
-
-                require(version.isNotEmpty()) { "Champ version absent de la réponse API" }
-                version
+                extractShaarliVersionFromJson(body)
             }
         )
     }
@@ -138,11 +159,10 @@ fun AboutDialog(
             fetchShaarliVersion(baseUrl, apiSecret)
                 .onSuccess { detectedVersion ->
                     shaarliVersion = detectedVersion
+                    versionError = null
                 }
                 .onFailure { err ->
-                    if (shaarliVersion == null) {
-                        versionError = err.message ?: "Indisponible"
-                    }
+                    versionError = err.message ?: "Indisponible"
                 }
             isLoadingVersion = false
         }
@@ -180,7 +200,11 @@ fun AboutDialog(
                         else -> Text(
                             text = versionError ?: "Non détectée",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (versionError != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                 }
