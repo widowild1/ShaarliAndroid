@@ -15,16 +15,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import com.mojo.shaarli.AboutDialog
-import com.mojo.shaarli.EditableLink
-import com.mojo.shaarli.EditLinkDialog
-import com.mojo.shaarli.LinkVisibility
-import com.mojo.shaarli.ShaarliRestApiV1
-import com.mojo.shaarli.ShaarliRestLinkUpdater
-import com.mojo.shaarli.SharedPayload
-import com.mojo.shaarli.data.ConfigRepository
-import com.mojo.shaarli.data.ShaarliApiClient
-import com.mojo.shaarli.data.ShaarliLink
+import com.straangli.shaarli.AboutDialog
+import com.straangli.shaarli.EditableLink
+import com.straangli.shaarli.EditLinkDialog
+import com.straangli.shaarli.LinkVisibility
+import com.straangli.shaarli.ShaarliRestApiV1
+import com.straangli.shaarli.ShaarliRestLinkUpdater
+import com.straangli.shaarli.SharedPayload
+import com.straangli.shaarli.data.ConfigRepository
+import com.straangli.shaarli.data.ShaarliApiClient
+import com.straangli.shaarli.data.ShaarliLink
 import kotlinx.coroutines.launch
 
 private fun ShaarliLink.toEditableLink(): EditableLink = EditableLink(
