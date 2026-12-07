@@ -2,6 +2,8 @@ package com.straangli.shaarli.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,6 +16,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -22,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.data.ShaarliConfig
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -47,20 +51,66 @@ private fun appendTagIfMissing(currentTagsText: String, tagToAdd: String): Strin
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CreateLinkScreen(
     config: ShaarliConfig,
     viewModel: CreateLinkViewModel,
+    availableTags: List<ShaarliTagItem> = emptyList(),
     onLinkCreated: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val todayTag = remember {
         LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) // AAAAMMJJ
     }
-    val hasTodayTag = remember(state.tagsText, todayTag) {
+
+    val existingTagSet = remember(state.tagsText) {
         state.tagsText
             .split(',', ' ')
-            .any { it.trim().removePrefix("#").equals(todayTag, ignoreCase = true) }
+            .map { it.trim().removePrefix("#").lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+    }
+
+    val hasTodayTag = todayTag.lowercase() in existingTagSet
+
+    // Filtre dynamique si l'utilisateur tape un préfixe après le dernier séparateur, sinon top tags fréquents
+    val activePrefix = remember(state.tagsText) {
+        val endsWithSeparator = state.tagsText.endsWith(" ") || state.tagsText.endsWith(",")
+        if (endsWithSeparator) {
+            ""
+        } else {
+            state.tagsText
+                .split(',', ' ')
+                .lastOrNull()
+                ?.trim()
+                ?.removePrefix("#")
+                ?.lowercase()
+                .orEmpty()
+        }
+    }
+
+    val suggestedTags = remember(availableTags, existingTagSet, activePrefix, todayTag) {
+        val candidates = availableTags
+            .map { it.copy(name = it.name.trim().removePrefix("#")) }
+            .filter { item ->
+                item.name.isNotEmpty() &&
+                    item.name.lowercase() !in existingTagSet &&
+                    !item.name.equals(todayTag, ignoreCase = true)
+            }
+
+        val filtered = if (activePrefix.isNotEmpty()) {
+            candidates.filter { it.name.lowercase().contains(activePrefix) }
+        } else {
+            candidates
+        }
+
+        filtered
+            .sortedWith(
+                compareByDescending<ShaarliTagItem> { it.count }
+                    .thenBy { it.name.lowercase() }
+            )
+            .take(10)
     }
 
     Column(
@@ -104,6 +154,7 @@ fun CreateLinkScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -130,6 +181,37 @@ fun CreateLinkScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            if (suggestedTags.isNotEmpty()) {
+                Text(
+                    text = if (activePrefix.isNotEmpty()) {
+                        "Tags correspondants"
+                    } else {
+                        "Tags fréquents"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    suggestedTags.forEach { tag ->
+                        SuggestionChip(
+                            onClick = {
+                                viewModel.onTagsChange(appendTagIfMissing(state.tagsText, tag.name))
+                            },
+                            label = {
+                                Text(
+                                    if (tag.count > 0) "#${tag.name} (${tag.count})"
+                                    else "#${tag.name}"
+                                )
+                            }
+                        )
+                    }
+                }
             }
         }
 
