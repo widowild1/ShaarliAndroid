@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -28,6 +30,8 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun ShaarliOverflowMenu(
+    onOpenSettings: () -> Unit,
+    onOpenActivity: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenImportExport: () -> Unit,
     modifier: Modifier = Modifier
@@ -48,6 +52,34 @@ fun ShaarliOverflowMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false }
         ) {
+            DropdownMenuItem(
+                text = { Text("Configuration") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = null
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onOpenSettings()
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text("Activité & instance") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.History,
+                        contentDescription = null
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onOpenActivity()
+                }
+            )
+
             DropdownMenuItem(
                 text = { Text("Export / Import") },
                 leadingIcon = {
