@@ -20,307 +20,334 @@ enum class LinkVisibility(val apiValue: String?) {
 
 data class ShaarliTagItem(
     val name: String,
-    val count: Int
+    val count: Int = 0
 )
 
-data class ShaarliActionItem(
-    val type: String,
-    val target: String,
-    val datetime: String
+data class ShaarliLinksPage(
+    val items: List<EditableLink>,
+    val totalCount: Int? = null
+)
+
+data class ShaarliInstanceSettings(
+    val title: String = "",
+    val headerLink: String = "",
+    val timezone: String? = null,
+    val defaultPrivateLinks: Boolean = false,
+    val enabledPlugins: List<String> = emptyList()
 )
 
 data class ShaarliInstanceInfo(
     val version: String,
-    val globalCounter: Int?,
-    val privateCounter: Int?,
-    val timezone: String?,
-    val title: String?
+    val title: String = "",
+    val globalCounter: Int? = null,
+    val privateCounter: Int? = null,
+    val timezone: String? = null,
+    val settings: ShaarliInstanceSettings = ShaarliInstanceSettings()
 )
 
-data class LinksPageResult(
-    val items: List<EditableLink>,
-    val totalCount: Int?
+data class ShaarliActionItem(
+    val type: String,
+    val target: String = "",
+    val datetime: String = ""
 )
 
 class ShaarliRestApiV1(
     private val baseUrl: String,
     private val apiSecret: String
 ) {
+    private fun requireConfig(): String {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
+        require(apiSecret.isNotBlank()) { "Clé secrète API manquante" }
+        return cleanBase
+    }
 
-    // -------------------------------------------------------------------------
-    // LINKS (/api/v1/links)
-    // -------------------------------------------------------------------------
+    private fun encodePathSegment(value: String): String {
+        return URLEncoder.encode(value.trim(), StandardCharsets.UTF_8.toString())
+            .replace("+", "%20")
+    }
+
+    private fun encodeQueryValue(value: String): String {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8.toString())
+    }
+
+    private suspend fun <T> executeRequest(
+        pathAndQuery: String,
+        method: String = "GET",
+        jsonBody: String? = null,
+        parseBody: (String) -> T
+    ): Result<T> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanBase = requireConfig()
+            val normalizedPath = if (pathAndQuery.startsWith("/")) pathAndQuery else "/$pathAndQuery"
+            val endpoint = URL("$cleanBase$normalizedPath")
+
+            ShaarliJwtGate.runWithSingle401Retry(
+                apiSecret = apiSecret,
+                sendOnce = { jwt ->
+                    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+                        requestMethod = method
+                        connectTimeout = 15_000
+                        readTimeout = 15_000
+                        setRequestProperty("Authorization", "Bearer $jwt")
+                        setRequestProperty("Accept", "application/json")
+                        if (jsonBody != null) {
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        }
+                    }
+
+                    try {
+                        if (jsonBody != null) {
+                            OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
+                                writer.write(jsonBody)
+                                writer.flush()
+                            }
+                        }
+
+                        val code = connection.responseCode
+                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                        val body = stream?.let { input ->
+                            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
+                        }.orEmpty()
+                        code to body
+                    } finally {
+                        connection.disconnect()
+                    }
+                },
+                onSuccessBody = parseBody
+            )
+        }
+    }
+
+    // --- LINKS (/api/v1/links) ---
 
     suspend fun fetchLinks(
         offset: Int = 0,
         limit: Int = 20,
-        searchTerm: String? = null,
+        searchTerm: String = "",
         searchTags: List<String> = emptyList(),
+        untaggedOnly: Boolean = false,
         visibility: LinkVisibility = LinkVisibility.ALL
-    ): Result<LinksPageResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            val queryParams = buildList {
-                add("offset" to offset.coerceAtLeast(0).toString())
-                add("limit" to limit.coerceAtLeast(1).toString())
-                searchTerm?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    add("searchterm" to it)
-                }
-                val cleanTags = searchTags
-                    .map { it.trim().removePrefix("#") }
-                    .filter { it.isNotEmpty() }
-                if (cleanTags.isNotEmpty()) {
-                    add("searchtags" to cleanTags.joinToString(" "))
-                }
-                visibility.apiValue?.let {
-                    add("visibility" to it)
-                }
+    ): Result<ShaarliLinksPage> {
+        val params = mutableListOf<String>()
+        params.add("offset=${offset.coerceAtLeast(0)}")
+        params.add("limit=${limit.coerceAtLeast(1)}")
+
+        val cleanSearch = searchTerm.trim()
+        if (cleanSearch.isNotEmpty()) {
+            params.add("searchterm=${encodeQueryValue(cleanSearch)}")
+        }
+
+        if (untaggedOnly) {
+            params.add("searchtags=false")
+        } else {
+            val cleanTags = searchTags
+                .map { it.trim().removePrefix("#") }
+                .filter { it.isNotEmpty() }
+            if (cleanTags.isNotEmpty()) {
+                params.add("searchtags=${encodeQueryValue(cleanTags.joinToString(" "))}")
             }
+        }
 
-            val body = requestJson(
-                method = "GET",
-                pathWithQuery = "/api/v1/links" + encodeQuery(queryParams)
-            )
+        visibility.apiValue?.let { vis ->
+            params.add("visibility=${encodeQueryValue(vis)}")
+        }
 
-            val trimmed = body.trimStart()
-            val array: JSONArray
-            var total: Int? = null
-
-            if (trimmed.startsWith("[")) {
-                array = JSONArray(trimmed)
-            } else {
-                val root = JSONObject(trimmed)
-                array = when {
-                    root.has("items") && root.optJSONArray("items") != null -> root.getJSONArray("items")
-                    root.has("data") && root.optJSONArray("data") != null -> root.getJSONArray("data")
-                    root.optJSONObject("data")?.optJSONArray("items") != null ->
-                        root.getJSONObject("data").getJSONArray("items")
-                    else -> JSONArray()
-                }
-                total = when {
-                    root.has("total_count") -> root.optInt("total_count", -1).takeIf { it >= 0 }
-                    root.optJSONObject("data")?.has("total_count") == true ->
-                        root.getJSONObject("data").optInt("total_count", -1).takeIf { it >= 0 }
-                    else -> null
-                }
-            }
-
-            val parsed = mutableListOf<EditableLink>()
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                parsed.add(parseLinkObject(obj))
-            }
-
-            LinksPageResult(items = parsed, totalCount = total)
+        val query = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
+        return executeRequest(
+            pathAndQuery = "/api/v1/links$query",
+            method = "GET"
+        ) { body ->
+            parseLinksPage(body)
         }
     }
 
-    suspend fun getLink(linkId: Long): Result<EditableLink> = withContext(Dispatchers.IO) {
-        runCatching {
-            val body = requestJson(
-                method = "GET",
-                pathWithQuery = "/api/v1/links/$linkId"
-            )
-            val root = JSONObject(body)
-            val obj = root.optJSONObject("data") ?: root
-            parseLinkObject(obj, fallbackId = linkId)
+    suspend fun fetchLinkById(linkId: Long): Result<EditableLink> {
+        return executeRequest(
+            pathAndQuery = "/api/v1/links/$linkId",
+            method = "GET"
+        ) { body ->
+            parseSingleLink(body, fallbackId = linkId)
         }
     }
 
-    suspend fun createLink(link: EditableLink): Result<EditableLink> = withContext(Dispatchers.IO) {
-        runCatching {
-            val payload = buildLinkPayload(link)
-            val body = requestJson(
-                method = "POST",
-                pathWithQuery = "/api/v1/links",
-                jsonPayload = payload.toString()
-            )
-            val root = JSONObject(body)
-            val obj = root.optJSONObject("data") ?: root
-            parseLinkObject(obj, fallback = link)
-        }
-    }
-
-    suspend fun updateLink(link: EditableLink): Result<EditableLink> = withContext(Dispatchers.IO) {
-        runCatching {
-            val payload = buildLinkPayload(link)
-            val body = requestJson(
-                method = "PUT",
-                pathWithQuery = "/api/v1/links/${link.id}",
-                jsonPayload = payload.toString()
-            )
-            val root = JSONObject(body)
-            val obj = root.optJSONObject("data") ?: root
-            parseLinkObject(obj, fallback = link)
-        }
-    }
-
-    suspend fun deleteLink(linkId: Long): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            requestJson(
-                method = "DELETE",
-                pathWithQuery = "/api/v1/links/$linkId"
-            )
-            Unit
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // TAGS (/api/v1/tags)
-    // -------------------------------------------------------------------------
-
-    suspend fun fetchTags(): Result<List<ShaarliTagItem>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val body = requestJson(
-                method = "GET",
-                pathWithQuery = "/api/v1/tags"
-            )
-            parseTagsResponse(body)
-        }
-    }
-
-    suspend fun getTag(tagName: String): Result<ShaarliTagItem> = withContext(Dispatchers.IO) {
-        runCatching {
-            val encoded = encodePathSegment(tagName.trim().removePrefix("#"))
-            val body = requestJson(
-                method = "GET",
-                pathWithQuery = "/api/v1/tags/$encoded"
-            )
-            val root = JSONObject(body)
-            val obj = root.optJSONObject("data") ?: root
-            val name = obj.optString("name", tagName).ifBlank { tagName }
-            val count = obj.optInt("count", 0)
-            ShaarliTagItem(name = name, count = count)
-        }
-    }
-
-    suspend fun renameTag(oldTagName: String, newTagName: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanOld = oldTagName.trim().removePrefix("#")
-            val cleanNew = newTagName.trim().removePrefix("#")
-            require(cleanOld.isNotEmpty()) { "Nom du tag source manquant" }
-            require(cleanNew.isNotEmpty()) { "Nouveau nom de tag manquant" }
-
-            val encoded = encodePathSegment(cleanOld)
-            val payload = JSONObject().put("name", cleanNew)
-            requestJson(
-                method = "PUT",
-                pathWithQuery = "/api/v1/tags/$encoded",
-                jsonPayload = payload.toString()
-            )
-            Unit
-        }
-    }
-
-    suspend fun deleteTag(tagName: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanTag = tagName.trim().removePrefix("#")
-            require(cleanTag.isNotEmpty()) { "Nom de tag manquant" }
-            val encoded = encodePathSegment(cleanTag)
-            requestJson(
-                method = "DELETE",
-                pathWithQuery = "/api/v1/tags/$encoded"
-            )
-            Unit
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // ACTIONS (/api/v1/actions)
-    // -------------------------------------------------------------------------
-
-    suspend fun fetchActions(
-        offset: Int = 0,
-        limit: Int = 30
-    ): Result<List<ShaarliActionItem>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val query = encodeQuery(
-                listOf(
-                    "offset" to offset.coerceAtLeast(0).toString(),
-                    "limit" to limit.coerceAtLeast(1).toString()
-                )
-            )
-            val body = requestJson(
-                method = "GET",
-                pathWithQuery = "/api/v1/actions$query"
-            )
-
-            val root = JSONObject(body)
-            val array = when {
-                root.has("items") && root.optJSONArray("items") != null -> root.getJSONArray("items")
-                root.has("data") && root.optJSONArray("data") != null -> root.getJSONArray("data")
-                root.optJSONObject("data")?.optJSONArray("items") != null ->
-                    root.getJSONObject("data").getJSONArray("items")
-                else -> JSONArray()
-            }
-
-            val result = mutableListOf<ShaarliActionItem>()
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                result.add(
-                    ShaarliActionItem(
-                        type = obj.optString("type", obj.optString("action", "ACTION")).trim(),
-                        target = obj.optString("target", obj.optString("link", obj.optString("tag", ""))).trim(),
-                        datetime = obj.optString("datetime", obj.optString("date", obj.optString("time", ""))).trim()
-                    )
-                )
-            }
-            result
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // INFO (/api/v1/info)
-    // -------------------------------------------------------------------------
-
-    suspend fun fetchInfo(): Result<ShaarliInstanceInfo> = withContext(Dispatchers.IO) {
-        runCatching {
-            val body = requestJson(
-                method = "GET",
-                pathWithQuery = "/api/v1/info"
-            )
-            val root = JSONObject(body)
-            val infoObj = root.optJSONObject("data") ?: root
-            val settingsObj = infoObj.optJSONObject("settings")
-
-            val version = infoObj.optString("version")
-                .ifBlank { infoObj.optString("shaarli_version") }
-                .trim()
-                .ifEmpty { "dev" }
-
-            ShaarliInstanceInfo(
-                version = version,
-                globalCounter = if (infoObj.has("global_counter")) infoObj.optInt("global_counter") else null,
-                privateCounter = if (infoObj.has("private_counter")) infoObj.optInt("private_counter") else null,
-                timezone = settingsObj?.optString("timezone")?.takeIf { it.isNotBlank() },
-                title = settingsObj?.optString("title")?.takeIf { it.isNotBlank() }
-            )
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // TRANSPORT & PARSING HELPERS
-    // -------------------------------------------------------------------------
-
-    private fun buildLinkPayload(link: EditableLink): JSONObject {
-        val cleanTags = link.tags
-            .map { it.trim().removePrefix("#") }
-            .filter { it.isNotEmpty() }
-            .distinct()
-
-        return JSONObject()
+    suspend fun createLink(link: EditableLink): Result<EditableLink> {
+        val payload = JSONObject()
             .put("url", link.url.trim())
             .put("title", link.title.trim())
             .put("description", link.description)
-            .put("tags", JSONArray(cleanTags))
+            .put("tags", JSONArray(link.tags.map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }))
             .put("private", link.isPrivate)
+            .toString()
+
+        return executeRequest(
+            pathAndQuery = "/api/v1/links",
+            method = "POST",
+            jsonBody = payload
+        ) { body ->
+            if (body.isBlank()) link else parseSingleLink(body, fallback = link)
+        }
+    }
+
+    suspend fun updateLink(link: EditableLink): Result<EditableLink> {
+        val payload = JSONObject()
+            .put("url", link.url.trim())
+            .put("title", link.title.trim())
+            .put("description", link.description)
+            .put("tags", JSONArray(link.tags.map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }))
+            .put("private", link.isPrivate)
+            .toString()
+
+        return executeRequest(
+            pathAndQuery = "/api/v1/links/${link.id}",
+            method = "PUT",
+            jsonBody = payload
+        ) { body ->
+            if (body.isBlank()) link else parseSingleLink(body, fallback = link)
+        }
+    }
+
+    suspend fun deleteLink(linkId: Long): Result<Unit> {
+        return executeRequest(
+            pathAndQuery = "/api/v1/links/$linkId",
+            method = "DELETE"
+        ) { Unit }
+    }
+
+    // --- TAGS (/api/v1/tags) ---
+
+    suspend fun fetchTags(): Result<List<ShaarliTagItem>> {
+        return executeRequest(
+            pathAndQuery = "/api/v1/tags",
+            method = "GET"
+        ) { body ->
+            parseTagsList(body)
+        }
+    }
+
+    suspend fun fetchTag(tagName: String): Result<ShaarliTagItem> {
+        val encoded = encodePathSegment(tagName.removePrefix("#"))
+        return executeRequest(
+            pathAndQuery = "/api/v1/tags/$encoded",
+            method = "GET"
+        ) { body ->
+            parseSingleTag(body, fallbackName = tagName.trim().removePrefix("#"))
+        }
+    }
+
+    suspend fun renameTag(oldTagName: String, newTagName: String): Result<ShaarliTagItem> {
+        val cleanOld = oldTagName.trim().removePrefix("#")
+        val cleanNew = newTagName.trim().removePrefix("#")
+        require(cleanOld.isNotEmpty()) { "Nom du tag actuel manquant" }
+        require(cleanNew.isNotEmpty()) { "Nouveau nom de tag manquant" }
+
+        val encoded = encodePathSegment(cleanOld)
+        val payload = JSONObject()
+            .put("name", cleanNew)
+            .toString()
+
+        return executeRequest(
+            pathAndQuery = "/api/v1/tags/$encoded",
+            method = "PUT",
+            jsonBody = payload
+        ) { body ->
+            if (body.isBlank()) ShaarliTagItem(name = cleanNew)
+            else parseSingleTag(body, fallbackName = cleanNew)
+        }
+    }
+
+    suspend fun deleteTag(tagName: String): Result<Unit> {
+        val cleanName = tagName.trim().removePrefix("#")
+        require(cleanName.isNotEmpty()) { "Nom du tag manquant" }
+        val encoded = encodePathSegment(cleanName)
+
+        return executeRequest(
+            pathAndQuery = "/api/v1/tags/$encoded",
+            method = "DELETE"
+        ) { Unit }
+    }
+
+    // --- INFO & HISTORY (/api/v1/info, /api/v1/history) ---
+
+    suspend fun fetchInfo(): Result<ShaarliInstanceInfo> {
+        return executeRequest(
+            pathAndQuery = "/api/v1/info",
+            method = "GET"
+        ) { body ->
+            parseInstanceInfo(body)
+        }
+    }
+
+    suspend fun fetchActions(
+        offset: Int = 0,
+        limit: Int = 30,
+        since: String? = null
+    ): Result<List<ShaarliActionItem>> {
+        val params = mutableListOf(
+            "offset=${offset.coerceAtLeast(0)}",
+            "limit=${limit.coerceAtLeast(1)}"
+        )
+        if (!since.isNullOrBlank()) {
+            params.add("since=${encodeQueryValue(since.trim())}")
+        }
+        val query = "?${params.joinToString("&")}"
+
+        return executeRequest(
+            pathAndQuery = "/api/v1/history$query",
+            method = "GET"
+        ) { body ->
+            parseActionsList(body)
+        }
+    }
+
+    // --- PARSERS ---
+
+    private fun parseLinksPage(rawBody: String): ShaarliLinksPage {
+        if (rawBody.isBlank()) return ShaarliLinksPage(items = emptyList(), totalCount = 0)
+
+        val root = JSONObject(rawBody)
+        val total = when {
+            root.has("total") && !root.isNull("total") -> root.optInt("total")
+            root.has("total_count") && !root.isNull("total_count") -> root.optInt("total_count")
+            else -> null
+        }
+
+        val array = when {
+            root.optJSONArray("data") != null -> root.optJSONArray("data")
+            root.optJSONArray("links") != null -> root.optJSONArray("links")
+            else -> null
+        }
+
+        val items = mutableListOf<EditableLink>()
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                items.add(parseLinkObject(obj))
+            }
+        }
+
+        return ShaarliLinksPage(items = items, totalCount = total)
+    }
+
+    private fun parseSingleLink(
+        rawBody: String,
+        fallbackId: Long = 0L,
+        fallback: EditableLink? = null
+    ): EditableLink {
+        if (rawBody.isBlank()) {
+            return fallback ?: EditableLink(id = fallbackId, url = "", title = "")
+        }
+        val root = JSONObject(rawBody)
+        val obj = root.optJSONObject("data") ?: root
+        return parseLinkObject(obj, fallbackId = fallbackId, fallback = fallback)
     }
 
     private fun parseLinkObject(
         obj: JSONObject,
-        fallback: EditableLink? = null,
-        fallbackId: Long = 0L
+        fallbackId: Long = 0L,
+        fallback: EditableLink? = null
     ): EditableLink {
-        val defaultId = fallback?.id ?: fallbackId
         val parsedTags = mutableListOf<String>()
         val tagsArray = obj.optJSONArray("tags")
         if (tagsArray != null) {
@@ -334,174 +361,157 @@ class ShaarliRestApiV1(
             parsedTags.addAll(fallback.tags)
         }
 
+        val idVal = obj.optLong("id", fallback?.id ?: fallbackId)
+        val urlVal = obj.optString("url", fallback?.url.orEmpty()).trim()
+        val titleVal = obj.optString("title", fallback?.title.orEmpty())
+        val descVal = obj.optString("description", fallback?.description.orEmpty())
+        val privateVal = if (obj.has("private")) {
+            obj.optBoolean("private", fallback?.isPrivate ?: false)
+        } else {
+            fallback?.isPrivate ?: false
+        }
+
         return EditableLink(
-            id = obj.optLong("id", defaultId),
-            url = obj.optString("url", fallback?.url.orEmpty()).ifBlank { fallback?.url.orEmpty() },
-            title = obj.optString("title", fallback?.title.orEmpty()),
-            description = obj.optString("description", fallback?.description.orEmpty()),
+            id = idVal,
+            url = urlVal,
+            title = titleVal,
+            description = descVal,
             tags = parsedTags,
-            isPrivate = obj.optBoolean("private", fallback?.isPrivate ?: false)
+            isPrivate = privateVal
         )
     }
 
-    private fun parseTagsResponse(body: String): List<ShaarliTagItem> {
-        val trimmed = body.trimStart()
-        val list = mutableListOf<ShaarliTagItem>()
+    private fun parseTagsList(rawBody: String): List<ShaarliTagItem> {
+        if (rawBody.isBlank()) return emptyList()
 
-        if (trimmed.startsWith("[")) {
-            val rootArray = JSONArray(trimmed)
-            for (i in 0 until rootArray.length()) {
-                val item = rootArray.opt(i)
-                when (item) {
-                    is JSONObject -> {
-                        val name = item.optString("name", item.optString("tag", "")).trim()
-                        if (name.isNotEmpty()) {
-                            list.add(ShaarliTagItem(name = name, count = item.optInt("count", 0)))
-                        }
-                    }
-                    is String -> {
-                        val clean = item.trim()
-                        if (clean.isNotEmpty()) {
-                            list.add(ShaarliTagItem(name = clean, count = 0))
-                        }
-                    }
-                }
-            }
-            return list
-        }
+        val root = JSONObject(rawBody)
+        val container = root.optJSONObject("data") ?: root
+        val result = mutableListOf<ShaarliTagItem>()
 
-        val root = JSONObject(trimmed)
-        val dataArray = root.optJSONArray("data")
-        val rootArray = root.optJSONArray("items")
-        val dataObj = root.optJSONObject("data")
-
-        val array = dataArray ?: rootArray
+        val array = container.optJSONArray("tags") ?: root.optJSONArray("data")
         if (array != null) {
             for (i in 0 until array.length()) {
-                val item = array.opt(i)
-                when (item) {
-                    is JSONObject -> {
-                        val name = item.optString("name", item.optString("tag", "")).trim()
-                        if (name.isNotEmpty()) {
-                            list.add(ShaarliTagItem(name = name, count = item.optInt("count", 0)))
-                        }
+                val obj = array.optJSONObject(i)
+                if (obj != null) {
+                    val name = obj.optString("name").trim().removePrefix("#")
+                    if (name.isNotEmpty()) {
+                        val count = obj.optInt("count", obj.optInt("nb_links", 0))
+                        result.add(ShaarliTagItem(name = name, count = count))
                     }
-                    is String -> {
-                        val clean = item.trim()
-                        if (clean.isNotEmpty()) {
-                            list.add(ShaarliTagItem(name = clean, count = 0))
-                        }
+                } else {
+                    val str = array.optString(i).trim().removePrefix("#")
+                    if (str.isNotEmpty()) {
+                        result.add(ShaarliTagItem(name = str, count = 0))
                     }
                 }
             }
-            return list
+            return result
         }
 
-        val mapSource = dataObj ?: if (dataArray == null && rootArray == null) root else null
-        if (mapSource != null) {
-            val keys = mapSource.keys()
-            while (keys.hasNext()) {
-                val key = keys.next().trim()
-                if (key.isEmpty()) continue
-                val value = mapSource.opt(key)
-                val count = when (value) {
-                    is Number -> value.toInt()
-                    is JSONObject -> value.optInt("count", 0)
-                    else -> 0
-                }
-                list.add(ShaarliTagItem(name = key, count = count))
+        val keys = container.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val cleanName = key.trim().removePrefix("#")
+            if (cleanName.isNotEmpty()) {
+                val count = container.optInt(key, 0)
+                result.add(ShaarliTagItem(name = cleanName, count = count))
             }
         }
-
-        return list
+        return result
     }
 
-    private suspend fun requestJson(
-        method: String,
-        pathWithQuery: String,
-        jsonPayload: String? = null
-    ): String {
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
-        require(apiSecret.isNotBlank()) { "Clé secrète API manquante" }
+    private fun parseSingleTag(rawBody: String, fallbackName: String): ShaarliTagItem {
+        if (rawBody.isBlank()) return ShaarliTagItem(name = fallbackName)
+        val root = JSONObject(rawBody)
+        val obj = root.optJSONObject("data") ?: root
+        val name = obj.optString("name", fallbackName).trim().removePrefix("#").ifBlank { fallbackName }
+        val count = obj.optInt("count", obj.optInt("nb_links", 0))
+        return ShaarliTagItem(name = name, count = count)
+    }
 
-        val endpoint = URL("$cleanBase$pathWithQuery")
+    private fun parseInstanceInfo(rawBody: String): ShaarliInstanceInfo {
+        val root = JSONObject(rawBody)
+        val dataObj = root.optJSONObject("data") ?: root
+        val settingsObj = dataObj.optJSONObject("settings") ?: root.optJSONObject("settings")
 
-        return ShaarliJwtGate.runWithSingle401Retry(
-            apiSecret = apiSecret,
-            sendOnce = { jwt ->
-                val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-                    requestMethod = method
-                    connectTimeout = 15_000
-                    readTimeout = 15_000
-                    setRequestProperty("Authorization", "Bearer $jwt")
-                    setRequestProperty("Accept", "application/json")
-                    if (jsonPayload != null) {
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    }
-                }
+        val version = listOfNotNull(
+            root.optString("version").takeIf { it.isNotBlank() },
+            root.optString("shaarli_version").takeIf { it.isNotBlank() },
+            dataObj.optString("version").takeIf { it.isNotBlank() },
+            dataObj.optString("shaarli_version").takeIf { it.isNotBlank() },
+            settingsObj?.optString("version")?.takeIf { it.isNotBlank() },
+            settingsObj?.optString("shaarli_version")?.takeIf { it.isNotBlank() }
+        ).firstOrNull()?.trim().orEmpty().ifBlank { "inconnue" }
 
-                try {
-                    if (jsonPayload != null) {
-                        OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
-                            writer.write(jsonPayload)
-                            writer.flush()
-                        }
-                    }
+        val title = settingsObj?.optString("title")?.takeIf { it.isNotBlank() }
+            ?: dataObj.optString("title").takeIf { it.isNotBlank() }
+            ?: root.optString("title").orEmpty()
 
-                    val code = connection.responseCode
-                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                    val body = stream?.let { input ->
-                        BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-                    }.orEmpty()
-                    code to body
-                } finally {
-                    connection.disconnect()
-                }
-            },
-            onSuccessBody = { body -> body }
+        val globalCounter = when {
+            dataObj.has("global_counter") && !dataObj.isNull("global_counter") -> dataObj.optInt("global_counter")
+            dataObj.has("public_links") && !dataObj.isNull("public_links") -> dataObj.optInt("public_links")
+            else -> null
+        }
+
+        val privateCounter = when {
+            dataObj.has("private_counter") && !dataObj.isNull("private_counter") -> dataObj.optInt("private_counter")
+            dataObj.has("private_links") && !dataObj.isNull("private_links") -> dataObj.optInt("private_links")
+            else -> null
+        }
+
+        val timezone = settingsObj?.optString("timezone")?.takeIf { it.isNotBlank() }
+            ?: dataObj.optString("timezone").takeIf { it.isNotBlank() }
+
+        val headerLink = settingsObj?.optString("header_link").orEmpty()
+        val defaultPrivate = settingsObj?.optBoolean("default_private_links", false) ?: false
+
+        val plugins = mutableListOf<String>()
+        val pluginsArray = settingsObj?.optJSONArray("enabled_plugins")
+        if (pluginsArray != null) {
+            for (i in 0 until pluginsArray.length()) {
+                val p = pluginsArray.optString(i).trim()
+                if (p.isNotEmpty()) plugins.add(p)
+            }
+        }
+
+        return ShaarliInstanceInfo(
+            version = version,
+            title = title.trim(),
+            globalCounter = globalCounter,
+            privateCounter = privateCounter,
+            timezone = timezone?.trim(),
+            settings = ShaarliInstanceSettings(
+                title = title.trim(),
+                headerLink = headerLink.trim(),
+                timezone = timezone?.trim(),
+                defaultPrivateLinks = defaultPrivate,
+                enabledPlugins = plugins
+            )
         )
     }
 
-    private fun extractCompactErrorSnippet(rawBody: String, maxLength: Int = 160): String {
-        val trimmed = rawBody.trim()
-        if (trimmed.isEmpty()) return ""
+    private fun parseActionsList(rawBody: String): List<ShaarliActionItem> {
+        if (rawBody.isBlank()) return emptyList()
+        val root = JSONObject(rawBody)
+        val array = root.optJSONArray("data")
+            ?: root.optJSONArray("history")
+            ?: root.optJSONArray("actions")
+            ?: return emptyList()
 
-        val jsonMsg = try {
-            if (trimmed.startsWith("{")) {
-                val obj = JSONObject(trimmed)
-                obj.optString("message")
-                    .ifBlank { obj.optString("error") }
-                    .ifBlank { obj.optString("detail") }
-            } else {
-                ""
-            }
-        } catch (_: Exception) {
-            ""
+        val items = mutableListOf<ShaarliActionItem>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val type = obj.optString("type", obj.optString("action", "")).trim()
+            val target = obj.optString("target", obj.optString("url", obj.optString("title", ""))).trim()
+            val datetime = obj.optString("datetime", obj.optString("date", obj.optString("created", ""))).trim()
+            items.add(
+                ShaarliActionItem(
+                    type = type,
+                    target = target,
+                    datetime = datetime
+                )
+            )
         }
-
-        val normalized = jsonMsg.ifBlank {
-            trimmed.replace(Regex("""\s+"""), " ")
-        }
-        return if (normalized.length <= maxLength) {
-            normalized
-        } else {
-            normalized.take(maxLength).trimEnd() + "…"
-        }
+        return items
     }
-
-    private fun encodeQuery(params: List<Pair<String, String>>): String {
-        if (params.isEmpty()) return ""
-        return "?" + params.joinToString("&") { (key, value) ->
-            val encKey = URLEncoder.encode(key, StandardCharsets.UTF_8.name())
-            val encVal = URLEncoder.encode(value, StandardCharsets.UTF_8.name())
-                .replace("+", "%20")
-            "$encKey=$encVal"
-        }
-    }
-
-    private fun encodePathSegment(segment: String): String =
-        URLEncoder.encode(segment, StandardCharsets.UTF_8.name())
-            .replace("+", "%20")
 }
