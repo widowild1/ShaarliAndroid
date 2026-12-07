@@ -91,3 +91,36 @@ jobs:
           name: shaarli-android-release-apk
           path: ${{ env.RELEASE_APK_OUT }}
           if-no-files-found: error
+
+      - name: Publish APK to Forgejo Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.ref_name == 'stable'
+        env:
+          FORGEJO_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          REPO_FULL: ${{ github.repository }}
+          APK_FILE: ${{ env.RELEASE_APK_OUT }}
+          RUN_NUM: ${{ forgejo.run_number || github.run_number || '1' }}
+        run: |
+          set -e
+          TAG_NAME="${{ github.ref_name }}"
+          if [ "$TAG_NAME" = "stable" ]; then
+            TAG_NAME="stable-0.1.${RUN_NUM}"
+          fi
+          API_BASE="${{ github.server_url }}/api/v1/repos/${REPO_FULL}"
+
+          RELEASE_ID=$(curl -sS -H "Authorization: token ${FORGEJO_TOKEN}" \
+            "${API_BASE}/releases/tags/${TAG_NAME}" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1)
+
+          if [ -z "$RELEASE_ID" ]; then
+            RELEASE_ID=$(curl -sS -X POST \
+              -H "Authorization: token ${FORGEJO_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d "{\"tag_name\":\"${TAG_NAME}\",\"target_commitish\":\"${GITHUB_REF_NAME}\",\"name\":\"Shaarli Android ${TAG_NAME}\",\"draft\":false,\"prerelease\":false}" \
+              "${API_BASE}/releases" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1)
+          fi
+
+          test -n "$RELEASE_ID"
+          curl -sS -X POST \
+            -H "Authorization: token ${FORGEJO_TOKEN}" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary @"${APK_FILE}" \
+            "${API_BASE}/releases/${RELEASE_ID}/assets?name=$(basename "${APK_FILE}")" > /dev/null
