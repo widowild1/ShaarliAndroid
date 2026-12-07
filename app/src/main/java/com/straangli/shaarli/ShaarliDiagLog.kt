@@ -36,4 +36,10 @@ object ShaarliDiagLog {
             Log.d("ShaarliHttpDiag", message)
         }
     }
+
+    fun diag(message: String) {
+        if (enabled) {
+            Log.d("ShaarliDiag", message)
+        }
+    }
 }
