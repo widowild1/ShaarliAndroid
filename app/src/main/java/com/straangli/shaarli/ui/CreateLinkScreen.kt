@@ -10,20 +10,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.data.ShaarliConfig
@@ -63,6 +71,7 @@ fun CreateLinkScreen(
     val todayTag = remember {
         LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) // AAAAMMJJ
     }
+    var showMarkdownPreview by remember { mutableStateOf(false) }
 
     val existingTagSet = remember(state.tagsText) {
         state.tagsText
@@ -74,7 +83,6 @@ fun CreateLinkScreen(
 
     val hasTodayTag = todayTag.lowercase() in existingTagSet
 
-    // Filtre dynamique si l'utilisateur tape un préfixe après le dernier séparateur, sinon top tags fréquents
     val activePrefix = remember(state.tagsText) {
         val endsWithSeparator = state.tagsText.endsWith(" ") || state.tagsText.endsWith(",")
         if (endsWithSeparator) {
@@ -135,13 +143,72 @@ fun CreateLinkScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        OutlinedTextField(
-            value = state.description,
-            onValueChange = viewModel::onDescriptionChange,
-            label = { Text("Description / Note") },
-            minLines = 3,
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth()
-        )
+        ) {
+            OutlinedTextField(
+                value = state.description,
+                onValueChange = viewModel::onDescriptionChange,
+                label = { Text("Description / Note (Markdown)") },
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Syntaxe Markdown supportée",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(
+                    enabled = state.description.isNotBlank(),
+                    onClick = { showMarkdownPreview = !showMarkdownPreview }
+                ) {
+                    Icon(
+                        imageVector = if (showMarkdownPreview) {
+                            Icons.Default.VisibilityOff
+                        } else {
+                            Icons.Default.Visibility
+                        },
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .padding(end = 4.dp)
+                    )
+                    Text(if (showMarkdownPreview) "Masquer aperçu" else "Aperçu Markdown")
+                }
+            }
+
+            if (showMarkdownPreview && state.description.isNotBlank()) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(10.dp)
+                    ) {
+                        Text(
+                            text = "Aperçu Markdown",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        MarkdownText(
+                            markdown = state.description,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        }
 
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
