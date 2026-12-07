@@ -26,6 +26,7 @@ import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.ShaarliRestLinkUpdater
 import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.SharedPayload
+import com.straangli.shaarli.data.ClientBookmarkCache
 import com.straangli.shaarli.data.ConfigRepository
 import com.straangli.shaarli.data.ShaarliApiClient
 import com.straangli.shaarli.data.ShaarliLink
@@ -64,6 +65,36 @@ private fun EditableLink.toDomainLink(
     created = createdLabel
 )
 
+private fun filterCachedLinks(
+    source: List<ShaarliLink>,
+    query: String,
+    visibility: LinkVisibility,
+    tags: List<String>
+): List<ShaarliLink> {
+    val cleanQuery = query.trim().lowercase()
+    val cleanTags = tags.map { it.trim().removePrefix("#").lowercase() }.filter { it.isNotEmpty() }
+
+    return source.filter { item ->
+        val matchesVisibility = when (visibility) {
+            LinkVisibility.ALL -> true
+            LinkVisibility.PUBLIC -> !item.isPrivate
+            LinkVisibility.PRIVATE -> item.isPrivate
+        }
+        val matchesQuery = cleanQuery.isEmpty() ||
+            item.title.lowercase().contains(cleanQuery) ||
+            item.url.lowercase().contains(cleanQuery) ||
+            item.description.lowercase().contains(cleanQuery) ||
+            item.tags.any { it.lowercase().contains(cleanQuery) }
+        val matchesTags = if (cleanTags.isEmpty()) {
+            true
+        } else {
+            val itemTags = item.tags.map { it.lowercase() }.toSet()
+            cleanTags.all { it in itemTags }
+        }
+        matchesVisibility && matchesQuery && matchesTags
+    }
+}
+
 @Composable
 fun ShaarliApp(
     configRepository: ConfigRepository,
@@ -72,21 +103,27 @@ fun ShaarliApp(
     backupViewModel: ShaarliBackupViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val cache = remember(context) { ClientBookmarkCache(context) }
     val legacyApiClient = remember { ShaarliApiClient() }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val initialCachedLinks = remember { cache.loadLinks() }
+    val initialCachedTags = remember { cache.loadTags() }
+
     var currentScreen by remember { mutableStateOf("links") }
     var config by remember { mutableStateOf(configRepository.loadConfig()) }
-    var links by remember { mutableStateOf<List<ShaarliLink>>(emptyList()) }
-    var availableTags by remember { mutableStateOf<List<ShaarliTagItem>>(emptyList()) }
+    var links by remember { mutableStateOf(initialCachedLinks.take(20)) }
+    var availableTags by remember { mutableStateOf(initialCachedTags) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedVisibility by remember { mutableStateOf(LinkVisibility.ALL) }
     var selectedTags by remember { mutableStateOf<List<String>>(emptyList()) }
     var tagFilterInput by remember { mutableStateOf("") }
     var offset by remember { mutableIntStateOf(0) }
     val limit = 20
-    var totalCount by remember { mutableStateOf<Int?>(null) }
+    var totalCount by remember {
+        mutableStateOf<Int?>(initialCachedLinks.size.takeIf { it > 0 })
+    }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -105,6 +142,7 @@ fun ShaarliApp(
 
     var linksJob by remember { mutableStateOf<Job?>(null) }
     var tagsJob by remember { mutableStateOf<Job?>(null) }
+    var searchDebounceJob by remember { mutableStateOf<Job?>(null) }
 
     val restApi = remember(config.baseUrl, config.apiSecret) {
         ShaarliRestApiV1(
@@ -120,9 +158,28 @@ fun ShaarliApp(
         )
     }
 
+    fun applyLocalCacheFallback(
+        query: String,
+        visibility: LinkVisibility,
+        tags: List<String>,
+        pageOffset: Int
+    ): Boolean {
+        val cachedAll = cache.loadLinks()
+        if (cachedAll.isEmpty()) return false
+        val filtered = filterCachedLinks(
+            source = cachedAll,
+            query = query,
+            visibility = visibility,
+            tags = tags
+        )
+        totalCount = filtered.size
+        links = filtered.drop(pageOffset).take(limit)
+        return true
+    }
+
     fun triggerTagsRefresh(
         delayMs: Long = 0L,
-        reportErrorIfLinksEmpty: Boolean = false
+        reportErrorIfUnavailable: Boolean = false
     ) {
         val currentBaseUrl = config.baseUrl.trim()
         val currentSecret = config.apiSecret.trim()
@@ -139,12 +196,16 @@ fun ShaarliApp(
             restApi.fetchTags()
                 .onSuccess { fetchedTags ->
                     availableTags = fetchedTags
+                    cache.saveTags(fetchedTags)
                     if (links.isNotEmpty() && errorMessage?.contains("401", ignoreCase = true) == true) {
                         errorMessage = null
                     }
                 }
                 .onFailure { err ->
-                    if (reportErrorIfLinksEmpty && links.isEmpty()) {
+                    val cachedTags = cache.loadTags()
+                    if (cachedTags.isNotEmpty()) {
+                        availableTags = cachedTags
+                    } else if (reportErrorIfUnavailable && links.isEmpty()) {
                         errorMessage = err.message ?: "Erreur réseau"
                     }
                 }
@@ -155,11 +216,23 @@ fun ShaarliApp(
         query: String = searchQuery,
         visibility: LinkVisibility = selectedVisibility,
         tags: List<String> = selectedTags,
-        pageOffset: Int = offset
+        pageOffset: Int = offset,
+        preferCacheFirst: Boolean = true
     ) {
         linksJob?.cancel()
         linksJob = scope.launch {
-            isLoading = true
+            val hasCache = if (preferCacheFirst) {
+                applyLocalCacheFallback(
+                    query = query,
+                    visibility = visibility,
+                    tags = tags,
+                    pageOffset = pageOffset
+                )
+            } else {
+                false
+            }
+
+            isLoading = !hasCache
             errorMessage = null
 
             val cleanBaseUrl = config.baseUrl.trim()
@@ -173,47 +246,80 @@ fun ShaarliApp(
                     searchTags = tags,
                     visibility = visibility
                 ).onSuccess { page ->
-                    links = page.items.mapIndexed { idx, editable ->
+                    val mapped = page.items.mapIndexed { idx, editable ->
                         editable.toDomainLink(
                             originalId = editable.id.toInt().takeIf { it != 0 } ?: (pageOffset + idx + 1)
                         )
                     }
+                    links = mapped
                     totalCount = page.totalCount
                     errorMessage = null
+
+                    if (pageOffset == 0 && query.isBlank() && tags.isEmpty() && visibility == LinkVisibility.ALL && mapped.isNotEmpty()) {
+                        val merged = (mapped + cache.loadLinks().filterNot { existing ->
+                            mapped.any { it.id == existing.id }
+                        }).distinctBy { it.id }
+                        cache.saveLinks(merged)
+                    }
                 }.onFailure { err ->
-                    if (links.isEmpty()) {
+                    val restored = applyLocalCacheFallback(
+                        query = query,
+                        visibility = visibility,
+                        tags = tags,
+                        pageOffset = pageOffset
+                    )
+                    if (!restored && links.isEmpty()) {
                         errorMessage = err.message ?: "Erreur réseau"
                     }
                 }
             } else {
                 legacyApiClient.fetchLinks(config, query = query)
                     .onSuccess { fetched ->
-                        val filteredByVisibility = when (visibility) {
-                            LinkVisibility.ALL -> fetched
-                            LinkVisibility.PUBLIC -> fetched.filter { !it.isPrivate }
-                            LinkVisibility.PRIVATE -> fetched.filter { it.isPrivate }
-                        }
-                        val cleanTags = tags.map { it.lowercase() }
-                        val filteredByTags = if (cleanTags.isEmpty()) {
-                            filteredByVisibility
-                        } else {
-                            filteredByVisibility.filter { item ->
-                                val itemTags = item.tags.map { it.lowercase() }.toSet()
-                                cleanTags.all { it in itemTags }
-                            }
-                        }
-                        totalCount = filteredByTags.size
-                        links = filteredByTags.drop(pageOffset).take(limit)
+                        cache.saveLinks(fetched)
+                        val filtered = filterCachedLinks(
+                            source = fetched,
+                            query = query,
+                            visibility = visibility,
+                            tags = tags
+                        )
+                        totalCount = filtered.size
+                        links = filtered.drop(pageOffset).take(limit)
                         errorMessage = null
                     }
                     .onFailure { err ->
-                        if (links.isEmpty()) {
+                        val restored = applyLocalCacheFallback(
+                            query = query,
+                            visibility = visibility,
+                            tags = tags,
+                            pageOffset = pageOffset
+                        )
+                        if (!restored && links.isEmpty()) {
                             errorMessage = err.message ?: "Erreur réseau"
                         }
                     }
             }
 
             isLoading = false
+        }
+    }
+
+    fun scheduleDebouncedSearch(newQuery: String) {
+        searchDebounceJob?.cancel()
+        searchDebounceJob = scope.launch {
+            applyLocalCacheFallback(
+                query = newQuery,
+                visibility = selectedVisibility,
+                tags = selectedTags,
+                pageOffset = 0
+            )
+            delay(450L)
+            triggerLinksLoad(
+                query = newQuery,
+                visibility = selectedVisibility,
+                tags = selectedTags,
+                pageOffset = 0,
+                preferCacheFirst = false
+            )
         }
     }
 
@@ -226,11 +332,12 @@ fun ShaarliApp(
                 query = searchQuery,
                 visibility = selectedVisibility,
                 tags = selectedTags,
-                pageOffset = 0
+                pageOffset = 0,
+                preferCacheFirst = true
             )
             linksJob?.join()
             delay(1_500L)
-            triggerTagsRefresh(delayMs = 0L, reportErrorIfLinksEmpty = true)
+            triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = true)
         } else {
             availableTags = emptyList()
         }
@@ -242,7 +349,9 @@ fun ShaarliApp(
             draftUrl = incomingShare.url
             draftTitle = incomingShare.title
             addLinkError = null
-            triggerTagsRefresh(delayMs = 200L)
+            if (availableTags.isEmpty()) {
+                triggerTagsRefresh(delayMs = 200L)
+            }
             showAddDialog = true
             onConsumeShare()
         }
@@ -253,7 +362,9 @@ fun ShaarliApp(
             TagsScreen(
                 api = restApi,
                 onBack = {
-                    triggerTagsRefresh(delayMs = 200L)
+                    if (availableTags.isEmpty()) {
+                        triggerTagsRefresh(delayMs = 200L)
+                    }
                     currentScreen = "links"
                 },
                 onFilterLinksByTag = { tagName ->
@@ -278,7 +389,7 @@ fun ShaarliApp(
                     )
                 },
                 onTagsMutated = {
-                    triggerLinksLoad(pageOffset = offset)
+                    triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                     triggerTagsRefresh(delayMs = 1_500L)
                 }
             )
@@ -307,11 +418,12 @@ fun ShaarliApp(
                 onSearchQueryChange = { newQuery ->
                     searchQuery = newQuery
                     offset = 0
-                    triggerLinksLoad(query = newQuery, pageOffset = 0)
+                    scheduleDebouncedSearch(newQuery)
                 },
                 onSearchSubmit = {
+                    searchDebounceJob?.cancel()
                     offset = 0
-                    triggerLinksLoad(pageOffset = 0)
+                    triggerLinksLoad(pageOffset = 0, preferCacheFirst = false)
                 },
                 onVisibilityChange = { newVisibility ->
                     selectedVisibility = newVisibility
@@ -336,6 +448,7 @@ fun ShaarliApp(
                     triggerLinksLoad(tags = updatedTags, pageOffset = 0)
                 },
                 onClearAllFilters = {
+                    searchDebounceJob?.cancel()
                     searchQuery = ""
                     selectedVisibility = LinkVisibility.ALL
                     selectedTags = emptyList()
@@ -360,7 +473,7 @@ fun ShaarliApp(
                 },
                 onRefresh = {
                     scope.launch {
-                        triggerLinksLoad(pageOffset = offset)
+                        triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                         linksJob?.join()
                         delay(1_200L)
                         triggerTagsRefresh(delayMs = 0L)
@@ -423,7 +536,7 @@ fun ShaarliApp(
                     viewModel = backupViewModel,
                     onRefreshLinks = {
                         scope.launch {
-                            triggerLinksLoad(pageOffset = offset)
+                            triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                             linksJob?.join()
                             delay(1_200L)
                             triggerTagsRefresh(delayMs = 0L)
@@ -459,10 +572,10 @@ fun ShaarliApp(
                 if (normalized.baseUrl.isNotBlank() && normalized.apiSecret.isNotBlank()) {
                     offset = 0
                     scope.launch {
-                        triggerLinksLoad(pageOffset = 0)
+                        triggerLinksLoad(pageOffset = 0, preferCacheFirst = false)
                         linksJob?.join()
                         delay(1_500L)
-                        triggerTagsRefresh(delayMs = 0L, reportErrorIfLinksEmpty = true)
+                        triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = true)
                     }
                 }
             }
@@ -493,7 +606,9 @@ fun ShaarliApp(
                     restApi.createLink(linkWithInstance)
                         .onSuccess { created ->
                             val createdId = created.id.toInt().takeIf { it != 0 } ?: (links.size + 1)
-                            links = listOf(created.toDomainLink(createdId)) + links
+                            val domainLink = created.toDomainLink(createdId)
+                            links = listOf(domainLink) + links
+                            cache.upsertLink(domainLink)
                             errorMessage = null
                             showAddDialog = false
                             triggerTagsRefresh(delayMs = 1_200L)
@@ -517,7 +632,13 @@ fun ShaarliApp(
             onDismiss = { editingLink = null },
             onSaved = { savedLink ->
                 links = links.map { existing ->
-                    if (existing.id.toLong() == savedLink.id) savedLink.toShaarliLink(existing) else existing
+                    if (existing.id.toLong() == savedLink.id) {
+                        val updatedItem = savedLink.toShaarliLink(existing)
+                        cache.upsertLink(updatedItem)
+                        updatedItem
+                    } else {
+                        existing
+                    }
                 }
                 errorMessage = null
                 editingLink = null
@@ -545,6 +666,7 @@ fun ShaarliApp(
                             linkUpdater.deleteLink(target.id.toLong())
                                 .onSuccess {
                                     links = links.filterNot { it.id == target.id }
+                                    cache.removeLink(target.id)
                                     errorMessage = null
                                     deletingLink = null
                                     snackbarHostState.showSnackbar("Entrée supprimée.")
