@@ -260,67 +260,69 @@ object EntryThumbnailResolver {
             return existing
         }
 
-        return pictureWallMutex.withLock {
-            val currentTime = System.currentTimeMillis()
-            val currentMap = cachedPictureWallMap
-            if (!forceRefresh && currentMap != null && (currentTime - pictureWallFetchedAtMs) < PICTURE_WALL_CACHE_TTL_MS) {
-                return@withLock currentMap
-            }
-
-            val startMs = System.currentTimeMillis()
-            var connection: HttpURLConnection? = null
-            var authMode = "none"
-            try {
-                connection = (URL(PICTURE_WALL_URL).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 4_000
-                    readTimeout = 7_000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
-                    setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.5")
+        return withContext(Dispatchers.IO) {
+            pictureWallMutex.withLock {
+                val currentTime = System.currentTimeMillis()
+                val currentMap = cachedPictureWallMap
+                if (!forceRefresh && currentMap != null && (currentTime - pictureWallFetchedAtMs) < PICTURE_WALL_CACHE_TTL_MS) {
+                    return@withLock currentMap
                 }
-                authMode = applyShaarliAuthIfNeeded(connection, PICTURE_WALL_URL)
 
-                val code = connection.responseCode
-                val elapsedMs = System.currentTimeMillis() - startMs
-                if (code !in 200..299) {
-                    ShaarliDiagLog.diag("THUMB_PW_ERR status=$code auth=$authMode elapsedMs=${elapsedMs}ms url=$PICTURE_WALL_URL")
+                val startMs = System.currentTimeMillis()
+                var connection: HttpURLConnection? = null
+                var authMode = "none"
+                try {
+                    connection = (URL(PICTURE_WALL_URL).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 4_000
+                        readTimeout = 7_000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
+                        setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.5")
+                    }
+                    authMode = applyShaarliAuthIfNeeded(connection, PICTURE_WALL_URL)
+
+                    val code = connection.responseCode
+                    val elapsedMs = System.currentTimeMillis() - startMs
+                    if (code !in 200..299) {
+                        ShaarliDiagLog.diag("THUMB_PW_ERR status=$code auth=$authMode elapsedMs=${elapsedMs}ms url=$PICTURE_WALL_URL")
+                        val fallback = currentMap ?: emptyMap()
+                        cachedPictureWallMap = fallback
+                        pictureWallFetchedAtMs = System.currentTimeMillis()
+                        return@withLock fallback
+                    }
+
+                    val html = connection.inputStream.use { input ->
+                        BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { reader ->
+                            val sb = StringBuilder()
+                            val buffer = CharArray(4096)
+                            var read = reader.read(buffer)
+                            while (read != -1 && sb.length < MAX_PICTURE_WALL_CHARS) {
+                                sb.append(buffer, 0, read)
+                                read = reader.read(buffer)
+                            }
+                            sb.toString()
+                        }
+                    }
+
+                    val parsed = parsePictureWallThumbnails(html)
+                    cachedPictureWallMap = parsed
+                    pictureWallFetchedAtMs = System.currentTimeMillis()
+                    ShaarliDiagLog.diag(
+                        "THUMB_PW_OK status=$code auth=$authMode elapsedMs=${elapsedMs}ms entries=${parsed.size}"
+                    )
+                    parsed
+                } catch (e: Exception) {
+                    val elapsedMs = System.currentTimeMillis() - startMs
+                    val errType = e.javaClass.simpleName
+                    ShaarliDiagLog.diag("THUMB_PW_EX auth=$authMode elapsedMs=${elapsedMs}ms err=$errType")
                     val fallback = currentMap ?: emptyMap()
                     cachedPictureWallMap = fallback
                     pictureWallFetchedAtMs = System.currentTimeMillis()
-                    return@withLock fallback
+                    fallback
+                } finally {
+                    connection?.disconnect()
                 }
-
-                val html = connection.inputStream.use { input ->
-                    BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { reader ->
-                        val sb = StringBuilder()
-                        val buffer = CharArray(4096)
-                        var read = reader.read(buffer)
-                        while (read != -1 && sb.length < MAX_PICTURE_WALL_CHARS) {
-                            sb.append(buffer, 0, read)
-                            read = reader.read(buffer)
-                        }
-                        sb.toString()
-                    }
-                }
-
-                val parsed = parsePictureWallThumbnails(html)
-                cachedPictureWallMap = parsed
-                pictureWallFetchedAtMs = System.currentTimeMillis()
-                ShaarliDiagLog.diag(
-                    "THUMB_PW_OK status=$code auth=$authMode elapsedMs=${elapsedMs}ms entries=${parsed.size}"
-                )
-                parsed
-            } catch (e: Exception) {
-                val elapsedMs = System.currentTimeMillis() - startMs
-                val errType = e.javaClass.simpleName
-                ShaarliDiagLog.diag("THUMB_PW_EX auth=$authMode elapsedMs=${elapsedMs}ms err=$errType")
-                val fallback = currentMap ?: emptyMap()
-                cachedPictureWallMap = fallback
-                pictureWallFetchedAtMs = System.currentTimeMillis()
-                fallback
-            } finally {
-                connection?.disconnect()
             }
         }
     }
@@ -452,7 +454,9 @@ object EntryThumbnailResolver {
         val startMs = System.currentTimeMillis()
         ShaarliDiagLog.diag("THUMB_SYNC_START total=$total concurrency=$concurrency")
 
-        getPictureWallThumbnails(forceRefresh = true)
+        withContext(Dispatchers.IO) {
+            getPictureWallThumbnails(forceRefresh = true)
+        }
 
         coroutineScope {
             items.map { (url, desc) ->
