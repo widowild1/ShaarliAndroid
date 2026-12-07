@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
@@ -34,6 +35,7 @@ fun ShaarliOverflowMenu(
     onOpenActivity: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenImportExport: () -> Unit,
+    onOpenAiConfig: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -91,6 +93,20 @@ fun ShaarliOverflowMenu(
                 onClick = {
                     expanded = false
                     onOpenImportExport()
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text("Résumé IA (API)") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onOpenAiConfig()
                 }
             )
 
