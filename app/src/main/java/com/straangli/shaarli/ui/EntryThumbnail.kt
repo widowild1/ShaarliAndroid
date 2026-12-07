@@ -25,12 +25,31 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.ShaarliDiagLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 
 object EntryThumbnailResolver {
+    private const val DEFAULT_SHAARLI_BASE = "https://shaarli.mojo.ovh"
+    private const val PICTURE_WALL_URL = "$DEFAULT_SHAARLI_BASE/picture-wall"
+    private const val MAX_HTML_READ_CHARS = 80_000
+    private const val MAX_PICTURE_WALL_CHARS = 400_000
+    private const val PICTURE_WALL_CACHE_TTL_MS = 5 * 60 * 1000L
+
     private val bitmapCache = object : LruCache<String, ImageBitmap>(24) {}
+    private val resolvedPageMetaCache = object : LruCache<String, String>(64) {}
+    private val pictureWallMutex = Mutex()
+
+    @Volatile
+    private var cachedPictureWallMap: Map<String, String>? = null
+
+    @Volatile
+    private var pictureWallFetchedAtMs: Long = 0L
 
     private val markdownImageRegex = Regex("""!\[[^\]]*]\((https?://[^\s)]+)\)""", RegexOption.IGNORE_CASE)
     private val htmlImageRegex = Regex("""<img[^>]+src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
@@ -41,6 +60,19 @@ object EntryThumbnailResolver {
     private val imgurPageRegex = Regex("""^https?://(?:www\.)?imgur\.com/(?:a/|gallery/)?([A-Za-z0-9]{5,10})(?:[?#].*)?$""", RegexOption.IGNORE_CASE)
     private val youtubeWatchRegex = Regex("""(?:youtube\.com/(?:watch\?v=|shorts/|embed/)|youtu\.be/)([A-Za-z0-9_-]{6,})""", RegexOption.IGNORE_CASE)
     private val vimeoRegex = Regex("""vimeo\.com/(?:video/)?(\d+)""", RegexOption.IGNORE_CASE)
+
+    private val metaTagRegex = Regex("""<meta\b[^>]*>""", RegexOption.IGNORE_CASE)
+    private val propertyOrNameRegex = Regex("""\b(?:property|name)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val contentAttrRegex = Regex("""\bcontent\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
+    private val anchorBlockRegex = Regex(
+        """<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val thumbSrcRegex = Regex(
+        """/cache/thumb/[A-Za-z0-9]+/[A-Za-z0-9._-]+""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun resolveThumbnailUrl(linkUrl: String, description: String): String? {
         markdownImageRegex.find(description)?.groupValues?.getOrNull(1)?.let { return normalizeCandidateUrl(it) }
@@ -77,11 +109,280 @@ object EntryThumbnailResolver {
         return null
     }
 
+    fun getCached(url: String): ImageBitmap? = bitmapCache.get(url)
+
+    fun getCachedMetaThumbnail(linkUrl: String): String? {
+        val normalizedPage = normalizeHttpUrl(linkUrl) ?: return null
+        val cached = resolvedPageMetaCache.get(normalizedPage) ?: return null
+        return cached.ifBlank { null }
+    }
+
+    private fun canonicalLookupKeys(rawUrl: String): List<String> {
+        val normalized = normalizeHttpUrl(rawUrl) ?: return emptyList()
+        val keys = linkedSetOf<String>()
+        keys += normalized
+        keys += normalized.trimEnd('/')
+        try {
+            val uri = URI(normalized)
+            val host = uri.host?.lowercase().orEmpty()
+            val path = uri.path.orEmpty().trimEnd('/')
+            if (host.isNotEmpty()) {
+                val baseNoQuery = buildString {
+                    append(uri.scheme?.lowercase() ?: "https")
+                    append("://")
+                    append(host)
+                    if (uri.port > 0) append(":${uri.port}")
+                    append(path)
+                }
+                keys += baseNoQuery
+            }
+        } catch (_: Exception) {
+            // Ignore malformed URI
+        }
+        return keys.toList()
+    }
+
+    private fun parsePictureWallThumbnails(rawHtml: String): Map<String, String> {
+        val map = linkedMapOf<String, String>()
+
+        anchorBlockRegex.findAll(rawHtml).forEach { match ->
+            val href = decodeEntities(match.groupValues.getOrNull(1).orEmpty().trim())
+            val innerHtml = match.groupValues.getOrNull(2).orEmpty()
+            val thumbPath = thumbSrcRegex.find(innerHtml)?.value ?: return@forEach
+            val fullThumbUrl = resolveAgainstBase(DEFAULT_SHAARLI_BASE, thumbPath) ?: return@forEach
+            val resolvedHref = resolveAgainstBase(DEFAULT_SHAARLI_BASE, href) ?: href
+
+            canonicalLookupKeys(resolvedHref).forEach { key ->
+                if (key !in map) {
+                    map[key] = fullThumbUrl
+                }
+            }
+        }
+
+        return map
+    }
+
+    private suspend fun getPictureWallThumbnails(): Map<String, String> {
+        val now = System.currentTimeMillis()
+        val existing = cachedPictureWallMap
+        if (existing != null && (now - pictureWallFetchedAtMs) < PICTURE_WALL_CACHE_TTL_MS) {
+            return existing
+        }
+
+        return pictureWallMutex.withLock {
+            val currentTime = System.currentTimeMillis()
+            val currentMap = cachedPictureWallMap
+            if (currentMap != null && (currentTime - pictureWallFetchedAtMs) < PICTURE_WALL_CACHE_TTL_MS) {
+                return@withLock currentMap
+            }
+
+            val startMs = System.currentTimeMillis()
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(PICTURE_WALL_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 4_000
+                    readTimeout = 7_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.5")
+                }
+
+                val code = connection.responseCode
+                val elapsedMs = System.currentTimeMillis() - startMs
+                if (code !in 200..299) {
+                    ShaarliDiagLog.diag("THUMB_PW_ERR status=$code elapsedMs=${elapsedMs}ms url=$PICTURE_WALL_URL")
+                    val fallback = currentMap ?: emptyMap()
+                    cachedPictureWallMap = fallback
+                    pictureWallFetchedAtMs = System.currentTimeMillis()
+                    return@withLock fallback
+                }
+
+                val html = connection.inputStream.use { input ->
+                    BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { reader ->
+                        val sb = StringBuilder()
+                        val buffer = CharArray(4096)
+                        var read = reader.read(buffer)
+                        while (read != -1 && sb.length < MAX_PICTURE_WALL_CHARS) {
+                            sb.append(buffer, 0, read)
+                            read = reader.read(buffer)
+                        }
+                        sb.toString()
+                    }
+                }
+
+                val parsed = parsePictureWallThumbnails(html)
+                cachedPictureWallMap = parsed
+                pictureWallFetchedAtMs = System.currentTimeMillis()
+                ShaarliDiagLog.diag(
+                    "THUMB_PW_OK status=$code elapsedMs=${elapsedMs}ms entries=${parsed.size}"
+                )
+                parsed
+            } catch (e: Exception) {
+                val elapsedMs = System.currentTimeMillis() - startMs
+                val errType = e.javaClass.simpleName
+                ShaarliDiagLog.diag("THUMB_PW_EX elapsedMs=${elapsedMs}ms err=$errType")
+                val fallback = currentMap ?: emptyMap()
+                cachedPictureWallMap = fallback
+                pictureWallFetchedAtMs = System.currentTimeMillis()
+                fallback
+            } finally {
+                connection?.disconnect()
+            }
+        }
+    }
+
+    private suspend fun findPictureWallThumbnail(linkUrl: String): String? {
+        val keys = canonicalLookupKeys(linkUrl)
+        if (keys.isEmpty()) return null
+        val wallMap = getPictureWallThumbnails()
+        val matched = keys.firstNotNullOfOrNull { key -> wallMap[key] }
+        if (matched != null) {
+            ShaarliDiagLog.diag("THUMB_PW_MATCH url=$linkUrl thumb=$matched")
+        }
+        return matched
+    }
+
+    suspend fun resolveOrFetchThumbnailUrl(linkUrl: String, description: String): String? {
+        resolveThumbnailUrl(linkUrl, description)?.let { return it }
+
+        val normalizedPage = normalizeHttpUrl(linkUrl) ?: return null
+        resolvedPageMetaCache.get(normalizedPage)?.let { cached ->
+            ShaarliDiagLog.diag("THUMB_META_CACHE_HIT hasImg=${cached.isNotBlank()} url=$normalizedPage")
+            return cached.ifBlank { null }
+        }
+
+        findPictureWallThumbnail(normalizedPage)?.let { pwThumb ->
+            resolvedPageMetaCache.put(normalizedPage, pwThumb)
+            return pwThumb
+        }
+
+        return withContext(Dispatchers.IO) {
+            val startMs = System.currentTimeMillis()
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(normalizedPage).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 4_000
+                    readTimeout = 6_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
+                    setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.5")
+                }
+
+                val code = connection.responseCode
+                val elapsedMs = System.currentTimeMillis() - startMs
+                if (code !in 200..299) {
+                    resolvedPageMetaCache.put(normalizedPage, "")
+                    ShaarliDiagLog.diag("THUMB_META_ERR status=$code elapsedMs=${elapsedMs}ms url=$normalizedPage")
+                    return@withContext null
+                }
+
+                val html = connection.inputStream.use { input ->
+                    BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { reader ->
+                        val sb = StringBuilder()
+                        val buffer = CharArray(2048)
+                        var read = reader.read(buffer)
+                        while (read != -1 && sb.length < MAX_HTML_READ_CHARS) {
+                            sb.append(buffer, 0, read)
+                            read = reader.read(buffer)
+                        }
+                        sb.toString()
+                    }
+                }
+
+                val extracted = extractSocialImageUrl(basePageUrl = normalizedPage, rawHtml = html).orEmpty()
+                resolvedPageMetaCache.put(normalizedPage, extracted)
+                ShaarliDiagLog.diag(
+                    "THUMB_META_OK status=$code elapsedMs=${elapsedMs}ms found=${extracted.isNotBlank()} url=$normalizedPage"
+                )
+                extracted.ifBlank { null }
+            } catch (e: Exception) {
+                val elapsedMs = System.currentTimeMillis() - startMs
+                val errType = e.javaClass.simpleName
+                resolvedPageMetaCache.put(normalizedPage, "")
+                ShaarliDiagLog.diag("THUMB_META_EX elapsedMs=${elapsedMs}ms err=$errType url=$normalizedPage")
+                null
+            } finally {
+                connection?.disconnect()
+            }
+        }
+    }
+
+    private fun extractSocialImageUrl(basePageUrl: String, rawHtml: String): String? {
+        var ogImage: String? = null
+        var twitterImage: String? = null
+
+        metaTagRegex.findAll(rawHtml).forEach { match ->
+            val tag = match.value
+            val key = propertyOrNameRegex.find(tag)?.groupValues?.getOrNull(1)?.trim()?.lowercase().orEmpty()
+            val rawContent = contentAttrRegex.find(tag)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            if (rawContent.isNotEmpty()) {
+                val resolved = resolveAgainstBase(basePageUrl = basePageUrl, candidate = decodeEntities(rawContent))
+                if (resolved != null) {
+                    when (key) {
+                        "og:image", "og:image:url", "og:image:secure_url" -> {
+                            if (ogImage == null) ogImage = resolved
+                        }
+                        "twitter:image", "twitter:image:src" -> {
+                            if (twitterImage == null) twitterImage = resolved
+                        }
+                    }
+                }
+            }
+        }
+
+        return ogImage ?: twitterImage
+    }
+
+    private fun resolveAgainstBase(basePageUrl: String, candidate: String): String? {
+        val cleaned = normalizeCandidateUrl(candidate)
+        if (cleaned.isEmpty()) return null
+        val withProtocol = if (cleaned.startsWith("//")) "https:$cleaned" else cleaned
+        return try {
+            val baseUri = URI(basePageUrl)
+            val resolvedUri = baseUri.resolve(withProtocol)
+            val scheme = resolvedUri.scheme?.lowercase()
+            if (scheme == "http" || scheme == "https") resolvedUri.toString() else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun normalizeHttpUrl(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return null
+        val normalized = if (
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        return if (
+            normalized.startsWith("http://", ignoreCase = true) ||
+            normalized.startsWith("https://", ignoreCase = true)
+        ) {
+            normalized
+        } else {
+            null
+        }
+    }
+
+    private fun decodeEntities(raw: String): String {
+        return raw
+            .replace("&amp;", "&", ignoreCase = true)
+            .replace("&#38;", "&", ignoreCase = true)
+            .replace("&quot;", "\"", ignoreCase = true)
+            .replace("&#39;", "'", ignoreCase = true)
+            .replace("&lt;", "<", ignoreCase = true)
+            .replace("&gt;", ">", ignoreCase = true)
+    }
+
     private fun normalizeCandidateUrl(raw: String): String {
         return raw.trim().trimEnd('.', ',', ';', ':', ')', ']', '>')
     }
-
-    fun getCached(url: String): ImageBitmap? = bitmapCache.get(url)
 
     suspend fun loadBitmap(imageUrl: String): ImageBitmap? {
         bitmapCache.get(imageUrl)?.let { cached ->
@@ -97,7 +398,8 @@ object EntryThumbnailResolver {
                     connectTimeout = 5_000
                     readTimeout = 8_000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "ShaarliAndroid/1.0")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
+                    setRequestProperty("Accept", "image/*,*/*;q=0.8")
                 }
                 val code = connection.responseCode
                 val elapsedMs = System.currentTimeMillis() - startMs
@@ -138,23 +440,42 @@ fun EntryThumbnail(
     height: Dp = 150.dp,
     modifier: Modifier = Modifier
 ) {
-    val thumbnailUrl = remember(linkUrl, description) {
+    val directOrKnownUrl = remember(linkUrl, description) {
         EntryThumbnailResolver.resolveThumbnailUrl(linkUrl, description)
-    } ?: return
-
-    var imageBitmap by remember(thumbnailUrl) {
-        mutableStateOf(EntryThumbnailResolver.getCached(thumbnailUrl))
-    }
-    var isLoading by remember(thumbnailUrl) {
-        mutableStateOf(imageBitmap == null)
     }
 
-    LaunchedEffect(thumbnailUrl) {
-        if (imageBitmap == null) {
+    var resolvedUrl by remember(linkUrl, description) {
+        mutableStateOf(directOrKnownUrl ?: EntryThumbnailResolver.getCachedMetaThumbnail(linkUrl))
+    }
+    var imageBitmap by remember(resolvedUrl) {
+        mutableStateOf(resolvedUrl?.let { EntryThumbnailResolver.getCached(it) })
+    }
+    var isLoading by remember(linkUrl, description) {
+        mutableStateOf(directOrKnownUrl == null && resolvedUrl == null)
+    }
+
+    LaunchedEffect(linkUrl, description) {
+        val candidateUrl = resolvedUrl ?: run {
             isLoading = true
-            imageBitmap = EntryThumbnailResolver.loadBitmap(thumbnailUrl)
-            isLoading = false
+            EntryThumbnailResolver.resolveOrFetchThumbnailUrl(linkUrl, description)
         }
+
+        if (candidateUrl == null) {
+            isLoading = false
+            return@LaunchedEffect
+        }
+
+        resolvedUrl = candidateUrl
+        val cachedBitmap = EntryThumbnailResolver.getCached(candidateUrl)
+        if (cachedBitmap != null) {
+            imageBitmap = cachedBitmap
+            isLoading = false
+            return@LaunchedEffect
+        }
+
+        isLoading = true
+        imageBitmap = EntryThumbnailResolver.loadBitmap(candidateUrl)
+        isLoading = false
     }
 
     val loaded = imageBitmap
