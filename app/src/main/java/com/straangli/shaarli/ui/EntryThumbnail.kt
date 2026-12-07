@@ -1,0 +1,134 @@
+package com.straangli.shaarli.ui
+
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+
+object EntryThumbnailResolver {
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(24) {}
+
+    private val markdownImageRegex = Regex("""!\[[^\]]*]\((https?://[^\s)]+)\)""", RegexOption.IGNORE_CASE)
+    private val htmlImageRegex = Regex("""<img[^>]+src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val directImageRegex = Regex("""^https?://[^\s?#]+\.(?:jpe?g|png|webp|gif)(?:[?#].*)?$""", RegexOption.IGNORE_CASE)
+    private val youtubeWatchRegex = Regex("""(?:youtube\.com/watch\?v=|youtu\.be/)([A-Za-z0-9_-]{6,})""", RegexOption.IGNORE_CASE)
+
+    fun resolveThumbnailUrl(linkUrl: String, description: String): String? {
+        markdownImageRegex.find(description)?.groupValues?.getOrNull(1)?.let { return it }
+        htmlImageRegex.find(description)?.groupValues?.getOrNull(1)?.let { return it }
+
+        val cleanUrl = linkUrl.trim()
+        if (directImageRegex.matches(cleanUrl)) {
+            return cleanUrl
+        }
+
+        youtubeWatchRegex.find(cleanUrl)?.groupValues?.getOrNull(1)?.let { videoId ->
+            return "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        }
+
+        return null
+    }
+
+    fun getCached(url: String): ImageBitmap? = bitmapCache.get(url)
+
+    suspend fun loadBitmap(imageUrl: String): ImageBitmap? {
+        bitmapCache.get(imageUrl)?.let { return it }
+
+        return withContext(Dispatchers.IO) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5_000
+                    readTimeout = 8_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "ShaarliAndroid/1.0")
+                }
+                if (connection.responseCode !in 200..299) return@withContext null
+
+                connection.inputStream.use { stream ->
+                    val bitmap = BitmapFactory.decodeStream(stream) ?: return@withContext null
+                    val imageBitmap = bitmap.asImageBitmap()
+                    bitmapCache.put(imageUrl, imageBitmap)
+                    imageBitmap
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                connection?.disconnect()
+            }
+        }
+    }
+}
+
+@Composable
+fun EntryThumbnail(
+    linkUrl: String,
+    description: String,
+    height: Dp = 150.dp,
+    modifier: Modifier = Modifier
+) {
+    val thumbnailUrl = remember(linkUrl, description) {
+        EntryThumbnailResolver.resolveThumbnailUrl(linkUrl, description)
+    } ?: return
+
+    var imageBitmap by remember(thumbnailUrl) {
+        mutableStateOf(EntryThumbnailResolver.getCached(thumbnailUrl))
+    }
+    var isLoading by remember(thumbnailUrl) {
+        mutableStateOf(imageBitmap == null)
+    }
+
+    LaunchedEffect(thumbnailUrl) {
+        if (imageBitmap == null) {
+            isLoading = true
+            imageBitmap = EntryThumbnailResolver.loadBitmap(thumbnailUrl)
+            isLoading = false
+        }
+    }
+
+    val loaded = imageBitmap
+    if (loaded != null) {
+        Image(
+            bitmap = loaded,
+            contentDescription = "Aperçu de l'entrée",
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+                .fillMaxWidth()
+                .height(height)
+                .clip(RoundedCornerShape(8.dp))
+        )
+    } else if (isLoading) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .fillMaxWidth()
+                .height(height)
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp))
+        }
+    }
+}
