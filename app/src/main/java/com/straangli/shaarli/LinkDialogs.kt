@@ -33,7 +33,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.io.IOException
 import kotlinx.coroutines.launch
+
+private fun isLikelyNetworkError(throwable: Throwable?): Boolean {
+    var current: Throwable? = throwable
+    while (current != null) {
+        if (current is IOException) return true
+        val name = current.javaClass.simpleName.lowercase()
+        val msg = current.message.orEmpty().lowercase()
+        if (
+            "socket" in name ||
+            "connect" in name ||
+            "timeout" in name ||
+            "network" in name ||
+            "host" in name ||
+            "unable to resolve host" in msg ||
+            "network is unreachable" in msg ||
+            "failed to connect" in msg ||
+            "connection refused" in msg ||
+            "timed out" in msg
+        ) {
+            return true
+        }
+        current = current.cause
+    }
+    return false
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -420,7 +446,11 @@ fun EditLinkDialog(
                                 onSaved(saved.copy(instanceUrl = effectiveInstanceUrl))
                             }
                             .onFailure { err ->
-                                saveError = err.message ?: "Échec de la mise à jour"
+                                if (isLikelyNetworkError(err)) {
+                                    onSaved(updated)
+                                } else {
+                                    saveError = err.message ?: "Échec de la mise à jour"
+                                }
                             }
                         isSaving = false
                     }
