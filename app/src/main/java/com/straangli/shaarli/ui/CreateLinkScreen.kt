@@ -5,8 +5,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -21,6 +26,27 @@ import com.straangli.shaarli.data.ShaarliConfig
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
+private fun appendTagIfMissing(currentTagsText: String, tagToAdd: String): String {
+    val cleanToAdd = tagToAdd.trim().removePrefix("#")
+    if (cleanToAdd.isEmpty()) return currentTagsText
+
+    val existingTokens = currentTagsText
+        .split(',', ' ')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+
+    val alreadyPresent = existingTokens.any {
+        it.removePrefix("#").equals(cleanToAdd, ignoreCase = true)
+    }
+    if (alreadyPresent) return currentTagsText
+
+    return if (currentTagsText.isBlank()) {
+        cleanToAdd
+    } else {
+        "${currentTagsText.trimEnd()} $cleanToAdd"
+    }
+}
+
 @Composable
 fun CreateLinkScreen(
     config: ShaarliConfig,
@@ -30,6 +56,11 @@ fun CreateLinkScreen(
     val state by viewModel.uiState.collectAsState()
     val todayTag = remember {
         LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) // AAAAMMJJ
+    }
+    val hasTodayTag = remember(state.tagsText, todayTag) {
+        state.tagsText
+            .split(',', ' ')
+            .any { it.trim().removePrefix("#").equals(todayTag, ignoreCase = true) }
     }
 
     Column(
@@ -63,7 +94,7 @@ fun CreateLinkScreen(
         )
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             OutlinedTextField(
@@ -73,11 +104,33 @@ fun CreateLinkScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-            Text(
-                text = "Tag date ajouté automatiquement : #$todayTag",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                AssistChip(
+                    enabled = !hasTodayTag,
+                    onClick = {
+                        viewModel.onTagsChange(appendTagIfMissing(state.tagsText, todayTag))
+                    },
+                    label = {
+                        Text(if (hasTodayTag) "#$todayTag ajouté" else "Ajouter #$todayTag")
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+                Text(
+                    text = "Ajouté auto à l'envoi",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
