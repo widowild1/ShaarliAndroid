@@ -21,6 +21,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ShaarliDiagLog.init(this)
         sharedState = extractSharedPayload(intent)
         val configRepo = ConfigRepository(applicationContext)
 
@@ -40,14 +41,15 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         sharedState = extractSharedPayload(intent)
     }
+
     private fun extractSharedPayload(intent: Intent?): SharedPayload? {
         if (intent == null) return null
 
         if (intent.action == Intent.ACTION_VIEW) {
-        val rawUri = intent.dataString?.trim().orEmpty()
-        if (rawUri.isEmpty()) return null
-        val cleanUrl = rawUri.trimEnd('.', ',', ';', ':', ')', ']', '>')
-        return SharedPayload(url = cleanUrl, title = "")
+            val rawUri = intent.dataString?.trim().orEmpty()
+            if (rawUri.isEmpty()) return null
+            val cleanUrl = rawUri.trimEnd('.', ',', ';', ':', ')', ']', '>')
+            return SharedPayload(url = cleanUrl, title = "")
         }
 
         if (intent.action != Intent.ACTION_SEND) return null
