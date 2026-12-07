@@ -33,12 +33,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.ShaarliActionItem
 import com.straangli.shaarli.ShaarliInstanceInfo
 import com.straangli.shaarli.ShaarliRestApiV1
+import com.straangli.shaarli.data.ClientBookmarkCache
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -49,9 +51,12 @@ fun ActivityScreen(
     api: ShaarliRestApiV1,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val cache = remember(context) { ClientBookmarkCache(context) }
     val scope = rememberCoroutineScope()
 
-    var instanceInfo by remember { mutableStateOf<ShaarliInstanceInfo?>(null) }
+    val cachedInfo = remember { cache.loadInstanceInfo() }
+    var instanceInfo by remember { mutableStateOf(cachedInfo) }
     var actions by remember { mutableStateOf<List<ShaarliActionItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var infoError by remember { mutableStateOf<String?>(null) }
@@ -65,12 +70,24 @@ fun ActivityScreen(
             infoError = null
             actionsError = null
 
+            cache.loadInstanceInfo()?.let { cached ->
+                instanceInfo = cached
+            }
+
             api.fetchInfo()
                 .onSuccess { info ->
-                    instanceInfo = info
+                    val mergedInfo = info.copy(
+                        version = info.version.ifBlank { instanceInfo?.version.orEmpty() },
+                        title = info.title.ifBlank { instanceInfo?.title.orEmpty() }
+                    )
+                    instanceInfo = mergedInfo
+                    cache.saveInstanceInfo(mergedInfo)
+                    infoError = null
                 }
                 .onFailure { err ->
-                    infoError = err.message ?: "Impossible de charger les informations de l'instance"
+                    if (instanceInfo == null) {
+                        infoError = err.message ?: "Impossible de charger les informations de l'instance"
+                    }
                 }
 
             delay(600L)
@@ -78,9 +95,12 @@ fun ActivityScreen(
             api.fetchActions(offset = 0, limit = 30)
                 .onSuccess { fetchedActions ->
                     actions = fetchedActions
+                    actionsError = null
                 }
                 .onFailure { err ->
-                    actionsError = err.message ?: "Journal d'actions indisponible"
+                    if (actions.isEmpty()) {
+                        actionsError = err.message ?: "Journal d'actions indisponible"
+                    }
                 }
 
             isLoading = false
@@ -132,7 +152,7 @@ fun ActivityScreen(
                     instanceInfo?.let { info ->
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Version : ${info.version}",
+                            text = "Version : ${info.version.ifBlank { "inconnue" }}",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         info.globalCounter?.let { pub ->
@@ -154,7 +174,7 @@ fun ActivityScreen(
                             )
                         }
                     }
-                    if (infoError != null) {
+                    if (infoError != null && instanceInfo == null) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = infoError.orEmpty(),
