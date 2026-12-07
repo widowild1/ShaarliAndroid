@@ -78,6 +78,8 @@ fun DescriptionNoteComposer(
     instanceUrl: String,
     description: String,
     onDescriptionChange: (String) -> Unit,
+    currentUrl: String = "",
+    onUrlChange: ((String) -> Unit)? = null,
     defaultTargetPathOrId: String? = null,
     modifier: Modifier = Modifier
 ) {
@@ -88,6 +90,13 @@ fun DescriptionNoteComposer(
 
     val normalizedInstance = remember(instanceUrl) {
         InstanceNoteBuilder.normalizeInstanceUrl(instanceUrl)
+    }
+
+    val resolvedTargetUrl = remember(normalizedInstance, targetRef) {
+        InstanceNoteBuilder.buildTargetUrl(
+            cleanBaseUrl = normalizedInstance,
+            targetPathOrId = targetRef.ifBlank { null }
+        )
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -103,7 +112,7 @@ fun DescriptionNoteComposer(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Ajouter une note liée à l'instance (${normalizedInstance.ifBlank { "URL non configurée" }})",
+            text = "Note et lien d'instance (${normalizedInstance.ifBlank { "URL non configurée" }})",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -135,35 +144,40 @@ fun DescriptionNoteComposer(
             modifier = Modifier.fillMaxWidth()
         ) {
             OutlinedButton(
-                enabled = normalizedInstance.isNotBlank() && (noteDraft.isNotBlank() || targetRef.isNotBlank()),
+                enabled = noteDraft.isNotBlank(),
                 onClick = {
-                    val block = InstanceNoteBuilder.buildNoteBlock(
-                        noteText = noteDraft,
-                        instanceBaseUrl = normalizedInstance,
-                        targetPathOrId = targetRef.ifBlank { null }
-                    )
                     onDescriptionChange(
-                        InstanceNoteBuilder.appendNoteToDescription(description, block)
+                        InstanceNoteBuilder.appendNoteToDescription(description, noteDraft.trim())
                     )
                     noteDraft = ""
-                }
+                },
+                modifier = Modifier.weight(1f)
             ) {
-                Text("Insérer la note + lien")
+                Text("Insérer la note")
             }
 
-            OutlinedButton(
-                enabled = normalizedInstance.isNotBlank(),
-                onClick = {
-                    val target = InstanceNoteBuilder.buildTargetUrl(
-                        cleanBaseUrl = normalizedInstance,
-                        targetPathOrId = targetRef.ifBlank { null }
-                    )
-                    onDescriptionChange(
-                        InstanceNoteBuilder.appendNoteToDescription(description, target)
-                    )
+            if (onUrlChange != null) {
+                OutlinedButton(
+                    enabled = resolvedTargetUrl.isNotBlank() && currentUrl.isBlank(),
+                    onClick = {
+                        if (currentUrl.isBlank()) {
+                            onUrlChange(resolvedTargetUrl)
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Compléter URL")
                 }
-            ) {
-                Text("Lien instance")
+
+                OutlinedButton(
+                    enabled = resolvedTargetUrl.isNotBlank(),
+                    onClick = {
+                        onUrlChange(resolvedTargetUrl)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Remplacer URL")
+                }
             }
         }
     }
