@@ -1,5 +1,6 @@
 package com.straangli.shaarli.ui
 
+import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
@@ -33,10 +34,13 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
 object EntryThumbnailResolver {
@@ -45,10 +49,17 @@ object EntryThumbnailResolver {
     private const val MAX_HTML_READ_CHARS = 80_000
     private const val MAX_PICTURE_WALL_CHARS = 400_000
     private const val PICTURE_WALL_CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val THUMB_DIR_NAME = "shaarli_thumbs"
 
-    private val bitmapCache = object : LruCache<String, ImageBitmap>(48) {}
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(64) {}
     private val resolvedPageMetaCache = object : LruCache<String, String>(128) {}
     private val pictureWallMutex = Mutex()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var thumbCacheDir: File? = null
 
     @Volatile
     private var bearerTokenProvider: (() -> String?)? = null
@@ -82,8 +93,62 @@ object EntryThumbnailResolver {
         RegexOption.IGNORE_CASE
     )
 
+    fun configureDiskCache(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        val dir = File(ctx.cacheDir, THUMB_DIR_NAME).apply { mkdirs() }
+        thumbCacheDir = dir
+    }
+
     fun configureBearerTokenProvider(provider: (() -> String?)?) {
         bearerTokenProvider = provider
+    }
+
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun diskFileForUrl(imageUrl: String): File? {
+        val dir = thumbCacheDir ?: appContext?.let {
+            File(it.cacheDir, THUMB_DIR_NAME).apply { mkdirs() }.also { created -> thumbCacheDir = created }
+        } ?: return null
+        return File(dir, "${sha256Hex(imageUrl)}.img")
+    }
+
+    private fun readDiskBitmap(imageUrl: String): ImageBitmap? {
+        val file = diskFileForUrl(imageUrl) ?: return null
+        if (!file.exists() || !file.isFile || file.length() == 0L) return null
+        return try {
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            bitmap.asImageBitmap().also {
+                bitmapCache.put(imageUrl, it)
+                ShaarliDiagLog.diag("THUMB_DISK_HIT url=$imageUrl")
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun writeDiskBytes(imageUrl: String, bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        val file = diskFileForUrl(imageUrl) ?: return
+        try {
+            FileOutputStream(file).use { out ->
+                out.write(bytes)
+                out.flush()
+            }
+        } catch (_: Exception) {
+            // Ignore disk write failure
+        }
+    }
+
+    private fun removeDiskFile(imageUrl: String) {
+        diskFileForUrl(imageUrl)?.let { file ->
+            if (file.exists()) {
+                runCatching { file.delete() }
+            }
+        }
     }
 
     private fun applyShaarliAuthIfNeeded(connection: HttpURLConnection, targetUrl: String): String {
@@ -132,7 +197,10 @@ object EntryThumbnailResolver {
         return null
     }
 
-    fun getCached(url: String): ImageBitmap? = bitmapCache.get(url)
+    fun getCached(url: String): ImageBitmap? {
+        bitmapCache.get(url)?.let { return it }
+        return readDiskBitmap(url)
+    }
 
     fun getCachedMetaThumbnail(linkUrl: String): String? {
         val normalizedPage = normalizeHttpUrl(linkUrl) ?: return null
@@ -362,6 +430,7 @@ object EntryThumbnailResolver {
 
         if (forceReload) {
             bitmapCache.remove(candidateUrl)
+            removeDiskFile(candidateUrl)
         }
         val loaded = loadBitmap(candidateUrl)
         return if (loaded != null) candidateUrl else null
@@ -383,7 +452,6 @@ object EntryThumbnailResolver {
         val startMs = System.currentTimeMillis()
         ShaarliDiagLog.diag("THUMB_SYNC_START total=$total concurrency=$concurrency")
 
-        // Rafraîchit une seule fois le cache /picture-wall avant la boucle concurrente
         getPictureWallThumbnails(forceRefresh = true)
 
         coroutineScope {
@@ -487,6 +555,10 @@ object EntryThumbnailResolver {
         }
 
         return withContext(Dispatchers.IO) {
+            readDiskBitmap(imageUrl)?.let { diskBitmap ->
+                return@withContext diskBitmap
+            }
+
             val startMs = System.currentTimeMillis()
             var connection: HttpURLConnection? = null
             try {
@@ -506,19 +578,19 @@ object EntryThumbnailResolver {
                     return@withContext null
                 }
 
-                connection.inputStream.use { stream ->
-                    val bitmap = BitmapFactory.decodeStream(stream)
-                    if (bitmap == null) {
-                        ShaarliDiagLog.diag("THUMB_DECODE_FAIL status=$code elapsedMs=${elapsedMs}ms url=$imageUrl")
-                        return@withContext null
-                    }
-                    val imageBitmap = bitmap.asImageBitmap()
-                    bitmapCache.put(imageUrl, imageBitmap)
-                    ShaarliDiagLog.diag(
-                        "THUMB_OK status=$code elapsedMs=${elapsedMs}ms size=${bitmap.width}x${bitmap.height} url=$imageUrl"
-                    )
-                    imageBitmap
+                val bytes = connection.inputStream.use { stream -> stream.readBytes() }
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bitmap == null) {
+                    ShaarliDiagLog.diag("THUMB_DECODE_FAIL status=$code elapsedMs=${elapsedMs}ms url=$imageUrl")
+                    return@withContext null
                 }
+                writeDiskBytes(imageUrl, bytes)
+                val imageBitmap = bitmap.asImageBitmap()
+                bitmapCache.put(imageUrl, imageBitmap)
+                ShaarliDiagLog.diag(
+                    "THUMB_OK status=$code elapsedMs=${elapsedMs}ms size=${bitmap.width}x${bitmap.height} url=$imageUrl"
+                )
+                imageBitmap
             } catch (e: Exception) {
                 val elapsedMs = System.currentTimeMillis() - startMs
                 val errType = e.javaClass.simpleName
