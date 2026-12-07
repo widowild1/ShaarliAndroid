@@ -1,6 +1,5 @@
 package com.straangli.shaarli
 
-import android.util.Log
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -118,8 +117,7 @@ class ShaarliRestApiV1(
                         val body = stream?.let { input ->
                             BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
                         }.orEmpty()
-                        Log.d(
-                            "ShaarliHttpDiag",
+                        ShaarliDiagLog.http(
                             "$method ${connection.url} reqProps=$reqProps -> code=$code body=$body"
                         )
                         code to body
