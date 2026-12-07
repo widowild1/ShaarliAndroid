@@ -288,7 +288,7 @@ fun LinksScreen(
                     onClick = {
                         val cleanTag = tagFilterInput.trim().removePrefix("#")
                         if (cleanTag.isNotEmpty()) {
-                            ShaarliDiagLog.log("TAG_FILTER_ADD source=input tag=$cleanTag")
+                            ShaarliDiagLog.diag("TAG_FILTER_ADD source=input tag=$cleanTag")
                             onAddTagFilter(tagFilterInput)
                         }
                     }
@@ -308,7 +308,7 @@ fun LinksScreen(
                     tagSuggestions.forEach { tag ->
                         SuggestionChip(
                             onClick = {
-                                ShaarliDiagLog.log("TAG_FILTER_SELECT source=suggestion tag=${tag.name}")
+                                ShaarliDiagLog.diag("TAG_FILTER_SELECT source=suggestion tag=${tag.name}")
                                 onAddTagFilter(tag.name)
                                 onTagFilterInputChange("")
                             },
@@ -335,7 +335,7 @@ fun LinksScreen(
                         InputChip(
                             selected = true,
                             onClick = {
-                                ShaarliDiagLog.log("TAG_FILTER_REMOVE tag=$tag")
+                                ShaarliDiagLog.diag("TAG_FILTER_REMOVE tag=$tag")
                                 onRemoveTagFilter(tag)
                             },
                             label = { Text("#$tag") },
@@ -350,7 +350,7 @@ fun LinksScreen(
                     }
                     AssistChip(
                         onClick = {
-                            ShaarliDiagLog.log("FILTERS_CLEAR")
+                            ShaarliDiagLog.diag("FILTERS_CLEAR")
                             onClearAllFilters()
                         },
                         label = { Text("Réinitialiser filtres") }
@@ -396,7 +396,7 @@ fun LinksScreen(
                                 .fillMaxWidth()
                                 .combinedClickable(
                                     onClick = {
-                                        ShaarliDiagLog.log("PREVIEW_OPEN id=${item.id} tags=${item.tags.size} url=${item.url}")
+                                        ShaarliDiagLog.diag("PREVIEW_OPEN id=${item.id} tags=${item.tags.size} url=${item.url}")
                                         previewLink = item
                                     },
                                     onLongClick = {
@@ -517,7 +517,7 @@ fun LinksScreen(
                                         item.tags.forEach { tag ->
                                             AssistChip(
                                                 onClick = {
-                                                    ShaarliDiagLog.log("TAG_FILTER_SELECT source=card id=${item.id} tag=$tag")
+                                                    ShaarliDiagLog.diag("TAG_FILTER_SELECT source=card id=${item.id} tag=$tag")
                                                     onAddTagFilter(tag)
                                                 },
                                                 label = { Text("#$tag") }
@@ -569,7 +569,7 @@ fun LinksScreen(
             link = target,
             onDismiss = { previewLink = null },
             onSelectTag = { tag ->
-                ShaarliDiagLog.log("TAG_FILTER_SELECT source=preview id=${target.id} tag=$tag")
+                ShaarliDiagLog.diag("TAG_FILTER_SELECT source=preview id=${target.id} tag=$tag")
                 previewLink = null
                 onAddTagFilter(tag)
                 onTagFilterInputChange("")
@@ -581,7 +581,7 @@ fun LinksScreen(
                 }
             },
             onPrependSummaryToDescription = { summary ->
-                ShaarliDiagLog.log("AI_SUMMARY_PREPEND id=${target.id} chars=${summary.length}")
+                ShaarliDiagLog.diag("AI_SUMMARY_PREPEND id=${target.id} chars=${summary.length}")
                 previewLink = null
                 onEditLink(
                     target.copy(
@@ -690,7 +690,7 @@ private fun LinkPreviewDialog(
                 OutlinedButton(
                     enabled = !isSummarizing,
                     onClick = {
-                        ShaarliDiagLog.log("AI_SUMMARY_TRIGGER id=${link.id} url=${link.url}")
+                        ShaarliDiagLog.diag("AI_SUMMARY_TRIGGER id=${link.id} url=${link.url}")
                         isSummarizing = true
                         summaryError = null
                         scope.launch {
