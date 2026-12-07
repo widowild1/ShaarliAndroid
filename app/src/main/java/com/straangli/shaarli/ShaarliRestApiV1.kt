@@ -56,10 +56,15 @@ class ShaarliRestApiV1(
     private val baseUrl: String,
     private val apiSecret: String
 ) {
+    private val cleanBase: String
+        get() = baseUrl.trim().trimEnd('/')
+
+    private val cleanSecret: String
+        get() = apiSecret.trim()
+
     private fun requireConfig(): String {
-        val cleanBase = baseUrl.trim().trimEnd('/')
         require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
-        require(apiSecret.isNotBlank()) { "Clé secrète API manquante" }
+        require(cleanSecret.isNotEmpty()) { "Clé secrète API manquante" }
         return cleanBase
     }
 
@@ -79,12 +84,12 @@ class ShaarliRestApiV1(
         parseBody: (String) -> T
     ): Result<T> = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanBase = requireConfig()
+            val resolvedBase = requireConfig()
             val normalizedPath = if (pathAndQuery.startsWith("/")) pathAndQuery else "/$pathAndQuery"
-            val endpoint = URL("$cleanBase$normalizedPath")
+            val endpoint = URL("$resolvedBase$normalizedPath")
 
             ShaarliJwtGate.runWithSingle401Retry(
-                apiSecret = apiSecret,
+                apiSecret = cleanSecret,
                 sendOnce = { jwt ->
                     val connection = (endpoint.openConnection() as HttpURLConnection).apply {
                         requestMethod = method
