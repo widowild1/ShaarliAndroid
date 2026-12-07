@@ -2,6 +2,8 @@ package com.straangli.shaarli.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +48,34 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+private enum class AiProviderPreset(
+    val label: String,
+    val endpointUrl: String,
+    val modelExample: String
+) {
+    MISTRAL(
+        label = "Mistral",
+        endpointUrl = "https://api.mistral.ai/v1/chat/completions",
+        modelExample = "mistral-large-latest"
+    ),
+    OPENAI(
+        label = "OpenAI",
+        endpointUrl = "https://api.openai.com/v1/chat/completions",
+        modelExample = "gpt-5.4"
+    ),
+    GEMINI(
+        label = "Gemini",
+        endpointUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        modelExample = "gemini-3.8-flash"
+    ),
+    LOCAL_LLM(
+        label = "LLM local",
+        endpointUrl = "http://localhost:11434/v1/chat/completions",
+        modelExample = "qwen3"
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiSummaryConfigDialog(
     onDismiss: () -> Unit,
@@ -57,12 +88,29 @@ fun AiSummaryConfigDialog(
     var endpointUrl by remember(initialConfig) { mutableStateOf(initialConfig.endpointUrl) }
     var apiKey by remember(initialConfig) { mutableStateOf(initialConfig.apiKey) }
     var model by remember(initialConfig) { mutableStateOf(initialConfig.model) }
+    var activePreset by remember(initialConfig) {
+        mutableStateOf(
+            AiProviderPreset.entries.firstOrNull { preset ->
+                when (preset) {
+                    AiProviderPreset.MISTRAL -> initialConfig.endpointUrl.contains("mistral.ai", ignoreCase = true)
+                    AiProviderPreset.OPENAI -> initialConfig.endpointUrl.contains("openai.com", ignoreCase = true)
+                    AiProviderPreset.GEMINI -> initialConfig.endpointUrl.contains("googleapis.com", ignoreCase = true)
+                    AiProviderPreset.LOCAL_LLM -> initialConfig.endpointUrl.contains("localhost", ignoreCase = true) ||
+                        initialConfig.endpointUrl.contains("127.0.0.1", ignoreCase = true) ||
+                        initialConfig.endpointUrl.contains(":11434", ignoreCase = true)
+                }
+            }
+        )
+    }
     var showApiKey by remember { mutableStateOf(false) }
 
     var validationError by remember { mutableStateOf<String?>(null) }
     var isTesting by remember { mutableStateOf(false) }
     var testResultMessage by remember { mutableStateOf<String?>(null) }
     var testErrorMessage by remember { mutableStateOf<String?>(null) }
+
+    val modelPlaceholder = activePreset?.let { "Ex. : ${it.modelExample}" }
+        ?: "Ex. : mistral-large-latest / gpt-5.4 / gemini-3.8-flash / qwen3"
 
     fun validateFields(): AiSummaryConfig? {
         val cleanEndpoint = endpointUrl.trim()
@@ -72,7 +120,7 @@ fun AiSummaryConfigDialog(
             return null
         }
         if (cleanModel.isEmpty()) {
-            validationError = "Le nom du modèle est requis."
+            validationError = "Saisissez un nom de modèle (ex. : ${activePreset?.modelExample ?: "qwen3"})."
             return null
         }
         validationError = null
@@ -93,6 +141,39 @@ fun AiSummaryConfigDialog(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
+                Text(
+                    text = "Fournisseur ou LLM local (exemples de moteurs) :",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AiProviderPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = activePreset == preset,
+                            onClick = {
+                                activePreset = preset
+                                endpointUrl = preset.endpointUrl
+                                validationError = null
+                                testResultMessage = null
+                                testErrorMessage = null
+                            },
+                            label = { Text(preset.label) }
+                        )
+                    }
+                }
+
+                activePreset?.let { preset ->
+                    Text(
+                        text = "Exemple de moteur (${preset.label}) : ${preset.modelExample}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 OutlinedTextField(
                     value = endpointUrl,
                     onValueChange = {
@@ -102,7 +183,7 @@ fun AiSummaryConfigDialog(
                         testErrorMessage = null
                     },
                     label = { Text("URL de l'API IA *") },
-                    placeholder = { Text("https://api.openai.com/v1/chat/completions") },
+                    placeholder = { Text(activePreset?.endpointUrl ?: "http://localhost:11434/v1/chat/completions") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth()
@@ -115,7 +196,7 @@ fun AiSummaryConfigDialog(
                         testResultMessage = null
                         testErrorMessage = null
                     },
-                    label = { Text("Clé API (optionnelle si endpoint local)") },
+                    label = { Text("Clé API (optionnelle pour LLM local)") },
                     singleLine = true,
                     visualTransformation = if (showApiKey) {
                         VisualTransformation.None
@@ -150,7 +231,7 @@ fun AiSummaryConfigDialog(
                         testErrorMessage = null
                     },
                     label = { Text("Modèle *") },
-                    placeholder = { Text("gpt-4o-mini") },
+                    placeholder = { Text(modelPlaceholder) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -165,7 +246,6 @@ fun AiSummaryConfigDialog(
                         testErrorMessage = null
 
                         scope.launch {
-                            // Applique temporairement la configuration saisie pour le test
                             LinkAiSummarizer.saveConfig(context, draftConfig)
                             val result = LinkAiSummarizer.summarizeLink(
                                 context = context,
@@ -173,7 +253,6 @@ fun AiSummaryConfigDialog(
                                 title = "Documentation Shaarli",
                                 description = "Marque-page et partage de liens auto-hébergé en PHP, sans base de données."
                             )
-                            // Restaure la configuration précédente si l'utilisateur n'a pas encore cliqué sur Enregistrer
                             LinkAiSummarizer.saveConfig(context, previousConfig)
 
                             result
