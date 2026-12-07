@@ -19,6 +19,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
@@ -45,9 +46,9 @@ fun ShaarliLink.toNewShaarliLink(): NewShaarliLink = NewShaarliLink(
 
 private fun ensureTodayDateTag(
     tags: List<String>,
-    date: LocalDate = LocalDate.now()
+    date: LocalDate = LocalDate.now(ZoneOffset.UTC)
 ): List<String> {
-    val dateTag = date.format(DateTimeFormatter.BASIC_ISO_DATE) // AAAAMMJJ
+    val dateTag = date.format(DateTimeFormatter.BASIC_ISO_DATE) // AAAAMMJJ en UTC
     val normalized = tags
         .flatMap { it.split(',', ' ') }
         .map { it.trim().removePrefix("#") }
@@ -194,7 +195,7 @@ class OfflineSyncManager(
 
     /**
 - Crée ou note un lien en mode offline-first :
-- - Ajoute le tag de date du jour (AAAAMMJJ) sans doublon.
+- - Ajoute le tag de date du jour (AAAAMMJJ en UTC) sans doublon.
 - - Met à jour immédiatement le cache local (sans erreur réseau).
 - - Envoie au serveur si en ligne, sinon met en file d'attente pour rejeu automatique.
      */
