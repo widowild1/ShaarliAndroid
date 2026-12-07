@@ -1,6 +1,5 @@
 package com.straangli.shaarli
 
-import android.util.Log
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -74,8 +73,7 @@ internal object ShaarliJwtGate {
             apiSecret = cleanSecret,
             nowEpochSeconds = nowEpochSeconds
         )
-        Log.d(
-            "ShaarliJwtDiag",
+        ShaarliDiagLog.jwt(
             "iat=$nowEpochSeconds secretLen=${cleanSecret.length} secretPrefix=${cleanSecret.take(4)} bearer=$token"
         )
         token
@@ -267,10 +265,9 @@ class ShaarliInfoApiClient(
                         val body = stream?.let { input ->
                             BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
                         }.orEmpty()
-                        val authHeader = connection.getRequestProperty("Authorization").orEmpty()
-                        Log.d(
-                            "ShaarliHttpDiag",
-                            "GET ${connection.url} -> code=$code authLen=${authHeader.length} body=$body"
+                        val reqProps = connection.requestProperties
+                        ShaarliDiagLog.http(
+                            "GET ${connection.url} reqProps=$reqProps -> code=$code body=$body"
                         )
                         code to body
                     } finally {
