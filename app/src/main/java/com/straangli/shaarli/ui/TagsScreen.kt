@@ -94,11 +94,13 @@ fun TagsScreen(
                     errorMessage = null
                 }
                 .onFailure { err ->
+                    val errMsg = err.message ?: "Impossible de charger les tags"
                     val local = cache.loadTags()
                     if (local.isNotEmpty()) {
                         tags = local
-                    } else if (tags.isEmpty()) {
-                        errorMessage = err.message ?: "Impossible de charger les tags"
+                    }
+                    if (errMsg.contains("401", ignoreCase = true) || local.isEmpty() && tags.isEmpty()) {
+                        errorMessage = errMsg
                     }
                 }
             isLoading = false
@@ -170,7 +172,7 @@ fun TagsScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
-            if (!errorMessage.isNullOrBlank() && filteredTags.isEmpty()) {
+            if (!errorMessage.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = errorMessage.orEmpty(),
