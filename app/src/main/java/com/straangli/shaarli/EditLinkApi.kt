@@ -242,7 +242,8 @@ class ShaarliRestLinkUpdater(
             title = obj.optString("title", fallback.title),
             description = obj.optString("description", fallback.description),
             tags = parsedTags,
-            isPrivate = obj.optBoolean("private", fallback.isPrivate)
+            isPrivate = obj.optBoolean("private", fallback.isPrivate),
+            instanceUrl = fallback.instanceUrl
         )
     }
 }
