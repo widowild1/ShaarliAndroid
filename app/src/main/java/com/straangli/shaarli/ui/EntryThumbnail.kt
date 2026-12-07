@@ -46,6 +46,9 @@ object EntryThumbnailResolver {
     private val pictureWallMutex = Mutex()
 
     @Volatile
+    private var bearerTokenProvider: (() -> String?)? = null
+
+    @Volatile
     private var cachedPictureWallMap: Map<String, String>? = null
 
     @Volatile
@@ -73,6 +76,21 @@ object EntryThumbnailResolver {
         """/cache/thumb/[A-Za-z0-9]+/[A-Za-z0-9._-]+""",
         RegexOption.IGNORE_CASE
     )
+
+    fun configureBearerTokenProvider(provider: (() -> String?)?) {
+        bearerTokenProvider = provider
+    }
+
+    private fun applyShaarliAuthIfNeeded(connection: HttpURLConnection, targetUrl: String): String {
+        val token = bearerTokenProvider?.invoke()?.trim().orEmpty()
+        val isShaarliHost = targetUrl.startsWith(DEFAULT_SHAARLI_BASE, ignoreCase = true)
+        return if (isShaarliHost && token.isNotEmpty()) {
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            "bearer"
+        } else {
+            "none"
+        }
+    }
 
     fun resolveThumbnailUrl(linkUrl: String, description: String): String? {
         markdownImageRegex.find(description)?.groupValues?.getOrNull(1)?.let { return normalizeCandidateUrl(it) }
@@ -178,6 +196,7 @@ object EntryThumbnailResolver {
 
             val startMs = System.currentTimeMillis()
             var connection: HttpURLConnection? = null
+            var authMode = "none"
             try {
                 connection = (URL(PICTURE_WALL_URL).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
@@ -187,11 +206,12 @@ object EntryThumbnailResolver {
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
                     setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.5")
                 }
+                authMode = applyShaarliAuthIfNeeded(connection, PICTURE_WALL_URL)
 
                 val code = connection.responseCode
                 val elapsedMs = System.currentTimeMillis() - startMs
                 if (code !in 200..299) {
-                    ShaarliDiagLog.diag("THUMB_PW_ERR status=$code elapsedMs=${elapsedMs}ms url=$PICTURE_WALL_URL")
+                    ShaarliDiagLog.diag("THUMB_PW_ERR status=$code auth=$authMode elapsedMs=${elapsedMs}ms url=$PICTURE_WALL_URL")
                     val fallback = currentMap ?: emptyMap()
                     cachedPictureWallMap = fallback
                     pictureWallFetchedAtMs = System.currentTimeMillis()
@@ -215,13 +235,13 @@ object EntryThumbnailResolver {
                 cachedPictureWallMap = parsed
                 pictureWallFetchedAtMs = System.currentTimeMillis()
                 ShaarliDiagLog.diag(
-                    "THUMB_PW_OK status=$code elapsedMs=${elapsedMs}ms entries=${parsed.size}"
+                    "THUMB_PW_OK status=$code auth=$authMode elapsedMs=${elapsedMs}ms entries=${parsed.size}"
                 )
                 parsed
             } catch (e: Exception) {
                 val elapsedMs = System.currentTimeMillis() - startMs
                 val errType = e.javaClass.simpleName
-                ShaarliDiagLog.diag("THUMB_PW_EX elapsedMs=${elapsedMs}ms err=$errType")
+                ShaarliDiagLog.diag("THUMB_PW_EX auth=$authMode elapsedMs=${elapsedMs}ms err=$errType")
                 val fallback = currentMap ?: emptyMap()
                 cachedPictureWallMap = fallback
                 pictureWallFetchedAtMs = System.currentTimeMillis()
@@ -401,6 +421,8 @@ object EntryThumbnailResolver {
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
                     setRequestProperty("Accept", "image/*,*/*;q=0.8")
                 }
+                applyShaarliAuthIfNeeded(connection, imageUrl)
+
                 val code = connection.responseCode
                 val elapsedMs = System.currentTimeMillis() - startMs
                 if (code !in 200..299) {
