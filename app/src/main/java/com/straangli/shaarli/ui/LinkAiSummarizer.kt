@@ -24,10 +24,28 @@ object LinkAiSummarizer {
     private const val KEY_API_KEY = "api_key"
     private const val KEY_MODEL = "model"
     private const val MAX_PAGE_TEXT_CHARS = 3_500
+    private const val MIN_BODY_TEXT_CHARS = 200
+
+    private data class PageExcerpt(
+        val text: String,
+        val metaDescription: String
+    )
 
     private val scriptOrStyleRegex = Regex(
         """<(script|style|noscript|svg|head)[^>]*>.*?</\1>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val metaTagRegex = Regex(
+        """<meta\b[^>]*>""",
+        RegexOption.IGNORE_CASE
+    )
+    private val nameAttrRegex = Regex(
+        """\b(?:name|property)\s*=\s*["']([^"']+)["']""",
+        RegexOption.IGNORE_CASE
+    )
+    private val contentAttrRegex = Regex(
+        """\bcontent\s*=\s*["']([^"']*)["']""",
+        RegexOption.IGNORE_CASE
     )
     private val htmlTagRegex = Regex("""<[^>]+>""")
     private val whitespaceRegex = Regex("""\s+""")
@@ -80,21 +98,49 @@ object LinkAiSummarizer {
         }
     }
 
-    private fun extractPlainTextFromHtml(rawHtml: String): String {
-        val withoutBlocks = scriptOrStyleRegex.replace(rawHtml, " ")
-        val decodedEntities = withoutBlocks
+    private fun decodeHtmlEntities(raw: String): String {
+        return raw
             .replace("&nbsp;", " ", ignoreCase = true)
             .replace("&amp;", "&", ignoreCase = true)
             .replace("&lt;", "<", ignoreCase = true)
             .replace("&gt;", ">", ignoreCase = true)
             .replace("&quot;", "\"", ignoreCase = true)
             .replace("&#39;", "'", ignoreCase = true)
-        val withoutTags = htmlTagRegex.replace(decodedEntities, " ")
-        return whitespaceRegex.replace(withoutTags, " ").trim().take(MAX_PAGE_TEXT_CHARS)
     }
 
-    private fun fetchPageExcerpt(rawUrl: String): String {
-        val targetUrl = normalizeHttpUrl(rawUrl) ?: return ""
+    private fun extractMetaDescription(rawHtml: String): String {
+        var ogDescription = ""
+        var standardDescription = ""
+
+        metaTagRegex.findAll(rawHtml).forEach { match ->
+            val tag = match.value
+            val key = nameAttrRegex.find(tag)?.groupValues?.getOrNull(1)?.trim()?.lowercase().orEmpty()
+            val value = contentAttrRegex.find(tag)?.groupValues?.getOrNull(1)
+                ?.let { whitespaceRegex.replace(decodeHtmlEntities(it), " ").trim() }
+                .orEmpty()
+
+            if (value.isNotEmpty()) {
+                when (key) {
+                    "og:description" -> if (ogDescription.isEmpty()) ogDescription = value
+                    "description" -> if (standardDescription.isEmpty()) standardDescription = value
+                }
+            }
+        }
+
+        return (ogDescription.ifBlank { standardDescription }).take(1_000)
+    }
+
+    private fun extractPageContent(rawHtml: String): PageExcerpt {
+        val metaDescription = extractMetaDescription(rawHtml)
+        val withoutBlocks = scriptOrStyleRegex.replace(rawHtml, " ")
+        val decodedEntities = decodeHtmlEntities(withoutBlocks)
+        val withoutTags = htmlTagRegex.replace(decodedEntities, " ")
+        val bodyText = whitespaceRegex.replace(withoutTags, " ").trim().take(MAX_PAGE_TEXT_CHARS)
+        return PageExcerpt(text = bodyText, metaDescription = metaDescription)
+    }
+
+    private fun fetchPageExcerpt(rawUrl: String): PageExcerpt {
+        val targetUrl = normalizeHttpUrl(rawUrl) ?: return PageExcerpt("", "")
         val startMs = System.currentTimeMillis()
         var connection: HttpURLConnection? = null
         return try {
@@ -111,7 +157,7 @@ object LinkAiSummarizer {
             val elapsedMs = System.currentTimeMillis() - startMs
             if (code !in 200..299) {
                 ShaarliDiagLog.diag("AI_PAGE_FETCH_ERR status=$code elapsedMs=${elapsedMs}ms url=$targetUrl")
-                return ""
+                return PageExcerpt("", "")
             }
 
             val rawBody = connection.inputStream.use { input ->
@@ -127,16 +173,16 @@ object LinkAiSummarizer {
                 }
             }
 
-            val extracted = extractPlainTextFromHtml(rawBody)
+            val extracted = extractPageContent(rawBody)
             ShaarliDiagLog.diag(
-                "AI_PAGE_FETCH_OK status=$code elapsedMs=${elapsedMs}ms extractedChars=${extracted.length} url=$targetUrl"
+                "AI_PAGE_FETCH_OK status=$code elapsedMs=${elapsedMs}ms bodyChars=${extracted.text.length} metaChars=${extracted.metaDescription.length} url=$targetUrl"
             )
             extracted
         } catch (e: Exception) {
             val elapsedMs = System.currentTimeMillis() - startMs
             val errType = e.javaClass.simpleName
             ShaarliDiagLog.diag("AI_PAGE_FETCH_EX elapsedMs=${elapsedMs}ms err=$errType url=$targetUrl")
-            ""
+            PageExcerpt("", "")
         } finally {
             connection?.disconnect()
         }
@@ -158,12 +204,21 @@ object LinkAiSummarizer {
             "Description / Note existante : ${description.take(2_500)}"
         } else {
             ShaarliDiagLog.diag("AI_SUMMARY_EMPTY_DESC fetch_page=true url=$url")
-            val pageExcerpt = fetchPageExcerpt(url)
-            if (pageExcerpt.isNotBlank()) {
-                "Contenu extrait du site : $pageExcerpt"
-            } else {
-                ""
+            val page = fetchPageExcerpt(url)
+            val useMetaFallback = page.text.length < MIN_BODY_TEXT_CHARS && page.metaDescription.isNotBlank()
+            if (useMetaFallback) {
+                ShaarliDiagLog.diag(
+                    "AI_PAGE_META_FALLBACK bodyChars=${page.text.length} metaChars=${page.metaDescription.length} url=$url"
+                )
             }
+            buildString {
+                if (useMetaFallback) {
+                    appendLine("Meta description du site : ${page.metaDescription}")
+                }
+                if (page.text.isNotBlank()) {
+                    appendLine("Contenu extrait du site : ${page.text}")
+                }
+            }.trim()
         }
 
         val startMs = System.currentTimeMillis()
