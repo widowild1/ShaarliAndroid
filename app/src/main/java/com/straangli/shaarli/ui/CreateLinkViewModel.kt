@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 data class CreateLinkUiState(
     val url: String = "",
@@ -31,6 +33,8 @@ class CreateLinkViewModel(
     private val _uiState = MutableStateFlow(CreateLinkUiState())
     val uiState: StateFlow<CreateLinkUiState> = _uiState.asStateFlow()
 
+    private val dateTagFormatter: DateTimeFormatter = DateTimeFormatter.BASIC_ISO_DATE // AAAAMMJJ
+
     fun onUrlChange(value: String) {
         _uiState.value = _uiState.value.copy(url = value, errorMessage = null)
     }
@@ -51,6 +55,16 @@ class CreateLinkViewModel(
         _uiState.value = _uiState.value.copy(isPrivate = value)
     }
 
+    private fun withTodayDateTag(tags: List<String>, date: LocalDate = LocalDate.now()): List<String> {
+        val dateTag = date.format(dateTagFormatter)
+        val cleaned = tags.map { it.trim() }.filter { it.isNotEmpty() }
+        return if (cleaned.any { it.equals(dateTag, ignoreCase = true) }) {
+            cleaned
+        } else {
+            cleaned + dateTag
+        }
+    }
+
     fun submitLink(config: ShaarliConfig, onCreated: () -> Unit = {}) {
         val current = _uiState.value
         val cleanUrl = current.url.trim()
@@ -67,6 +81,7 @@ class CreateLinkViewModel(
             .split(',', ' ')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+        val finalTags = withTodayDateTag(parsedTags)
 
         viewModelScope.launch {
             _uiState.value = current.copy(isSubmitting = true, errorMessage = null)
@@ -74,7 +89,7 @@ class CreateLinkViewModel(
                 url = cleanUrl,
                 title = current.title.trim(),
                 description = cleanDescription,
-                tags = parsedTags,
+                tags = finalTags,
                 isPrivate = current.isPrivate
             )
 
