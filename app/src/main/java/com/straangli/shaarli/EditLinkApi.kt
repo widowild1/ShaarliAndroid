@@ -267,6 +267,11 @@ class ShaarliInfoApiClient(
                         val body = stream?.let { input ->
                             BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
                         }.orEmpty()
+                        val authHeader = connection.getRequestProperty("Authorization").orEmpty()
+                        Log.d(
+                            "ShaarliHttpDiag",
+                            "GET ${connection.url} -> code=$code authLen=${authHeader.length} body=$body"
+                        )
                         code to body
                     } finally {
                         connection.disconnect()
