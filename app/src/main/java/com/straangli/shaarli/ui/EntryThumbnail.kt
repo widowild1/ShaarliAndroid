@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.ShaarliDiagLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -83,9 +84,13 @@ object EntryThumbnailResolver {
     fun getCached(url: String): ImageBitmap? = bitmapCache.get(url)
 
     suspend fun loadBitmap(imageUrl: String): ImageBitmap? {
-        bitmapCache.get(imageUrl)?.let { return it }
+        bitmapCache.get(imageUrl)?.let { cached ->
+            ShaarliDiagLog.log("THUMB_CACHE_HIT url=$imageUrl")
+            return cached
+        }
 
         return withContext(Dispatchers.IO) {
+            val startMs = System.currentTimeMillis()
             var connection: HttpURLConnection? = null
             try {
                 connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
@@ -94,15 +99,30 @@ object EntryThumbnailResolver {
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "ShaarliAndroid/1.0")
                 }
-                if (connection.responseCode !in 200..299) return@withContext null
+                val code = connection.responseCode
+                val elapsedMs = System.currentTimeMillis() - startMs
+                if (code !in 200..299) {
+                    ShaarliDiagLog.log("THUMB_ERR status=$code elapsedMs=${elapsedMs}ms url=$imageUrl")
+                    return@withContext null
+                }
 
                 connection.inputStream.use { stream ->
-                    val bitmap = BitmapFactory.decodeStream(stream) ?: return@withContext null
+                    val bitmap = BitmapFactory.decodeStream(stream)
+                    if (bitmap == null) {
+                        ShaarliDiagLog.log("THUMB_DECODE_FAIL status=$code elapsedMs=${elapsedMs}ms url=$imageUrl")
+                        return@withContext null
+                    }
                     val imageBitmap = bitmap.asImageBitmap()
                     bitmapCache.put(imageUrl, imageBitmap)
+                    ShaarliDiagLog.log(
+                        "THUMB_OK status=$code elapsedMs=${elapsedMs}ms size=${bitmap.width}x${bitmap.height} url=$imageUrl"
+                    )
                     imageBitmap
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                val elapsedMs = System.currentTimeMillis() - startMs
+                val errType = e.javaClass.simpleName
+                ShaarliDiagLog.log("THUMB_EX elapsedMs=${elapsedMs}ms err=$errType url=$imageUrl")
                 null
             } finally {
                 connection?.disconnect()
