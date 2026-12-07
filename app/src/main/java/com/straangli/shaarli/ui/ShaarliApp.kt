@@ -195,7 +195,7 @@ fun ShaarliApp(
                 tags = selectedTags,
                 pageOffset = 0
             )
-            delay(300L)
+            delay(1_200L)
             refreshTags()
         } else {
             availableTags = emptyList()
@@ -242,6 +242,10 @@ fun ShaarliApp(
                         tags = updatedTags,
                         pageOffset = 0
                     )
+                },
+                onTagsMutated = {
+                    loadLinks(pageOffset = offset)
+                    refreshTags()
                 }
             )
         }
@@ -414,7 +418,7 @@ fun ShaarliApp(
                     offset = 0
                     loadLinks(pageOffset = 0)
                     scope.launch {
-                        delay(300L)
+                        delay(1_200L)
                         refreshTags()
                     }
                 }
