@@ -57,6 +57,7 @@ object ShaarliJwtSigner {
 internal object ShaarliJwtGate {
     private const val MAX_FUTURE_SKEW_SECONDS = 0L
     private const val RETRY_401_DELAY_MS = 1_600L
+    private const val POST_REQUEST_SPACING_MS = 350L
     private val requestMutex = Mutex()
     private val jwtMutex = Mutex()
     private var lastIssuedEpochSeconds: Long = 0L
@@ -93,23 +94,27 @@ internal object ShaarliJwtGate {
         sendOnce: (token: String) -> Pair<Int, String>,
         onSuccessBody: (body: String) -> T
     ): T = requestMutex.withLock {
-        val firstToken = nextToken(apiSecret)
-        val (firstCode, firstBody) = sendOnce(firstToken)
-        if (firstCode in 200..299) {
-            return@withLock onSuccessBody(firstBody)
-        }
-
-        if (firstCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
-            delay(RETRY_401_DELAY_MS)
-            val retryToken = nextToken(apiSecret)
-            val (retryCode, retryBody) = sendOnce(retryToken)
-            if (retryCode in 200..299) {
-                return@withLock onSuccessBody(retryBody)
+        try {
+            val firstToken = nextToken(apiSecret)
+            val (firstCode, firstBody) = sendOnce(firstToken)
+            if (firstCode in 200..299) {
+                return@withLock onSuccessBody(firstBody)
             }
-            error("Erreur HTTP $retryCode : $retryBody")
-        }
 
-        error("Erreur HTTP $firstCode : $firstBody")
+            if (firstCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                delay(RETRY_401_DELAY_MS)
+                val retryToken = nextToken(apiSecret)
+                val (retryCode, retryBody) = sendOnce(retryToken)
+                if (retryCode in 200..299) {
+                    return@withLock onSuccessBody(retryBody)
+                }
+                error("Erreur HTTP $retryCode : $retryBody")
+            }
+
+            error("Erreur HTTP $firstCode : $firstBody")
+        } finally {
+            delay(POST_REQUEST_SPACING_MS)
+        }
     }
 }
 
