@@ -119,6 +119,7 @@ fun LinksScreen(
     onOpenAddDialog: () -> Unit,
     onOpenSettingsDialog: () -> Unit,
     onOpenAboutDialog: () -> Unit = {},
+    onOpenAiConfigDialog: () -> Unit = {},
     onEditLink: (ShaarliLink) -> Unit = {},
     onShareLink: (ShaarliLink) -> Unit = {},
     onDeleteLink: (ShaarliLink) -> Unit = {}
@@ -187,7 +188,8 @@ fun LinksScreen(
                         onOpenSettings = onOpenSettingsDialog,
                         onOpenActivity = onOpenActivityScreen,
                         onOpenAbout = onOpenAboutDialog,
-                        onOpenImportExport = onOpenBackupDialog
+                        onOpenImportExport = onOpenBackupDialog,
+                        onOpenAiConfig = onOpenAiConfigDialog
                     )
                 }
             )
