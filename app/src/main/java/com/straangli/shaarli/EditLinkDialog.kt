@@ -314,3 +314,15 @@ fun EditLinkDialog(
         }
     )
 }
+internal suspend fun nextToken(apiSecret: String): String = jwtMutex.withLock {
+    val nowEpochSeconds = System.currentTimeMillis() / 1000L
+    val token = ShaarliJwtSigner.createHs512Token(
+        apiSecret = apiSecret,
+        nowEpochSeconds = nowEpochSeconds
+    )
+    android.util.Log.d(
+        "ShaarliJwtDiag",
+        "iat=$nowEpochSeconds secretLen=${apiSecret.length} secretPrefix=${apiSecret.take(4)} bearer=$token"
+    )
+    token
+}
