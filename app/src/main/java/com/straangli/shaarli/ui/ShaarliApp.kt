@@ -117,7 +117,10 @@ fun ShaarliApp(
         )
     }
 
-    fun triggerTagsRefresh(delayMs: Long = 0L) {
+    fun triggerTagsRefresh(
+        delayMs: Long = 0L,
+        reportErrorIfLinksEmpty: Boolean = false
+    ) {
         val currentBaseUrl = config.baseUrl.trim()
         val currentSecret = config.apiSecret.trim()
         if (currentBaseUrl.isBlank() || currentSecret.isBlank()) {
@@ -130,9 +133,18 @@ fun ShaarliApp(
             if (delayMs > 0L) {
                 delay(delayMs)
             }
-            restApi.fetchTags().onSuccess { fetchedTags ->
-                availableTags = fetchedTags
-            }
+            restApi.fetchTags()
+                .onSuccess { fetchedTags ->
+                    availableTags = fetchedTags
+                    if (links.isNotEmpty() && errorMessage?.contains("401", ignoreCase = true) == true) {
+                        errorMessage = null
+                    }
+                }
+                .onFailure { err ->
+                    if (reportErrorIfLinksEmpty && links.isEmpty()) {
+                        errorMessage = err.message ?: "Erreur réseau"
+                    }
+                }
         }
     }
 
@@ -164,8 +176,11 @@ fun ShaarliApp(
                         )
                     }
                     totalCount = page.totalCount
+                    errorMessage = null
                 }.onFailure { err ->
-                    errorMessage = err.message ?: "Erreur réseau"
+                    if (links.isEmpty()) {
+                        errorMessage = err.message ?: "Erreur réseau"
+                    }
                 }
             } else {
                 legacyApiClient.fetchLinks(config, query = query)
@@ -186,8 +201,13 @@ fun ShaarliApp(
                         }
                         totalCount = filteredByTags.size
                         links = filteredByTags.drop(pageOffset).take(limit)
+                        errorMessage = null
                     }
-                    .onFailure { err -> errorMessage = err.message ?: "Erreur réseau" }
+                    .onFailure { err ->
+                        if (links.isEmpty()) {
+                            errorMessage = err.message ?: "Erreur réseau"
+                        }
+                    }
             }
 
             isLoading = false
@@ -207,7 +227,7 @@ fun ShaarliApp(
             )
             linksJob?.join()
             delay(1_500L)
-            triggerTagsRefresh(delayMs = 0L)
+            triggerTagsRefresh(delayMs = 0L, reportErrorIfLinksEmpty = true)
         } else {
             availableTags = emptyList()
         }
@@ -439,7 +459,7 @@ fun ShaarliApp(
                         triggerLinksLoad(pageOffset = 0)
                         linksJob?.join()
                         delay(1_500L)
-                        triggerTagsRefresh(delayMs = 0L)
+                        triggerTagsRefresh(delayMs = 0L, reportErrorIfLinksEmpty = true)
                     }
                 }
             }
@@ -467,6 +487,7 @@ fun ShaarliApp(
                         .onSuccess { created ->
                             val createdId = created.id.toInt().takeIf { it != 0 } ?: (links.size + 1)
                             links = listOf(created.toDomainLink(createdId)) + links
+                            errorMessage = null
                             showAddDialog = false
                             triggerTagsRefresh(delayMs = 1_200L)
                             snackbarHostState.showSnackbar("Lien ajouté à Shaarli.")
@@ -490,6 +511,7 @@ fun ShaarliApp(
                 links = links.map { existing ->
                     if (existing.id.toLong() == savedLink.id) savedLink.toShaarliLink(existing) else existing
                 }
+                errorMessage = null
                 editingLink = null
                 triggerTagsRefresh(delayMs = 1_200L)
                 scope.launch {
@@ -515,6 +537,7 @@ fun ShaarliApp(
                             linkUpdater.deleteLink(target.id.toLong())
                                 .onSuccess {
                                     links = links.filterNot { it.id == target.id }
+                                    errorMessage = null
                                     deletingLink = null
                                     snackbarHostState.showSnackbar("Entrée supprimée.")
                                 }
