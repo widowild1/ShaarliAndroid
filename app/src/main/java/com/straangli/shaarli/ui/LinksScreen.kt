@@ -28,8 +28,6 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.ImportExport
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -68,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.LinkVisibility
+import com.straangli.shaarli.ShaarliOverflowMenu
 import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.data.ShaarliLink
 import kotlinx.coroutines.CoroutineScope
@@ -159,12 +158,6 @@ fun LinksScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenBackupDialog) {
-                        Icon(
-                            imageVector = Icons.Default.ImportExport,
-                            contentDescription = "Export / Import"
-                        )
-                    }
                     IconButton(onClick = onOpenActivityScreen) {
                         Icon(
                             imageVector = Icons.Default.History,
@@ -180,12 +173,13 @@ fun LinksScreen(
                     IconButton(onClick = onRefresh) {
                         Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
                     }
-                    IconButton(onClick = onOpenAboutDialog) {
-                        Icon(Icons.Default.Info, contentDescription = "À propos")
-                    }
                     IconButton(onClick = onOpenSettingsDialog) {
                         Icon(Icons.Default.Settings, contentDescription = "Paramètres")
                     }
+                    ShaarliOverflowMenu(
+                        onOpenAbout = onOpenAboutDialog,
+                        onOpenImportExport = onOpenBackupDialog
+                    )
                 }
             )
         },
