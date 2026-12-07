@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 
 enum class LinkVisibility(val apiValue: String?) {
     ALL(null),
@@ -313,31 +314,40 @@ class ShaarliRestApiV1(
     // PARSERS
     // =========================================================================
 
-    private fun parseLinksPage(rawBody: String): ShaarliLinksPage {
-        if (rawBody.isBlank()) return ShaarliLinksPage(items = emptyList(), totalCount = 0)
-
-        val root = JSONObject(rawBody)
-        val total = when {
-            root.has("total") && !root.isNull("total") -> root.optInt("total")
-            root.has("total_count") && !root.isNull("total_count") -> root.optInt("total_count")
-            else -> null
-        }
-
-        val array = when {
-            root.optJSONArray("data") != null -> root.optJSONArray("data")
-            root.optJSONArray("links") != null -> root.optJSONArray("links")
-            else -> null
-        }
-
+    private fun parseLinksArray(array: JSONArray?): List<EditableLink> {
+        if (array == null) return emptyList()
         val items = mutableListOf<EditableLink>()
-        if (array != null) {
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                items.add(parseLinkObject(obj))
-            }
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            items.add(parseLinkObject(obj))
         }
+        return items
+    }
 
-        return ShaarliLinksPage(items = items, totalCount = total)
+    private fun parseLinksPage(rawBody: String): ShaarliLinksPage {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return ShaarliLinksPage(items = emptyList(), totalCount = 0)
+
+        return when (val token = JSONTokener(trimmed).nextValue()) {
+            is JSONArray -> {
+                val items = parseLinksArray(token)
+                ShaarliLinksPage(items = items, totalCount = null)
+            }
+            is JSONObject -> {
+                val total = when {
+                    token.has("total") && !token.isNull("total") -> token.optInt("total")
+                    token.has("total_count") && !token.isNull("total_count") -> token.optInt("total_count")
+                    else -> null
+                }
+                val array = when {
+                    token.optJSONArray("data") != null -> token.optJSONArray("data")
+                    token.optJSONArray("links") != null -> token.optJSONArray("links")
+                    else -> null
+                }
+                ShaarliLinksPage(items = parseLinksArray(array), totalCount = total)
+            }
+            else -> error("Format JSON inattendu pour la liste des liens")
+        }
     }
 
     private fun parseSingleLink(
@@ -345,12 +355,25 @@ class ShaarliRestApiV1(
         fallbackId: Long = 0L,
         fallback: EditableLink? = null
     ): EditableLink {
-        if (rawBody.isBlank()) {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) {
             return fallback ?: EditableLink(id = fallbackId, url = "", title = "")
         }
-        val root = JSONObject(rawBody)
-        val obj = root.optJSONObject("data") ?: root
-        return parseLinkObject(obj, fallbackId = fallbackId, fallback = fallback)
+        return when (val token = JSONTokener(trimmed).nextValue()) {
+            is JSONObject -> {
+                val obj = token.optJSONObject("data") ?: token
+                parseLinkObject(obj, fallbackId = fallbackId, fallback = fallback)
+            }
+            is JSONArray -> {
+                val firstObj = token.optJSONObject(0)
+                if (firstObj != null) {
+                    parseLinkObject(firstObj, fallbackId = fallbackId, fallback = fallback)
+                } else {
+                    fallback ?: EditableLink(id = fallbackId, url = "", title = "")
+                }
+            }
+            else -> fallback ?: EditableLink(id = fallbackId, url = "", title = "")
+        }
     }
 
     private fun parseLinkObject(
@@ -391,52 +414,67 @@ class ShaarliRestApiV1(
         )
     }
 
-    private fun parseTagsList(rawBody: String): List<ShaarliTagItem> {
-        if (rawBody.isBlank()) return emptyList()
-
-        val root = JSONObject(rawBody)
-        val container = root.optJSONObject("data") ?: root
+    private fun parseTagsFromArray(array: JSONArray): List<ShaarliTagItem> {
         val result = mutableListOf<ShaarliTagItem>()
-
-        val array = container.optJSONArray("tags") ?: root.optJSONArray("data")
-        if (array != null) {
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i)
-                if (obj != null) {
-                    val name = obj.optString("name").trim().removePrefix("#")
-                    if (name.isNotEmpty()) {
-                        val count = obj.optInt("count", obj.optInt("nb_links", 0))
-                        result.add(ShaarliTagItem(name = name, count = count))
-                    }
-                } else {
-                    val str = array.optString(i).trim().removePrefix("#")
-                    if (str.isNotEmpty()) {
-                        result.add(ShaarliTagItem(name = str, count = 0))
-                    }
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i)
+            if (obj != null) {
+                val name = obj.optString("name").trim().removePrefix("#")
+                if (name.isNotEmpty()) {
+                    val count = obj.optInt("count", obj.optInt("nb_links", 0))
+                    result.add(ShaarliTagItem(name = name, count = count))
                 }
-            }
-            return result
-        }
-
-        val keys = container.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val cleanName = key.trim().removePrefix("#")
-            if (cleanName.isNotEmpty()) {
-                val count = container.optInt(key, 0)
-                result.add(ShaarliTagItem(name = cleanName, count = count))
+            } else {
+                val str = array.optString(i).trim().removePrefix("#")
+                if (str.isNotEmpty()) {
+                    result.add(ShaarliTagItem(name = str, count = 0))
+                }
             }
         }
         return result
     }
 
+    private fun parseTagsList(rawBody: String): List<ShaarliTagItem> {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        return when (val token = JSONTokener(trimmed).nextValue()) {
+            is JSONArray -> parseTagsFromArray(token)
+            is JSONObject -> {
+                val container = token.optJSONObject("data") ?: token
+                val array = container.optJSONArray("tags") ?: token.optJSONArray("data")
+                if (array != null) {
+                    return parseTagsFromArray(array)
+                }
+
+                val result = mutableListOf<ShaarliTagItem>()
+                val keys = container.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val cleanName = key.trim().removePrefix("#")
+                    if (cleanName.isNotEmpty()) {
+                        val count = container.optInt(key, 0)
+                        result.add(ShaarliTagItem(name = cleanName, count = count))
+                    }
+                }
+                result
+            }
+            else -> emptyList()
+        }
+    }
+
     private fun parseSingleTag(rawBody: String, fallbackName: String): ShaarliTagItem {
-        if (rawBody.isBlank()) return ShaarliTagItem(name = fallbackName)
-        val root = JSONObject(rawBody)
-        val obj = root.optJSONObject("data") ?: root
-        val name = obj.optString("name", fallbackName).trim().removePrefix("#").ifBlank { fallbackName }
-        val count = obj.optInt("count", obj.optInt("nb_links", 0))
-        return ShaarliTagItem(name = name, count = count)
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return ShaarliTagItem(name = fallbackName)
+        return when (val token = JSONTokener(trimmed).nextValue()) {
+            is JSONObject -> {
+                val obj = token.optJSONObject("data") ?: token
+                val name = obj.optString("name", fallbackName).trim().removePrefix("#").ifBlank { fallbackName }
+                val count = obj.optInt("count", obj.optInt("nb_links", 0))
+                ShaarliTagItem(name = name, count = count)
+            }
+            else -> ShaarliTagItem(name = fallbackName)
+        }
     }
 
     private fun parseInstanceInfo(rawBody: String): ShaarliInstanceInfo {
@@ -500,14 +538,7 @@ class ShaarliRestApiV1(
         )
     }
 
-    private fun parseActionsList(rawBody: String): List<ShaarliActionItem> {
-        if (rawBody.isBlank()) return emptyList()
-        val root = JSONObject(rawBody)
-        val array = root.optJSONArray("data")
-            ?: root.optJSONArray("history")
-            ?: root.optJSONArray("actions")
-            ?: return emptyList()
-
+    private fun parseActionsFromArray(array: JSONArray): List<ShaarliActionItem> {
         val items = mutableListOf<ShaarliActionItem>()
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
@@ -523,5 +554,22 @@ class ShaarliRestApiV1(
             )
         }
         return items
+    }
+
+    private fun parseActionsList(rawBody: String): List<ShaarliActionItem> {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        return when (val token = JSONTokener(trimmed).nextValue()) {
+            is JSONArray -> parseActionsFromArray(token)
+            is JSONObject -> {
+                val array = token.optJSONArray("data")
+                    ?: token.optJSONArray("history")
+                    ?: token.optJSONArray("actions")
+                    ?: return emptyList()
+                parseActionsFromArray(array)
+            }
+            else -> emptyList()
+        }
     }
 }
