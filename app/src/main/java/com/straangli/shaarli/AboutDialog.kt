@@ -28,8 +28,8 @@ import com.straangli.shaarli.data.ClientBookmarkCache
 fun AboutDialog(
     baseUrl: String,
     apiSecret: String,
-    appVersionName: String = BuildConfig.VERSION_NAME,
-    appVersionCode: Int = BuildConfig.VERSION_CODE,
+    appVersionName: String = "",
+    appVersionCode: Int = 0,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -39,6 +39,20 @@ fun AboutDialog(
     var remoteVersion by remember { mutableStateOf(cachedVersion) }
     var isLoading by remember { mutableStateOf(cachedVersion == null) }
     var versionError by remember { mutableStateOf<String?>(null) }
+
+    val versionLabel = remember(context, appVersionName, appVersionCode) {
+        val pkgInfo = runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }.getOrNull()
+        val resolvedName = appVersionName.ifBlank { pkgInfo?.versionName.orEmpty() }
+        val resolvedCode = if (appVersionCode != 0) {
+            appVersionCode.toLong()
+        } else {
+            pkgInfo?.longVersionCode ?: 0L
+        }
+        if (resolvedCode > 0L) "$resolvedName ($resolvedCode)" else resolvedName
+    }
 
     LaunchedEffect(baseUrl, apiSecret) {
         if (baseUrl.isBlank() || apiSecret.isBlank()) {
@@ -85,7 +99,7 @@ fun AboutDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Version de l'application")
-                    Text("$appVersionName ($appVersionCode)", fontWeight = FontWeight.Medium)
+                    Text(versionLabel, fontWeight = FontWeight.Medium)
                 }
 
                 HorizontalDivider()
