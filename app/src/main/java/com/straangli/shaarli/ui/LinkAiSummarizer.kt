@@ -1,6 +1,7 @@
 package com.straangli.shaarli.ui
 
 import android.content.Context
+import com.straangli.shaarli.ShaarliDiagLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -45,6 +46,9 @@ object LinkAiSummarizer {
             .putString(KEY_API_KEY, config.apiKey.trim())
             .putString(KEY_MODEL, config.model.trim())
             .apply()
+        ShaarliDiagLog.log(
+            "AI_CONFIG_SAVED endpoint=${config.endpointUrl.trim()} model=${config.model.trim()} auth=${if (config.apiKey.isBlank()) "none" else "configured"}"
+        )
     }
 
     suspend fun summarizeLink(
@@ -55,8 +59,15 @@ object LinkAiSummarizer {
     ): Result<String> = withContext(Dispatchers.IO) {
         val cfg = loadConfig(context)
         if (cfg.endpointUrl.isBlank()) {
+            ShaarliDiagLog.log("AI_SUMMARY_SKIPPED reason=missing_endpoint")
             return@withContext Result.failure(IllegalArgumentException("Endpoint IA non configuré."))
         }
+
+        val startMs = System.currentTimeMillis()
+        val authStatus = if (cfg.apiKey.isBlank()) "none" else "bearer_set"
+        ShaarliDiagLog.log(
+            "AI_SUMMARY_REQ endpoint=${cfg.endpointUrl} model=${cfg.model} auth=$authStatus descLen=${description.length} url=$url"
+        )
 
         var connection: HttpURLConnection? = null
         try {
@@ -116,8 +127,13 @@ object LinkAiSummarizer {
             val rawBody = stream?.let { input ->
                 BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { it.readText() }
             }.orEmpty()
+            val elapsedMs = System.currentTimeMillis() - startMs
 
             if (code !in 200..299) {
+                val safeErr = rawBody.replace(Regex("""\s+"""), " ").take(180)
+                ShaarliDiagLog.log(
+                    "AI_SUMMARY_ERR status=$code elapsedMs=${elapsedMs}ms model=${cfg.model} detail=$safeErr"
+                )
                 return@withContext Result.failure(
                     IllegalStateException("Erreur IA HTTP $code : ${rawBody.take(240)}")
                 )
@@ -133,11 +149,23 @@ object LinkAiSummarizer {
                 .orEmpty()
 
             if (content.isEmpty()) {
+                ShaarliDiagLog.log(
+                    "AI_SUMMARY_EMPTY status=$code elapsedMs=${elapsedMs}ms model=${cfg.model}"
+                )
                 Result.failure(IllegalStateException("Réponse IA vide."))
             } else {
+                ShaarliDiagLog.log(
+                    "AI_SUMMARY_OK status=$code elapsedMs=${elapsedMs}ms model=${cfg.model} chars=${content.length}"
+                )
                 Result.success(content)
             }
         } catch (e: Exception) {
+            val elapsedMs = System.currentTimeMillis() - startMs
+            val errType = e.javaClass.simpleName
+            val errMsg = e.message.orEmpty().replace(Regex("""\s+"""), " ").take(160)
+            ShaarliDiagLog.log(
+                "AI_SUMMARY_EX elapsedMs=${elapsedMs}ms model=${cfg.model} err=$errType:$errMsg"
+            )
             Result.failure(e)
         } finally {
             connection?.disconnect()
