@@ -27,6 +27,7 @@ import com.straangli.shaarli.SharedPayload
 import com.straangli.shaarli.data.ConfigRepository
 import com.straangli.shaarli.data.ShaarliApiClient
 import com.straangli.shaarli.data.ShaarliLink
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private fun ShaarliLink.toEditableLink(): EditableLink = EditableLink(
@@ -113,7 +114,9 @@ fun ShaarliApp(
     }
 
     fun refreshTags() {
-        if (config.baseUrl.isBlank() || config.apiSecret.isBlank()) {
+        val currentBaseUrl = config.baseUrl.trim()
+        val currentSecret = config.apiSecret.trim()
+        if (currentBaseUrl.isBlank() || currentSecret.isBlank()) {
             availableTags = emptyList()
             return
         }
@@ -134,7 +137,9 @@ fun ShaarliApp(
             isLoading = true
             errorMessage = null
 
-            val useRestV1 = config.baseUrl.isNotBlank() && config.apiSecret.isNotBlank()
+            val cleanBaseUrl = config.baseUrl.trim()
+            val cleanSecret = config.apiSecret.trim()
+            val useRestV1 = cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()
             if (useRestV1) {
                 restApi.fetchLinks(
                     offset = pageOffset,
@@ -180,15 +185,18 @@ fun ShaarliApp(
     }
 
     LaunchedEffect(config.baseUrl, config.apiSecret) {
-        if (config.apiSecret.isNotBlank()) {
+        val cleanBaseUrl = config.baseUrl.trim()
+        val cleanSecret = config.apiSecret.trim()
+        if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
             offset = 0
-            refreshTags()
             loadLinks(
                 query = searchQuery,
                 visibility = selectedVisibility,
                 tags = selectedTags,
                 pageOffset = 0
             )
+            delay(300L)
+            refreshTags()
         } else {
             availableTags = emptyList()
         }
@@ -313,8 +321,8 @@ fun ShaarliApp(
                     loadLinks(pageOffset = nextOffset)
                 },
                 onRefresh = {
-                    refreshTags()
                     loadLinks(pageOffset = offset)
+                    refreshTags()
                 },
                 onOpenTagsScreen = { currentScreen = "tags" },
                 onOpenActivityScreen = { currentScreen = "activity" },
@@ -372,8 +380,8 @@ fun ShaarliApp(
                     config = config,
                     viewModel = backupViewModel,
                     onRefreshLinks = {
-                        refreshTags()
                         loadLinks(pageOffset = offset)
+                        refreshTags()
                     }
                 )
             },
@@ -395,13 +403,20 @@ fun ShaarliApp(
             currentConfig = config,
             onDismiss = { showSettings = false },
             onSave = { updated ->
-                configRepository.saveConfig(updated)
-                config = updated
+                val normalized = updated.copy(
+                    baseUrl = updated.baseUrl.trim().trimEnd('/'),
+                    apiSecret = updated.apiSecret.trim()
+                )
+                configRepository.saveConfig(normalized)
+                config = normalized
                 showSettings = false
-                if (updated.apiSecret.isNotBlank()) {
+                if (normalized.baseUrl.isNotBlank() && normalized.apiSecret.isNotBlank()) {
                     offset = 0
-                    refreshTags()
                     loadLinks(pageOffset = 0)
+                    scope.launch {
+                        delay(300L)
+                        refreshTags()
+                    }
                 }
             }
         )
