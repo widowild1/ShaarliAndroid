@@ -191,9 +191,10 @@ fun ShaarliMainScreen(
         EditLinkDialog(
             link = targetLink,
             updater = updater,
+            instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(baseUrl),
             availableTags = availableTags,
             onDismiss = { editingLink = null },
-            onSaved = { savedLink ->
+            onSaved = { savedLink: EditableLink ->
                 val index = links.indexOfFirst { it.id == savedLink.id }
                 if (index >= 0) {
                     links[index] = savedLink
