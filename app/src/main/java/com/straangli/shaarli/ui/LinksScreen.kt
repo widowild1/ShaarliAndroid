@@ -83,6 +83,15 @@ import com.straangli.shaarli.data.ShaarliLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
+private fun prependSummaryToDescription(summary: String, existingDescription: String): String {
+    val cleanSummary = summary.trim()
+    val cleanExisting = existingDescription.trim()
+    if (cleanSummary.isEmpty()) return existingDescription
+    if (cleanExisting.isEmpty()) return cleanSummary
+    if (cleanExisting.startsWith(cleanSummary)) return existingDescription
+    return "$cleanSummary\n\n$existingDescription"
+}
+
 @OptIn(
     ExperimentalMaterial3Api::class,
     ExperimentalLayoutApi::class,
@@ -550,6 +559,14 @@ fun LinksScreen(
                     snackbarHostState.showSnackbar(message)
                 }
             },
+            onPrependSummaryToDescription = { summary ->
+                previewLink = null
+                onEditLink(
+                    target.copy(
+                        description = prependSummaryToDescription(summary, target.description)
+                    )
+                )
+            },
             onOpenBrowser = {
                 previewLink = null
                 openLinkInBrowser(
@@ -574,6 +591,7 @@ private fun LinkPreviewDialog(
     onDismiss: () -> Unit,
     onSelectTag: (String) -> Unit,
     onCopyText: (String, String) -> Unit,
+    onPrependSummaryToDescription: (String) -> Unit,
     onOpenBrowser: () -> Unit,
     onEdit: () -> Unit
 ) {
@@ -717,12 +735,19 @@ private fun LinkPreviewDialog(
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                TextButton(
-                                    onClick = {
-                                        onCopyText(summary, "Résumé IA copié dans le presse-papiers.")
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    TextButton(
+                                        onClick = {
+                                            onCopyText(summary, "Résumé IA copié dans le presse-papiers.")
+                                        }
+                                    ) {
+                                        Text("Copier")
                                     }
-                                ) {
-                                    Text("Copier")
+                                    TextButton(
+                                        onClick = { onPrependSummaryToDescription(summary) }
+                                    ) {
+                                        Text("En tête")
+                                    }
                                 }
                             }
                             Text(
