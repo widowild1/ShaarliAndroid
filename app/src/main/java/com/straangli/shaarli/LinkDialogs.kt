@@ -91,7 +91,9 @@ fun AddLinkDialog(
                 DescriptionNoteComposer(
                     instanceUrl = instanceUrl,
                     description = description,
-                    onDescriptionChange = { description = it }
+                    onDescriptionChange = { description = it },
+                    currentUrl = url,
+                    onUrlChange = { url = it }
                 )
 
                 Row(
@@ -290,6 +292,8 @@ fun EditLinkDialog(
                     instanceUrl = effectiveInstanceUrl,
                     description = description,
                     onDescriptionChange = { description = it },
+                    currentUrl = url,
+                    onUrlChange = { url = it },
                     defaultTargetPathOrId = link.id.takeIf { it > 0L }?.toString()
                 )
 
