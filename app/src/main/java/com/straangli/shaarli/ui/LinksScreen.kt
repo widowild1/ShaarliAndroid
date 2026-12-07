@@ -529,6 +529,11 @@ fun LinksScreen(
         LinkPreviewDialog(
             link = target,
             onDismiss = { previewLink = null },
+            onSelectTag = { tag ->
+                previewLink = null
+                onAddTagFilter(tag)
+                onTagFilterInputChange("")
+            },
             onCopyUrl = {
                 clipboardManager.setText(AnnotatedString(target.url))
                 previewLink = null
@@ -558,6 +563,7 @@ fun LinksScreen(
 private fun LinkPreviewDialog(
     link: ShaarliLink,
     onDismiss: () -> Unit,
+    onSelectTag: (String) -> Unit,
     onCopyUrl: () -> Unit,
     onOpenBrowser: () -> Unit,
     onEdit: () -> Unit
@@ -626,7 +632,7 @@ private fun LinkPreviewDialog(
                     ) {
                         link.tags.forEach { tag ->
                             AssistChip(
-                                onClick = {},
+                                onClick = { onSelectTag(tag) },
                                 label = { Text("#$tag") }
                             )
                         }
