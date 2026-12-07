@@ -4,7 +4,9 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,15 +18,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
@@ -32,6 +38,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -51,10 +58,14 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -70,7 +81,11 @@ import com.straangli.shaarli.data.ShaarliLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalFoundationApi::class
+)
 @Composable
 fun LinksScreen(
     instanceLabel: String,
@@ -109,6 +124,7 @@ fun LinksScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
+    var previewLink by remember { mutableStateOf<ShaarliLink?>(null) }
 
     val tagSuggestions = remember(tagFilterInput, availableTags, selectedTags) {
         val query = tagFilterInput.trim().removePrefix("#").lowercase()
@@ -351,12 +367,15 @@ fun LinksScreen(
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    clipboardManager.setText(AnnotatedString(item.url))
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("URL copiée dans le presse-papiers.")
+                                .combinedClickable(
+                                    onClick = { previewLink = item },
+                                    onLongClick = {
+                                        clipboardManager.setText(AnnotatedString(item.url))
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("URL copiée dans le presse-papiers.")
+                                        }
                                     }
-                                }
+                                )
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(
@@ -505,6 +524,142 @@ fun LinksScreen(
             }
         }
     }
+
+    previewLink?.let { target ->
+        LinkPreviewDialog(
+            link = target,
+            onDismiss = { previewLink = null },
+            onCopyUrl = {
+                clipboardManager.setText(AnnotatedString(target.url))
+                previewLink = null
+                scope.launch {
+                    snackbarHostState.showSnackbar("URL copiée dans le presse-papiers.")
+                }
+            },
+            onOpenBrowser = {
+                previewLink = null
+                openLinkInBrowser(
+                    context = context,
+                    rawUrl = target.url,
+                    scope = scope,
+                    snackbarHostState = snackbarHostState
+                )
+            },
+            onEdit = {
+                previewLink = null
+                onEditLink(target)
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LinkPreviewDialog(
+    link: ShaarliLink,
+    onDismiss: () -> Unit,
+    onCopyUrl: () -> Unit,
+    onOpenBrowser: () -> Unit,
+    onEdit: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = link.title.ifBlank { link.url },
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = link.url,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (link.isPrivate) Icons.Default.Lock else Icons.Default.Public,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (link.isPrivate) "Privé" else "Public",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    if (link.created.isNotBlank()) {
+                        Text(
+                            text = "• ${link.created}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (link.description.isNotBlank()) {
+                    Text(
+                        text = link.description,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
+                    Text(
+                        text = "Aucune description / note.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (link.tags.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        link.tags.forEach { tag ->
+                            AssistChip(
+                                onClick = {},
+                                label = { Text("#$tag") }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = onCopyUrl) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .padding(end = 4.dp)
+                    )
+                    Text("Copier URL")
+                }
+                TextButton(onClick = onEdit) {
+                    Text("Éditer")
+                }
+                TextButton(onClick = onOpenBrowser) {
+                    Text("Ouvrir")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Fermer")
+            }
+        }
+    )
 }
 
 private fun openLinkInBrowser(
