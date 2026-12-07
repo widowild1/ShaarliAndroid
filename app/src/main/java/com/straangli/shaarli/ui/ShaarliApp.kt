@@ -17,8 +17,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.straangli.shaarli.AboutDialog
+import com.straangli.shaarli.AddLinkDialog
 import com.straangli.shaarli.EditableLink
 import com.straangli.shaarli.EditLinkDialog
+import com.straangli.shaarli.InstanceNoteBuilder
 import com.straangli.shaarli.LinkVisibility
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.ShaarliRestLinkUpdater
@@ -31,13 +33,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private fun ShaarliLink.toEditableLink(): EditableLink = EditableLink(
+private fun ShaarliLink.toEditableLink(instanceUrl: String = ""): EditableLink = EditableLink(
     id = id.toLong(),
     url = url,
     title = title,
     description = description,
     tags = tags,
-    isPrivate = isPrivate
+    isPrivate = isPrivate,
+    instanceUrl = instanceUrl
 )
 
 private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = original.copy(
@@ -384,7 +387,7 @@ fun ShaarliApp(
                     if (availableTags.isEmpty()) {
                         triggerTagsRefresh(delayMs = 0L)
                     }
-                    editingLink = link.toEditableLink()
+                    editingLink = link.toEditableLink(instanceUrl = config.baseUrl)
                 },
                 onShareLink = { link ->
                     val shareText = if (link.title.isNotBlank()) "${link.title} - ${link.url}" else link.url
@@ -468,6 +471,7 @@ fun ShaarliApp(
 
     if (showAddDialog) {
         AddLinkDialog(
+            instanceUrl = config.baseUrl,
             initialUrl = draftUrl,
             initialTitle = draftTitle,
             availableTags = availableTags,
@@ -483,7 +487,10 @@ fun ShaarliApp(
                 scope.launch {
                     isCreatingLink = true
                     addLinkError = null
-                    restApi.createLink(newEditableLink)
+                    val linkWithInstance = newEditableLink.copy(
+                        instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(config.baseUrl)
+                    )
+                    restApi.createLink(linkWithInstance)
                         .onSuccess { created ->
                             val createdId = created.id.toInt().takeIf { it != 0 } ?: (links.size + 1)
                             links = listOf(created.toDomainLink(createdId)) + links
@@ -505,6 +512,7 @@ fun ShaarliApp(
         EditLinkDialog(
             link = targetLink,
             updater = linkUpdater,
+            instanceUrl = config.baseUrl,
             availableTags = availableTags,
             onDismiss = { editingLink = null },
             onSaved = { savedLink ->
