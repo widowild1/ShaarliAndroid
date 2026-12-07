@@ -63,7 +63,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -113,6 +115,7 @@ fun LinksScreen(
     isLoading: Boolean,
     errorMessage: String?,
     snackbarHostState: SnackbarHostState,
+    bearerToken: String? = null,
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
     onVisibilityChange: (LinkVisibility) -> Unit = {},
@@ -138,6 +141,14 @@ fun LinksScreen(
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     var previewLink by remember { mutableStateOf<ShaarliLink?>(null) }
+
+    var isSyncingThumbnails by remember { mutableStateOf(false) }
+    var syncProgressText by remember { mutableStateOf<String?>(null) }
+    var globalThumbRefreshTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(bearerToken) {
+        EntryThumbnailResolver.configureBearerTokenProvider { bearerToken }
+    }
 
     val tagSuggestions = remember(tagFilterInput, availableTags, selectedTags) {
         val query = tagFilterInput.trim().removePrefix("#").lowercase()
@@ -177,7 +188,11 @@ fun LinksScreen(
                     Column {
                         Text("Shaarli", fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = instanceLabel,
+                            text = if (isSyncingThumbnails && syncProgressText != null) {
+                                "$instanceLabel • Vignettes $syncProgressText"
+                            } else {
+                                instanceLabel
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -199,7 +214,28 @@ fun LinksScreen(
                         onOpenActivity = onOpenActivityScreen,
                         onOpenAbout = onOpenAboutDialog,
                         onOpenImportExport = onOpenBackupDialog,
-                        onOpenAiConfig = onOpenAiConfigDialog
+                        onOpenAiConfig = onOpenAiConfigDialog,
+                        onSyncThumbnails = {
+                            if (!isSyncingThumbnails && links.isNotEmpty()) {
+                                scope.launch {
+                                    isSyncingThumbnails = true
+                                    syncProgressText = "0/${links.size}"
+                                    try {
+                                        EntryThumbnailResolver.syncThumbnailsForLinks(
+                                            items = links.map { it.url to it.description },
+                                            concurrency = 3
+                                        ) { done, total ->
+                                            syncProgressText = "$done/$total"
+                                        }
+                                        globalThumbRefreshTick += 1
+                                        snackbarHostState.showSnackbar("Vignettes synchronisées.")
+                                    } finally {
+                                        isSyncingThumbnails = false
+                                        syncProgressText = null
+                                    }
+                                }
+                            }
+                        }
                     )
                 }
             )
@@ -500,6 +536,7 @@ fun LinksScreen(
                                     linkUrl = item.url,
                                     description = item.description,
                                     height = 140.dp,
+                                    refreshKey = globalThumbRefreshTick,
                                     modifier = Modifier.padding(top = 6.dp)
                                 )
                                 if (item.description.isNotBlank()) {
@@ -567,6 +604,7 @@ fun LinksScreen(
     previewLink?.let { target ->
         LinkPreviewDialog(
             link = target,
+            globalRefreshTick = globalThumbRefreshTick,
             onDismiss = { previewLink = null },
             onSelectTag = { tag ->
                 ShaarliDiagLog.diag("TAG_FILTER_SELECT source=preview id=${target.id} tag=$tag")
@@ -610,6 +648,7 @@ fun LinksScreen(
 @Composable
 private fun LinkPreviewDialog(
     link: ShaarliLink,
+    globalRefreshTick: Int = 0,
     onDismiss: () -> Unit,
     onSelectTag: (String) -> Unit,
     onCopyText: (String, String) -> Unit,
@@ -619,6 +658,9 @@ private fun LinkPreviewDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    var localThumbRefreshTick by remember(link.id, link.url) { mutableIntStateOf(0) }
+    var isRefreshingThumb by remember(link.id, link.url) { mutableStateOf(false) }
 
     var summaryText by remember(link.id, link.url) { mutableStateOf<String?>(null) }
     var summaryError by remember(link.id, link.url) { mutableStateOf<String?>(null) }
@@ -649,8 +691,49 @@ private fun LinkPreviewDialog(
                 EntryThumbnail(
                     linkUrl = link.url,
                     description = link.description,
-                    height = 200.dp
+                    height = 200.dp,
+                    refreshKey = globalRefreshTick + localThumbRefreshTick
                 )
+
+                OutlinedButton(
+                    enabled = !isRefreshingThumb && link.url.isNotBlank(),
+                    onClick = {
+                        ShaarliDiagLog.diag("THUMB_REFRESH_SINGLE id=${link.id} url=${link.url}")
+                        isRefreshingThumb = true
+                        scope.launch {
+                            try {
+                                EntryThumbnailResolver.refreshThumbnailForLink(
+                                    linkUrl = link.url,
+                                    description = link.description,
+                                    forceReload = true
+                                )
+                                localThumbRefreshTick += 1
+                            } finally {
+                                isRefreshingThumb = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isRefreshingThumb) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(end = 6.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text("Actualisation vignette...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(end = 6.dp)
+                        )
+                        Text("Actualiser la vignette")
+                    }
+                }
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
