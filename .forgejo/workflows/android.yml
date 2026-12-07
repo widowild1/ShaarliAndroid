@@ -121,12 +121,16 @@ jobs:
           API_BASE="${{ github.server_url }}/api/v1/repos/${REPO_FULL}"
           AUTH_HEADER="Authorization: token ${FORGEJO_TOKEN}"
 
+          extract_release_id() {
+            printf '%s' "$1" | grep -oE '"id"[[:space:]]*:[[:space:]]*[0-9]+' | head -n 1 | grep -oE '[0-9]+' || true
+          }
+
           RESP=$(curl -sS -w "\n%{http_code}" -H "$AUTH_HEADER" "${API_BASE}/releases/tags/${TAG_NAME}")
           CODE=$(printf '%s' "$RESP" | tail -n1)
           BODY=$(printf '%s' "$RESP" | sed '$d')
 
           if [ "$CODE" = "200" ]; then
-            RELEASE_ID=$(printf '%s' "$BODY" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1)
+            RELEASE_ID=$(extract_release_id "$BODY")
           else
             CREATE_RESP=$(curl -sS -w "\n%{http_code}" -X POST \
               -H "$AUTH_HEADER" \
@@ -139,11 +143,14 @@ jobs:
               echo "ERROR: Création release échouée (HTTP $CREATE_CODE): $CREATE_BODY"
               exit 1
             fi
-            RELEASE_ID=$(printf '%s' "$CREATE_BODY" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1)
+            RELEASE_ID=$(extract_release_id "$CREATE_BODY")
+            if [ -z "$RELEASE_ID" ]; then
+              echo "ERROR: HTTP $CREATE_CODE mais id introuvable dans: $CREATE_BODY"
+            fi
           fi
 
           if [ -z "$RELEASE_ID" ]; then
-            echo "ERROR: Impossible de récupérer release_id pour tag=${TAG_NAME}"
+            echo "ERROR: Impossible de récupérer release_id pour tag=${TAG_NAME} (GET HTTP $CODE)"
             exit 1
           fi
 
