@@ -146,6 +146,7 @@ fun ShaarliMainScreen(
                 CreateLinkScreen(
                     config = config,
                     viewModel = createLinkViewModel,
+                    availableTags = availableTags,
                     onLinkCreated = {
                         showCreateDialog = false
                         refreshLinksAndTags()
