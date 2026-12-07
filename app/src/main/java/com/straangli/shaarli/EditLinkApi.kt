@@ -39,7 +39,6 @@ object ShaarliJwtSigner {
 
         val payloadJson = JSONObject()
             .put("iat", nowEpochSeconds)
-            .put("exp", nowEpochSeconds + 300L)
 
         val encoder = Base64.getUrlEncoder().withoutPadding()
         val encodedHeader = encoder.encodeToString(headerJson.toString().toByteArray(StandardCharsets.UTF_8))
