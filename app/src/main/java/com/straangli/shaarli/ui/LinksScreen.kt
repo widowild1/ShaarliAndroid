@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -42,6 +43,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -540,11 +542,10 @@ fun LinksScreen(
                 onAddTagFilter(tag)
                 onTagFilterInputChange("")
             },
-            onCopyUrl = {
-                clipboardManager.setText(AnnotatedString(target.url))
-                previewLink = null
+            onCopyText = { textToCopy, message ->
+                clipboardManager.setText(AnnotatedString(textToCopy))
                 scope.launch {
-                    snackbarHostState.showSnackbar("URL copiée dans le presse-papiers.")
+                    snackbarHostState.showSnackbar(message)
                 }
             },
             onOpenBrowser = {
@@ -570,10 +571,17 @@ private fun LinkPreviewDialog(
     link: ShaarliLink,
     onDismiss: () -> Unit,
     onSelectTag: (String) -> Unit,
-    onCopyUrl: () -> Unit,
+    onCopyText: (String, String) -> Unit,
     onOpenBrowser: () -> Unit,
     onEdit: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var summaryText by remember(link.id, link.url) { mutableStateOf<String?>(null) }
+    var summaryError by remember(link.id, link.url) { mutableStateOf<String?>(null) }
+    var isSummarizing by remember(link.id, link.url) { mutableStateOf(false) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -587,7 +595,7 @@ private fun LinkPreviewDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
@@ -637,6 +645,92 @@ private fun LinkPreviewDialog(
                     )
                 }
 
+                OutlinedButton(
+                    enabled = !isSummarizing,
+                    onClick = {
+                        isSummarizing = true
+                        summaryError = null
+                        scope.launch {
+                            LinkAiSummarizer.summarizeLink(
+                                context = context,
+                                url = link.url,
+                                title = link.title,
+                                description = link.description
+                            ).onSuccess { generated ->
+                                summaryText = generated
+                            }.onFailure { err ->
+                                summaryError = err.message ?: "Échec du résumé IA"
+                            }
+                            isSummarizing = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isSummarizing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(end = 6.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text("Résumé IA en cours...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(end = 6.dp)
+                        )
+                        Text("Résumé IA")
+                    }
+                }
+
+                if (!summaryError.isNullOrBlank()) {
+                    Text(
+                        text = summaryError.orEmpty(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                summaryText?.let { summary ->
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(10.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Résumé IA",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                TextButton(
+                                    onClick = {
+                                        onCopyText(summary, "Résumé IA copié dans le presse-papiers.")
+                                    }
+                                ) {
+                                    Text("Copier")
+                                }
+                            }
+                            Text(
+                                text = summary,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+
                 if (link.tags.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -654,7 +748,12 @@ private fun LinkPreviewDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(onClick = onCopyUrl) {
+                TextButton(
+                    onClick = {
+                        onCopyText(link.url, "URL copiée dans le presse-papiers.")
+                        onDismiss()
+                    }
+                ) {
                     Icon(
                         imageVector = Icons.Default.ContentCopy,
                         contentDescription = null,
