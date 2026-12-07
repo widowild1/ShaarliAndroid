@@ -1,5 +1,6 @@
 package com.straangli.shaarli
 
+import android.util.Log
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -116,6 +117,11 @@ class ShaarliRestApiV1(
                         val body = stream?.let { input ->
                             BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
                         }.orEmpty()
+                        val authHeader = connection.getRequestProperty("Authorization").orEmpty()
+                        Log.d(
+                            "ShaarliHttpDiag",
+                            "$method ${connection.url} -> code=$code authLen=${authHeader.length} body=$body"
+                        )
                         code to body
                     } finally {
                         connection.disconnect()
@@ -125,10 +131,6 @@ class ShaarliRestApiV1(
             )
         }
     }
-
-    // =========================================================================
-    // LINKS (/api/v1/links)
-    // =========================================================================
 
     suspend fun fetchLinks(
         offset: Int = 0,
@@ -223,10 +225,6 @@ class ShaarliRestApiV1(
         ) { Unit }
     }
 
-    // =========================================================================
-    // TAGS (/api/v1/tags)
-    // =========================================================================
-
     suspend fun fetchTags(): Result<List<ShaarliTagItem>> {
         return executeRequest(
             pathAndQuery = "/api/v1/tags",
@@ -280,10 +278,6 @@ class ShaarliRestApiV1(
         ) { Unit }
     }
 
-    // =========================================================================
-    // INFO & HISTORY (/api/v1/info, /api/v1/history)
-    // =========================================================================
-
     suspend fun fetchInfo(): Result<ShaarliInstanceInfo> {
         return executeRequest(
             pathAndQuery = "/api/v1/info",
@@ -314,10 +308,6 @@ class ShaarliRestApiV1(
             parseActionsList(body)
         }
     }
-
-    // =========================================================================
-    // PARSERS
-    // =========================================================================
 
     private fun parseLinksArray(array: JSONArray?): List<EditableLink> {
         if (array == null) return emptyList()
