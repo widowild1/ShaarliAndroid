@@ -38,7 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.ShaarliActionItem
-import com.straangli.shaarli.ShaarliInstanceInfo
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.data.ClientBookmarkCache
 import kotlinx.coroutines.Job
@@ -85,8 +84,9 @@ fun ActivityScreen(
                     infoError = null
                 }
                 .onFailure { err ->
-                    if (instanceInfo == null) {
-                        infoError = err.message ?: "Impossible de charger les informations de l'instance"
+                    val errMsg = err.message ?: "Impossible de charger les informations de l'instance"
+                    if (instanceInfo == null || errMsg.contains("401", ignoreCase = true)) {
+                        infoError = errMsg
                     }
                 }
 
@@ -98,8 +98,9 @@ fun ActivityScreen(
                     actionsError = null
                 }
                 .onFailure { err ->
-                    if (actions.isEmpty()) {
-                        actionsError = err.message ?: "Journal d'actions indisponible"
+                    val errMsg = err.message ?: "Journal d'actions indisponible"
+                    if (actions.isEmpty() || errMsg.contains("401", ignoreCase = true)) {
+                        actionsError = errMsg
                     }
                 }
 
@@ -174,7 +175,7 @@ fun ActivityScreen(
                             )
                         }
                     }
-                    if (infoError != null && instanceInfo == null) {
+                    if (infoError != null) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = infoError.orEmpty(),
@@ -211,7 +212,7 @@ fun ActivityScreen(
                 ) {
                     Text(
                         text = actionsError.orEmpty(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
