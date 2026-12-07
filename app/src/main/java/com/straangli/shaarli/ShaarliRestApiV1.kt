@@ -120,7 +120,9 @@ class ShaarliRestApiV1(
         }
     }
 
-    // --- LINKS (/api/v1/links) ---
+    // =========================================================================
+    // LINKS (/api/v1/links)
+    // =========================================================================
 
     suspend fun fetchLinks(
         offset: Int = 0,
@@ -215,7 +217,9 @@ class ShaarliRestApiV1(
         ) { Unit }
     }
 
-    // --- TAGS (/api/v1/tags) ---
+    // =========================================================================
+    // TAGS (/api/v1/tags)
+    // =========================================================================
 
     suspend fun fetchTags(): Result<List<ShaarliTagItem>> {
         return executeRequest(
@@ -227,12 +231,14 @@ class ShaarliRestApiV1(
     }
 
     suspend fun fetchTag(tagName: String): Result<ShaarliTagItem> {
-        val encoded = encodePathSegment(tagName.removePrefix("#"))
+        val cleanName = tagName.trim().removePrefix("#")
+        require(cleanName.isNotEmpty()) { "Nom du tag manquant" }
+        val encoded = encodePathSegment(cleanName)
         return executeRequest(
             pathAndQuery = "/api/v1/tags/$encoded",
             method = "GET"
         ) { body ->
-            parseSingleTag(body, fallbackName = tagName.trim().removePrefix("#"))
+            parseSingleTag(body, fallbackName = cleanName)
         }
     }
 
@@ -268,7 +274,9 @@ class ShaarliRestApiV1(
         ) { Unit }
     }
 
-    // --- INFO & HISTORY (/api/v1/info, /api/v1/history) ---
+    // =========================================================================
+    // INFO & HISTORY (/api/v1/info, /api/v1/history)
+    // =========================================================================
 
     suspend fun fetchInfo(): Result<ShaarliInstanceInfo> {
         return executeRequest(
@@ -301,7 +309,9 @@ class ShaarliRestApiV1(
         }
     }
 
-    // --- PARSERS ---
+    // =========================================================================
+    // PARSERS
+    // =========================================================================
 
     private fun parseLinksPage(rawBody: String): ShaarliLinksPage {
         if (rawBody.isBlank()) return ShaarliLinksPage(items = emptyList(), totalCount = 0)
