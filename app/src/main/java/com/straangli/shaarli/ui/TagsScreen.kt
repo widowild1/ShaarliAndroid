@@ -15,24 +15,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -45,11 +40,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.ShaarliTagItem
+import com.straangli.shaarli.data.ClientBookmarkCache
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,49 +56,66 @@ fun TagsScreen(
     onFilterLinksByTag: (String) -> Unit,
     onTagsMutated: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val cache = remember(context) { ClientBookmarkCache(context) }
     val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
 
-    var tags by remember { mutableStateOf<List<ShaarliTagItem>>(emptyList()) }
+    val cachedTags = remember { cache.loadTags() }
+    var tags by remember { mutableStateOf(cachedTags) }
     var filterQuery by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     var renamingTag by remember { mutableStateOf<ShaarliTagItem?>(null) }
-    var newTagNameInput by remember { mutableStateOf("") }
+    var newTagName by remember { mutableStateOf("") }
     var isMutating by remember { mutableStateOf(false) }
-
     var deletingTag by remember { mutableStateOf<ShaarliTagItem?>(null) }
 
-    fun loadTags() {
+    fun loadTags(preferCacheFirst: Boolean = true) {
         scope.launch {
-            isLoading = true
+            val hasCache = if (preferCacheFirst) {
+                val local = cache.loadTags()
+                if (local.isNotEmpty()) {
+                    tags = local
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+            isLoading = !hasCache
             errorMessage = null
+
             api.fetchTags()
                 .onSuccess { fetched ->
                     tags = fetched
-                        .map { it.copy(name = it.name.trim().removePrefix("#")) }
-                        .filter { it.name.isNotEmpty() }
-                        .sortedWith(
-                            compareByDescending<ShaarliTagItem> { it.count }
-                                .thenBy { it.name.lowercase() }
-                        )
+                    cache.saveTags(fetched)
+                    errorMessage = null
                 }
                 .onFailure { err ->
-                    errorMessage = err.message ?: "Impossible de charger les tags"
+                    val local = cache.loadTags()
+                    if (local.isNotEmpty()) {
+                        tags = local
+                    } else if (tags.isEmpty()) {
+                        errorMessage = err.message ?: "Impossible de charger les tags"
+                    }
                 }
             isLoading = false
         }
     }
 
     LaunchedEffect(api) {
-        loadTags()
+        loadTags(preferCacheFirst = true)
     }
 
     val filteredTags = remember(tags, filterQuery) {
-        val q = filterQuery.trim().removePrefix("#").lowercase()
-        if (q.isEmpty()) tags
-        else tags.filter { it.name.lowercase().contains(q) }
+        val needle = filterQuery.trim().removePrefix("#").lowercase()
+        if (needle.isEmpty()) {
+            tags
+        } else {
+            tags.filter { it.name.lowercase().contains(needle) }
+        }
     }
 
     Scaffold(
@@ -119,15 +132,14 @@ fun TagsScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { loadTags() },
+                        onClick = { loadTags(preferCacheFirst = false) },
                         enabled = !isLoading && !isMutating
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
                     }
                 }
             )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -135,49 +147,41 @@ fun TagsScreen(
                 .padding(innerPadding)
                 .padding(horizontal = 12.dp)
         ) {
+            Spacer(modifier = Modifier.height(8.dp))
+
             OutlinedTextField(
                 value = filterQuery,
                 onValueChange = { filterQuery = it },
-                placeholder = { Text("Filtrer un tag...") },
+                label = { Text("Filtrer un tag...") },
                 singleLine = true,
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (filterQuery.isNotEmpty()) {
-                        IconButton(onClick = { filterQuery = "" }) {
-                            Icon(Icons.Default.Clear, contentDescription = "Effacer")
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
+                modifier = Modifier.fillMaxWidth()
             )
 
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
                 text = "${filteredTags.size} tag(s)",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (errorMessage != null && !isLoading) {
+            if (isLoading) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            if (!errorMessage.isNullOrBlank() && filteredTags.isEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = errorMessage.orEmpty(),
                     color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(vertical = 8.dp)
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
 
-            if (isLoading && tags.isEmpty()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    CircularProgressIndicator()
-                }
-            } else if (filteredTags.isEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (filteredTags.isEmpty() && !isLoading) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize()
@@ -187,14 +191,14 @@ fun TagsScreen(
             } else {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filteredTags, key = { it.name }) { tag ->
+                    items(filteredTags, key = { it.name }) { tagItem ->
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onFilterLinksByTag(tag.name) }
+                                .clickable { onFilterLinksByTag(tagItem.name) }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -204,39 +208,30 @@ fun TagsScreen(
                                     .padding(horizontal = 12.dp, vertical = 10.dp)
                             ) {
                                 Text(
-                                    text = "#${tag.name}",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    text = "#${tagItem.name}",
+                                    style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    AssistChip(
-                                        onClick = { onFilterLinksByTag(tag.name) },
-                                        label = { Text("${tag.count}") }
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            renamingTag = tag
-                                            newTagNameInput = tag.name
-                                        },
-                                        enabled = !isMutating
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Edit,
-                                            contentDescription = "Renommer le tag ${tag.name}"
-                                        )
+                                Text(
+                                    text = tagItem.count.toString(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                )
+                                IconButton(
+                                    enabled = !isMutating,
+                                    onClick = {
+                                        renamingTag = tagItem
+                                        newTagName = tagItem.name
                                     }
-                                    IconButton(
-                                        onClick = { deletingTag = tag },
-                                        enabled = !isMutating
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Delete,
-                                            contentDescription = "Supprimer le tag ${tag.name}"
-                                        )
-                                    }
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Renommer #${tagItem.name}")
+                                }
+                                IconButton(
+                                    enabled = !isMutating,
+                                    onClick = { deletingTag = tagItem }
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Supprimer #${tagItem.name}")
                                 }
                             }
                         }
@@ -252,8 +247,8 @@ fun TagsScreen(
             title = { Text("Renommer #${target.name}") },
             text = {
                 OutlinedTextField(
-                    value = newTagNameInput,
-                    onValueChange = { newTagNameInput = it },
+                    value = newTagName,
+                    onValueChange = { newTagName = it },
                     label = { Text("Nouveau nom") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -261,26 +256,29 @@ fun TagsScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = !isMutating && newTagNameInput.trim().removePrefix("#").isNotEmpty(),
+                    enabled = !isMutating && newTagName.trim().removePrefix("#").isNotEmpty(),
                     onClick = {
-                        val cleanNew = newTagNameInput.trim().removePrefix("#")
+                        val cleaned = newTagName.trim().removePrefix("#")
                         isMutating = true
                         scope.launch {
-                            api.renameTag(oldTagName = target.name, newTagName = cleanNew)
+                            api.renameTag(oldName = target.name, newName = cleaned)
                                 .onSuccess {
+                                    val updated = tags.map {
+                                        if (it.name == target.name) it.copy(name = cleaned) else it
+                                    }
+                                    tags = updated
+                                    cache.saveTags(updated)
                                     renamingTag = null
-                                    loadTags()
                                     onTagsMutated()
-                                    snackbarHostState.showSnackbar("Tag renommé en #$cleanNew.")
                                 }
                                 .onFailure { err ->
-                                    snackbarHostState.showSnackbar("Échec renommage : ${err.message}")
+                                    errorMessage = err.message ?: "Échec du renommage"
                                 }
                             isMutating = false
                         }
                     }
                 ) {
-                    Text(if (isMutating) "Enregistrement..." else "Renommer")
+                    Text("Valider")
                 }
             },
             dismissButton = {
@@ -298,9 +296,7 @@ fun TagsScreen(
         AlertDialog(
             onDismissRequest = { if (!isMutating) deletingTag = null },
             title = { Text("Supprimer #${target.name}") },
-            text = {
-                Text("Retirer le tag « #${target.name} » de tous les liens de l'instance ?")
-            },
+            text = { Text("Supprimer ce tag sur l'instance Shaarli ?") },
             confirmButton = {
                 Button(
                     enabled = !isMutating,
@@ -309,19 +305,20 @@ fun TagsScreen(
                         scope.launch {
                             api.deleteTag(target.name)
                                 .onSuccess {
+                                    val updated = tags.filterNot { it.name == target.name }
+                                    tags = updated
+                                    cache.saveTags(updated)
                                     deletingTag = null
-                                    loadTags()
                                     onTagsMutated()
-                                    snackbarHostState.showSnackbar("Tag #${target.name} supprimé.")
                                 }
                                 .onFailure { err ->
-                                    snackbarHostState.showSnackbar("Échec suppression : ${err.message}")
+                                    errorMessage = err.message ?: "Échec de la suppression"
                                 }
                             isMutating = false
                         }
                     }
                 ) {
-                    Text(if (isMutating) "Suppression..." else "Supprimer")
+                    Text("Supprimer")
                 }
             },
             dismissButton = {
