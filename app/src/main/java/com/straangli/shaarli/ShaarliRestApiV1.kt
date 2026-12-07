@@ -112,15 +112,15 @@ class ShaarliRestApiV1(
                             }
                         }
 
+                        val reqProps = connection.requestProperties
                         val code = connection.responseCode
                         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                         val body = stream?.let { input ->
                             BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
                         }.orEmpty()
-                        val authHeader = connection.getRequestProperty("Authorization").orEmpty()
                         Log.d(
                             "ShaarliHttpDiag",
-                            "$method ${connection.url} -> code=$code authLen=${authHeader.length} body=$body"
+                            "$method ${connection.url} reqProps=$reqProps -> code=$code body=$body"
                         )
                         code to body
                     } finally {
