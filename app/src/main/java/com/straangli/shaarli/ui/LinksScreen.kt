@@ -116,6 +116,9 @@ fun LinksScreen(
     errorMessage: String?,
     snackbarHostState: SnackbarHostState,
     bearerToken: String? = null,
+    pendingOperationsCount: Int = 0,
+    isSyncingQueue: Boolean = false,
+    onFlushQueue: suspend () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
     onVisibilityChange: (LinkVisibility) -> Unit = {},
@@ -206,7 +209,16 @@ fun LinksScreen(
                             contentDescription = "Gérer les tags"
                         )
                     }
-                    IconButton(onClick = onRefresh) {
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                if (pendingOperationsCount > 0) {
+                                    onFlushQueue()
+                                }
+                                onRefresh()
+                            }
+                        }
+                    ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
                     }
                     ShaarliOverflowMenu(
@@ -253,6 +265,53 @@ fun LinksScreen(
                 .padding(innerPadding)
                 .padding(horizontal = 12.dp)
         ) {
+            if (pendingOperationsCount > 0) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = if (isSyncingQueue) {
+                                "Synchronisation ($pendingOperationsCount en attente)..."
+                            } else {
+                                "$pendingOperationsCount modification(s) en attente"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            enabled = !isSyncingQueue,
+                            onClick = {
+                                scope.launch {
+                                    onFlushQueue()
+                                    onRefresh()
+                                }
+                            }
+                        ) {
+                            if (isSyncingQueue) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Text("Synchroniser")
+                            }
+                        }
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
