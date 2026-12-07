@@ -23,7 +23,8 @@ data class EditableLink(
     val title: String,
     val description: String = "",
     val tags: List<String> = emptyList(),
-    val isPrivate: Boolean = false
+    val isPrivate: Boolean = false,
+    val instanceUrl: String = ""
 )
 
 fun interface LinkUpdater {
