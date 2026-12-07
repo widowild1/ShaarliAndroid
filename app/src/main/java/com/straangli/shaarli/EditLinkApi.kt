@@ -1,5 +1,6 @@
 package com.straangli.shaarli
 
+import android.util.Log
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -68,10 +69,16 @@ internal object ShaarliJwtGate {
 
     internal suspend fun nextToken(apiSecret: String): String = jwtMutex.withLock {
         val nowEpochSeconds = System.currentTimeMillis() / 1000L
-        ShaarliJwtSigner.createHs512Token(
-            apiSecret = apiSecret,
+        val cleanSecret = apiSecret.trim()
+        val token = ShaarliJwtSigner.createHs512Token(
+            apiSecret = cleanSecret,
             nowEpochSeconds = nowEpochSeconds
         )
+        Log.d(
+            "ShaarliJwtDiag",
+            "iat=$nowEpochSeconds secretLen=${cleanSecret.length} secretPrefix=${cleanSecret.take(4)} bearer=$token"
+        )
+        token
     }
 
     internal suspend fun <T> runWithSingle401Retry(
