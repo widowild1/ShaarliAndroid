@@ -101,6 +101,11 @@ jobs:
           RUN_NUM: ${{ forgejo.run_number || github.run_number || '1' }}
         run: |
           set -e
+          if [ -z "$FORGEJO_TOKEN" ]; then
+            echo "ERROR: Aucun token Forgejo disponible (configurez le secret RELEASE_TOKEN avec permission repo/write)."
+            exit 1
+          fi
+
           BRANCH_OR_TAG="${{ github.ref_name }}"
           if [ "$BRANCH_OR_TAG" = "dev" ]; then
             TAG_NAME="dev-0.1.${RUN_NUM}"
@@ -112,22 +117,47 @@ jobs:
             TAG_NAME="$BRANCH_OR_TAG"
             PRERELEASE="false"
           fi
+
           API_BASE="${{ github.server_url }}/api/v1/repos/${REPO_FULL}"
+          AUTH_HEADER="Authorization: token ${FORGEJO_TOKEN}"
 
-          RELEASE_ID=$(curl -sS -H "Authorization: token ${FORGEJO_TOKEN}" \
-            "${API_BASE}/releases/tags/${TAG_NAME}" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1)
+          RESP=$(curl -sS -w "\n%{http_code}" -H "$AUTH_HEADER" "${API_BASE}/releases/tags/${TAG_NAME}")
+          CODE=$(printf '%s' "$RESP" | tail -n1)
+          BODY=$(printf '%s' "$RESP" | sed '$d')
 
-          if [ -z "$RELEASE_ID" ]; then
-            RELEASE_ID=$(curl -sS -X POST \
-              -H "Authorization: token ${FORGEJO_TOKEN}" \
+          if [ "$CODE" = "200" ]; then
+            RELEASE_ID=$(printf '%s' "$BODY" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1)
+          else
+            CREATE_RESP=$(curl -sS -w "\n%{http_code}" -X POST \
+              -H "$AUTH_HEADER" \
               -H "Content-Type: application/json" \
               -d "{\"tag_name\":\"${TAG_NAME}\",\"target_commitish\":\"${GITHUB_REF_NAME}\",\"name\":\"Shaarli Android ${TAG_NAME}\",\"draft\":false,\"prerelease\":${PRERELEASE}}" \
-              "${API_BASE}/releases" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1)
+              "${API_BASE}/releases")
+            CREATE_CODE=$(printf '%s' "$CREATE_RESP" | tail -n1)
+            CREATE_BODY=$(printf '%s' "$CREATE_RESP" | sed '$d')
+            if [ "$CREATE_CODE" != "201" ] && [ "$CREATE_CODE" != "200" ]; then
+              echo "ERROR: Création release échouée (HTTP $CREATE_CODE): $CREATE_BODY"
+              exit 1
+            fi
+            RELEASE_ID=$(printf '%s' "$CREATE_BODY" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1)
           fi
 
-          test -n "$RELEASE_ID"
-          curl -sS -X POST \
-            -H "Authorization: token ${FORGEJO_TOKEN}" \
+          if [ -z "$RELEASE_ID" ]; then
+            echo "ERROR: Impossible de récupérer release_id pour tag=${TAG_NAME}"
+            exit 1
+          fi
+
+          ASSET_NAME="$(basename "${APK_FILE}")"
+          UPLOAD_RESP=$(curl -sS -w "\n%{http_code}" -X POST \
+            -H "$AUTH_HEADER" \
             -H "Content-Type: application/octet-stream" \
             --data-binary @"${APK_FILE}" \
-            "${API_BASE}/releases/${RELEASE_ID}/assets?name=$(basename "${APK_FILE}")" > /dev/null
+            "${API_BASE}/releases/${RELEASE_ID}/assets?name=${ASSET_NAME}")
+          UPLOAD_CODE=$(printf '%s' "$UPLOAD_RESP" | tail -n1)
+          UPLOAD_BODY=$(printf '%s' "$UPLOAD_RESP" | sed '$d')
+
+          if [ "$UPLOAD_CODE" != "201" ] && [ "$UPLOAD_CODE" != "200" ]; then
+            echo "ERROR: Upload asset ${ASSET_NAME} échoué (HTTP $UPLOAD_CODE): $UPLOAD_BODY"
+            exit 1
+          fi
+          echo "APK publié sur la release ${TAG_NAME} (id=${RELEASE_ID}) : ${ASSET_NAME}"
