@@ -466,6 +466,12 @@ fun LinksScreen(
                                         )
                                     }
                                 )
+                                EntryThumbnail(
+                                    linkUrl = item.url,
+                                    description = item.description,
+                                    height = 140.dp,
+                                    modifier = Modifier.padding(top = 6.dp)
+                                )
                                 if (item.description.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
@@ -588,6 +594,12 @@ private fun LinkPreviewDialog(
                     text = link.url,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
+                )
+
+                EntryThumbnail(
+                    linkUrl = link.url,
+                    description = link.description,
+                    height = 200.dp
                 )
 
                 Row(
