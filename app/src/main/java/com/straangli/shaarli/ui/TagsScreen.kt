@@ -262,9 +262,13 @@ fun TagsScreen(
                         isMutating = true
                         scope.launch {
                             api.renameTag(
-                                    oldTagName = target.name,
-                                    newTagName = cleaned
-                                    )
+                                oldTagName = target.name,
+                                newTagName = cleaned
+                            )
+                                .onSuccess {
+                                    val updated = tags.map {
+                                        if (it.name == target.name) it.copy(name = cleaned) else it
+                                    }
                                     tags = updated
                                     cache.saveTags(updated)
                                     renamingTag = null
