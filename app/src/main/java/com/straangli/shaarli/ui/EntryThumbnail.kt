@@ -4,7 +4,6 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -34,15 +33,35 @@ object EntryThumbnailResolver {
 
     private val markdownImageRegex = Regex("""!\[[^\]]*]\((https?://[^\s)]+)\)""", RegexOption.IGNORE_CASE)
     private val htmlImageRegex = Regex("""<img[^>]+src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
-    private val directImageRegex = Regex("""^https?://[^\s?#]+\.(?:jpe?g|png|webp|gif)(?:[?#].*)?$""", RegexOption.IGNORE_CASE)
-    private val youtubeWatchRegex = Regex("""(?:youtube\.com/watch\?v=|youtu\.be/)([A-Za-z0-9_-]{6,})""", RegexOption.IGNORE_CASE)
+    private val directImageRegex = Regex("""^https?://[^\s?#]+\.(?:jpe?g|png|webp|gif|avif)(?:[?#].*)?$""", RegexOption.IGNORE_CASE)
+    private val imageQueryParamRegex = Regex("""[?&](?:format|ext|img|type)=(?:jpe?g|png|webp|gif)(?:&|$)""", RegexOption.IGNORE_CASE)
+    private val shaarliThumbRegex = Regex("""https?://[^\s"'<>)]+(?:/(?:thumbnails?|thumbs?|cache)/[^\s"'<>)]+|[?&](?:do=thumbnail|thumb=)[^\s"'<>)]*)""", RegexOption.IGNORE_CASE)
+    private val imgurDirectRegex = Regex("""^https?://i\.imgur\.com/([A-Za-z0-9]{5,10})(?:\.[A-Za-z0-9]+)?(?:[?#].*)?$""", RegexOption.IGNORE_CASE)
+    private val imgurPageRegex = Regex("""^https?://(?:www\.)?imgur\.com/(?:a/|gallery/)?([A-Za-z0-9]{5,10})(?:[?#].*)?$""", RegexOption.IGNORE_CASE)
+    private val youtubeWatchRegex = Regex("""(?:youtube\.com/(?:watch\?v=|shorts/|embed/)|youtu\.be/)([A-Za-z0-9_-]{6,})""", RegexOption.IGNORE_CASE)
+    private val vimeoRegex = Regex("""vimeo\.com/(?:video/)?(\d+)""", RegexOption.IGNORE_CASE)
 
     fun resolveThumbnailUrl(linkUrl: String, description: String): String? {
-        markdownImageRegex.find(description)?.groupValues?.getOrNull(1)?.let { return it }
-        htmlImageRegex.find(description)?.groupValues?.getOrNull(1)?.let { return it }
+        markdownImageRegex.find(description)?.groupValues?.getOrNull(1)?.let { return normalizeCandidateUrl(it) }
+        htmlImageRegex.find(description)?.groupValues?.getOrNull(1)?.let { return normalizeCandidateUrl(it) }
+        shaarliThumbRegex.find(description)?.value?.let { return normalizeCandidateUrl(it) }
 
         val cleanUrl = linkUrl.trim()
-        if (directImageRegex.matches(cleanUrl)) {
+        if (cleanUrl.isEmpty()) return null
+
+        shaarliThumbRegex.find(cleanUrl)?.value?.let { return normalizeCandidateUrl(it) }
+
+        imgurDirectRegex.find(cleanUrl)?.groupValues?.getOrNull(1)?.let { id ->
+            return "https://i.imgur.com/${id}l.jpg"
+        }
+
+        imgurPageRegex.find(cleanUrl)?.groupValues?.getOrNull(1)?.let { id ->
+            if (!cleanUrl.contains("/a/", ignoreCase = true) && !cleanUrl.contains("/gallery/", ignoreCase = true)) {
+                return "https://i.imgur.com/${id}l.jpg"
+            }
+        }
+
+        if (directImageRegex.matches(cleanUrl) || imageQueryParamRegex.containsMatchIn(cleanUrl)) {
             return cleanUrl
         }
 
@@ -50,7 +69,15 @@ object EntryThumbnailResolver {
             return "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
         }
 
+        vimeoRegex.find(cleanUrl)?.groupValues?.getOrNull(1)?.let { videoId ->
+            return "https://vumbnail.com/$videoId.jpg"
+        }
+
         return null
+    }
+
+    private fun normalizeCandidateUrl(raw: String): String {
+        return raw.trim().trimEnd('.', ',', ';', ':', ')', ']', '>')
     }
 
     fun getCached(url: String): ImageBitmap? = bitmapCache.get(url)
