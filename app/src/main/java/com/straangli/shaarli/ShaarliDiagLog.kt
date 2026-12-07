@@ -4,7 +4,7 @@ import android.util.Log
 
 object ShaarliDiagLog {
     @Volatile
-    var enabled: Boolean = BuildConfig.DEBUG
+    var enabled: Boolean = true
 
     fun jwt(message: String) {
         if (enabled) {
