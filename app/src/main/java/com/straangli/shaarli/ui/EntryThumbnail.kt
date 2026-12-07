@@ -25,7 +25,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.ShaarliDiagLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -33,6 +37,7 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
 
 object EntryThumbnailResolver {
     private const val DEFAULT_SHAARLI_BASE = "https://shaarli.mojo.ovh"
@@ -41,8 +46,8 @@ object EntryThumbnailResolver {
     private const val MAX_PICTURE_WALL_CHARS = 400_000
     private const val PICTURE_WALL_CACHE_TTL_MS = 5 * 60 * 1000L
 
-    private val bitmapCache = object : LruCache<String, ImageBitmap>(24) {}
-    private val resolvedPageMetaCache = object : LruCache<String, String>(64) {}
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(48) {}
+    private val resolvedPageMetaCache = object : LruCache<String, String>(128) {}
     private val pictureWallMutex = Mutex()
 
     @Volatile
@@ -180,17 +185,17 @@ object EntryThumbnailResolver {
         return map
     }
 
-    private suspend fun getPictureWallThumbnails(): Map<String, String> {
+    private suspend fun getPictureWallThumbnails(forceRefresh: Boolean = false): Map<String, String> {
         val now = System.currentTimeMillis()
         val existing = cachedPictureWallMap
-        if (existing != null && (now - pictureWallFetchedAtMs) < PICTURE_WALL_CACHE_TTL_MS) {
+        if (!forceRefresh && existing != null && (now - pictureWallFetchedAtMs) < PICTURE_WALL_CACHE_TTL_MS) {
             return existing
         }
 
         return pictureWallMutex.withLock {
             val currentTime = System.currentTimeMillis()
             val currentMap = cachedPictureWallMap
-            if (currentMap != null && (currentTime - pictureWallFetchedAtMs) < PICTURE_WALL_CACHE_TTL_MS) {
+            if (!forceRefresh && currentMap != null && (currentTime - pictureWallFetchedAtMs) < PICTURE_WALL_CACHE_TTL_MS) {
                 return@withLock currentMap
             }
 
@@ -252,10 +257,10 @@ object EntryThumbnailResolver {
         }
     }
 
-    private suspend fun findPictureWallThumbnail(linkUrl: String): String? {
+    private suspend fun findPictureWallThumbnail(linkUrl: String, forceRefresh: Boolean = false): String? {
         val keys = canonicalLookupKeys(linkUrl)
         if (keys.isEmpty()) return null
-        val wallMap = getPictureWallThumbnails()
+        val wallMap = getPictureWallThumbnails(forceRefresh = forceRefresh)
         val matched = keys.firstNotNullOfOrNull { key -> wallMap[key] }
         if (matched != null) {
             ShaarliDiagLog.diag("THUMB_PW_MATCH url=$linkUrl thumb=$matched")
@@ -263,16 +268,22 @@ object EntryThumbnailResolver {
         return matched
     }
 
-    suspend fun resolveOrFetchThumbnailUrl(linkUrl: String, description: String): String? {
+    suspend fun resolveOrFetchThumbnailUrl(
+        linkUrl: String,
+        description: String,
+        forceRefreshPictureWall: Boolean = false
+    ): String? {
         resolveThumbnailUrl(linkUrl, description)?.let { return it }
 
         val normalizedPage = normalizeHttpUrl(linkUrl) ?: return null
-        resolvedPageMetaCache.get(normalizedPage)?.let { cached ->
-            ShaarliDiagLog.diag("THUMB_META_CACHE_HIT hasImg=${cached.isNotBlank()} url=$normalizedPage")
-            return cached.ifBlank { null }
+        if (!forceRefreshPictureWall) {
+            resolvedPageMetaCache.get(normalizedPage)?.let { cached ->
+                ShaarliDiagLog.diag("THUMB_META_CACHE_HIT hasImg=${cached.isNotBlank()} url=$normalizedPage")
+                return cached.ifBlank { null }
+            }
         }
 
-        findPictureWallThumbnail(normalizedPage)?.let { pwThumb ->
+        findPictureWallThumbnail(normalizedPage, forceRefresh = forceRefreshPictureWall)?.let { pwThumb ->
             resolvedPageMetaCache.put(normalizedPage, pwThumb)
             return pwThumb
         }
@@ -327,6 +338,71 @@ object EntryThumbnailResolver {
                 connection?.disconnect()
             }
         }
+    }
+
+    suspend fun refreshThumbnailForLink(
+        linkUrl: String,
+        description: String,
+        forceReload: Boolean = true
+    ): String? {
+        val directUrl = resolveThumbnailUrl(linkUrl, description)
+        val normalizedPage = normalizeHttpUrl(linkUrl)
+        if (forceReload && normalizedPage != null) {
+            resolvedPageMetaCache.remove(normalizedPage)
+            canonicalLookupKeys(linkUrl).forEach { key ->
+                resolvedPageMetaCache.remove(key)
+            }
+        }
+
+        val candidateUrl = directUrl ?: resolveOrFetchThumbnailUrl(
+            linkUrl = linkUrl,
+            description = description,
+            forceRefreshPictureWall = forceReload
+        ) ?: return null
+
+        if (forceReload) {
+            bitmapCache.remove(candidateUrl)
+        }
+        val loaded = loadBitmap(candidateUrl)
+        return if (loaded != null) candidateUrl else null
+    }
+
+    suspend fun syncThumbnailsForLinks(
+        items: List<Pair<String, String>>,
+        concurrency: Int = 3,
+        onProgress: ((done: Int, total: Int) -> Unit)? = null
+    ) {
+        val total = items.size
+        if (total == 0) {
+            onProgress?.invoke(0, 0)
+            return
+        }
+
+        val semaphore = Semaphore(permits = concurrency.coerceAtLeast(1))
+        val completed = AtomicInteger(0)
+        val startMs = System.currentTimeMillis()
+        ShaarliDiagLog.diag("THUMB_SYNC_START total=$total concurrency=$concurrency")
+
+        // Rafraîchit une seule fois le cache /picture-wall avant la boucle concurrente
+        getPictureWallThumbnails(forceRefresh = true)
+
+        coroutineScope {
+            items.map { (url, desc) ->
+                async(Dispatchers.IO) {
+                    semaphore.acquire()
+                    try {
+                        refreshThumbnailForLink(linkUrl = url, description = desc, forceReload = true)
+                    } finally {
+                        semaphore.release()
+                        val nowDone = completed.incrementAndGet()
+                        onProgress?.invoke(nowDone, total)
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val elapsedMs = System.currentTimeMillis() - startMs
+        ShaarliDiagLog.diag("THUMB_SYNC_DONE total=$total elapsedMs=${elapsedMs}ms")
     }
 
     private fun extractSocialImageUrl(basePageUrl: String, rawHtml: String): String? {
@@ -460,23 +536,45 @@ fun EntryThumbnail(
     linkUrl: String,
     description: String,
     height: Dp = 150.dp,
+    refreshKey: Int = 0,
     modifier: Modifier = Modifier
 ) {
-    val directOrKnownUrl = remember(linkUrl, description) {
+    val directOrKnownUrl = remember(linkUrl, description, refreshKey) {
         EntryThumbnailResolver.resolveThumbnailUrl(linkUrl, description)
     }
 
-    var resolvedUrl by remember(linkUrl, description) {
-        mutableStateOf(directOrKnownUrl ?: EntryThumbnailResolver.getCachedMetaThumbnail(linkUrl))
+    var resolvedUrl by remember(linkUrl, description, refreshKey) {
+        mutableStateOf(
+            if (refreshKey == 0) {
+                directOrKnownUrl ?: EntryThumbnailResolver.getCachedMetaThumbnail(linkUrl)
+            } else {
+                directOrKnownUrl
+            }
+        )
     }
-    var imageBitmap by remember(resolvedUrl) {
-        mutableStateOf(resolvedUrl?.let { EntryThumbnailResolver.getCached(it) })
+    var imageBitmap by remember(resolvedUrl, refreshKey) {
+        mutableStateOf(
+            if (refreshKey == 0) resolvedUrl?.let { EntryThumbnailResolver.getCached(it) } else null
+        )
     }
-    var isLoading by remember(linkUrl, description) {
-        mutableStateOf(directOrKnownUrl == null && resolvedUrl == null)
+    var isLoading by remember(linkUrl, description, refreshKey) {
+        mutableStateOf(refreshKey > 0 || (directOrKnownUrl == null && resolvedUrl == null))
     }
 
-    LaunchedEffect(linkUrl, description) {
+    LaunchedEffect(linkUrl, description, refreshKey) {
+        if (refreshKey > 0) {
+            isLoading = true
+            val refreshedUrl = EntryThumbnailResolver.refreshThumbnailForLink(
+                linkUrl = linkUrl,
+                description = description,
+                forceReload = true
+            )
+            resolvedUrl = refreshedUrl
+            imageBitmap = refreshedUrl?.let { EntryThumbnailResolver.getCached(it) }
+            isLoading = false
+            return@LaunchedEffect
+        }
+
         val candidateUrl = resolvedUrl ?: run {
             isLoading = true
             EntryThumbnailResolver.resolveOrFetchThumbnailUrl(linkUrl, description)
