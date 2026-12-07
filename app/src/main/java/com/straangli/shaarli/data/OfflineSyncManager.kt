@@ -33,6 +33,14 @@ data class PendingLinkOperation(
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
+fun ShaarliLink.toNewShaarliLink(): NewShaarliLink = NewShaarliLink(
+    url = url,
+    title = title,
+    description = description,
+    tags = tags,
+    isPrivate = isPrivate
+)
+
 class OfflineSyncManager(
     context: Context,
     private val remoteAddLink: suspend (ShaarliLink) -> Result<ShaarliLink>,
@@ -85,10 +93,13 @@ class OfflineSyncManager(
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                _isOnline.value = checkCurrentConnectivity()
-                ShaarliDiagLog.diag("NET_AVAILABLE")
-                scope.launch {
-                    flushQueueAndRefresh(refreshRemote = true)
+                val online = checkCurrentConnectivity()
+                _isOnline.value = online
+                ShaarliDiagLog.diag("NET_AVAILABLE online=$online")
+                if (online) {
+                    scope.launch {
+                        flushQueueAndRefresh(refreshRemote = true)
+                    }
                 }
             }
 
@@ -287,15 +298,13 @@ class OfflineSyncManager(
         }
     }
 
-    // --- Sérialisation JSON légère sans dépendance externe ---
-
     private fun linkToJson(link: ShaarliLink): JSONObject = JSONObject().apply {
         put("id", link.id)
-        put("url", link.url)
         put("title", link.title)
+        put("url", link.url)
         put("description", link.description)
         put("tags", JSONArray(link.tags))
-        put("isPrivate", link.isPrivate)
+        put("private", link.isPrivate)
         put("created", link.created)
     }
 
@@ -303,17 +312,22 @@ class OfflineSyncManager(
         val tagsArray = obj.optJSONArray("tags") ?: JSONArray()
         val tags = buildList {
             for (i in 0 until tagsArray.length()) {
-                val t = tagsArray.optString(i, "")
-                if (t.isNotBlank()) add(t)
+                val tag = tagsArray.optString(i, "").trim()
+                if (tag.isNotEmpty()) add(tag)
             }
         }
+        val rawUrl = obj.optString("url", "")
         return ShaarliLink(
             id = obj.optInt("id", 0),
-            url = obj.optString("url", ""),
-            title = obj.optString("title", ""),
+            title = obj.optString("title", "").ifBlank { rawUrl },
+            url = rawUrl,
             description = obj.optString("description", ""),
             tags = tags,
-            isPrivate = obj.optBoolean("isPrivate", false),
+            isPrivate = if (obj.has("private")) {
+                obj.optBoolean("private", false)
+            } else {
+                obj.optBoolean("isPrivate", false)
+            },
             created = obj.optString("created", "")
         )
     }
