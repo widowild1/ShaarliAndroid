@@ -85,7 +85,7 @@ object EntryThumbnailResolver {
 
     suspend fun loadBitmap(imageUrl: String): ImageBitmap? {
         bitmapCache.get(imageUrl)?.let { cached ->
-            ShaarliDiagLog.log("THUMB_CACHE_HIT url=$imageUrl")
+            ShaarliDiagLog.diag("THUMB_CACHE_HIT url=$imageUrl")
             return cached
         }
 
@@ -102,19 +102,19 @@ object EntryThumbnailResolver {
                 val code = connection.responseCode
                 val elapsedMs = System.currentTimeMillis() - startMs
                 if (code !in 200..299) {
-                    ShaarliDiagLog.log("THUMB_ERR status=$code elapsedMs=${elapsedMs}ms url=$imageUrl")
+                    ShaarliDiagLog.diag("THUMB_ERR status=$code elapsedMs=${elapsedMs}ms url=$imageUrl")
                     return@withContext null
                 }
 
                 connection.inputStream.use { stream ->
                     val bitmap = BitmapFactory.decodeStream(stream)
                     if (bitmap == null) {
-                        ShaarliDiagLog.log("THUMB_DECODE_FAIL status=$code elapsedMs=${elapsedMs}ms url=$imageUrl")
+                        ShaarliDiagLog.diag("THUMB_DECODE_FAIL status=$code elapsedMs=${elapsedMs}ms url=$imageUrl")
                         return@withContext null
                     }
                     val imageBitmap = bitmap.asImageBitmap()
                     bitmapCache.put(imageUrl, imageBitmap)
-                    ShaarliDiagLog.log(
+                    ShaarliDiagLog.diag(
                         "THUMB_OK status=$code elapsedMs=${elapsedMs}ms size=${bitmap.width}x${bitmap.height} url=$imageUrl"
                     )
                     imageBitmap
@@ -122,7 +122,7 @@ object EntryThumbnailResolver {
             } catch (e: Exception) {
                 val elapsedMs = System.currentTimeMillis() - startMs
                 val errType = e.javaClass.simpleName
-                ShaarliDiagLog.log("THUMB_EX elapsedMs=${elapsedMs}ms err=$errType url=$imageUrl")
+                ShaarliDiagLog.diag("THUMB_EX elapsedMs=${elapsedMs}ms err=$errType url=$imageUrl")
                 null
             } finally {
                 connection?.disconnect()
