@@ -119,7 +119,7 @@ object LinkAiSummarizer {
 
             if (code !in 200..299) {
                 return@withContext Result.failure(
-                    IllegalStateException("Erreur IA HTTP $code :${rawBody.take(240)}")
+                    IllegalStateException("Erreur IA HTTP $code : ${rawBody.take(240)}")
                 )
             }
 
