@@ -27,12 +27,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -158,12 +156,6 @@ fun LinksScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenActivityScreen) {
-                        Icon(
-                            imageVector = Icons.Default.History,
-                            contentDescription = "Activité et instance"
-                        )
-                    }
                     IconButton(onClick = onOpenTagsScreen) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Label,
@@ -173,10 +165,9 @@ fun LinksScreen(
                     IconButton(onClick = onRefresh) {
                         Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
                     }
-                    IconButton(onClick = onOpenSettingsDialog) {
-                        Icon(Icons.Default.Settings, contentDescription = "Paramètres")
-                    }
                     ShaarliOverflowMenu(
+                        onOpenSettings = onOpenSettingsDialog,
+                        onOpenActivity = onOpenActivityScreen,
                         onOpenAbout = onOpenAboutDialog,
                         onOpenImportExport = onOpenBackupDialog
                     )
