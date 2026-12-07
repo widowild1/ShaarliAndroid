@@ -106,7 +106,8 @@ class OfflineSyncManager(
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                 val online = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                     networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                val wasOnline = _isOnline.getAndSet(online)
+                val wasOnline = _isOnline.value
+                _isOnline.value = online
                 if (!wasOnline && online) {
                     ShaarliDiagLog.diag("NET_VALIDATED_RECONNECTED")
                     scope.launch {
