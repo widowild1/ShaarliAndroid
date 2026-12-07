@@ -7,7 +7,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -27,8 +29,10 @@ import com.straangli.shaarli.ShaarliRestLinkUpdater
 import com.straangli.shaarli.SharedPayload
 import com.straangli.shaarli.data.ClientBookmarkCache
 import com.straangli.shaarli.data.ConfigRepository
+import com.straangli.shaarli.data.OfflineSyncManager
 import com.straangli.shaarli.data.ShaarliApiClient
 import com.straangli.shaarli.data.ShaarliLink
+import com.straangli.shaarli.data.toNewShaarliLink
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -161,16 +165,91 @@ fun ShaarliApp(
         )
     }
 
+    val offlineSyncManager = remember(context, cleanBaseUrl, cleanSecret) {
+        OfflineSyncManager(
+            context = context,
+            remoteAddLink = { link ->
+                if (cleanBaseUrl.isBlank() || cleanSecret.isBlank()) {
+                    Result.failure(IllegalStateException("Configuration Shaarli incomplète"))
+                } else {
+                    restApi.createLink(link.toEditableLink(instanceUrl = cleanBaseUrl)).map { created ->
+                        created.toDomainLink(
+                            originalId = created.id.toInt().takeIf { it != 0 } ?: link.id,
+                            createdLabel = link.created
+                        )
+                    }
+                }
+            },
+            remoteEditLink = { link ->
+                if (cleanBaseUrl.isBlank() || cleanSecret.isBlank()) {
+                    Result.failure(IllegalStateException("Configuration Shaarli incomplète"))
+                } else {
+                    linkUpdater.updateLink(link.toEditableLink(instanceUrl = cleanBaseUrl)).map { saved ->
+                        saved.toShaarliLink(link)
+                    }
+                }
+            },
+            remoteDeleteLink = { link ->
+                if (cleanBaseUrl.isBlank() || cleanSecret.isBlank()) {
+                    Result.failure(IllegalStateException("Configuration Shaarli incomplète"))
+                } else {
+                    linkUpdater.deleteLink(link.id.toLong())
+                }
+            },
+            remoteFetchAllLinks = {
+                if (cleanBaseUrl.isBlank() || cleanSecret.isBlank()) {
+                    Result.failure(IllegalStateException("Configuration Shaarli incomplète"))
+                } else {
+                    restApi.fetchLinks(
+                        offset = 0,
+                        limit = 100,
+                        searchTerm = "",
+                        searchTags = emptyList(),
+                        visibility = LinkVisibility.ALL
+                    ).map { page ->
+                        page.items.mapIndexed { idx, editable ->
+                            editable.toDomainLink(
+                                originalId = editable.id.toInt().takeIf { it != 0 } ?: (idx + 1)
+                            )
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    val syncedOfflineLinks by offlineSyncManager.cachedLinks.collectAsState()
+    val pendingOperations by offlineSyncManager.pendingOperations.collectAsState()
+
+    DisposableEffect(offlineSyncManager) {
+        onDispose {
+            offlineSyncManager.unregisterNetworkCallback()
+        }
+    }
+
+    LaunchedEffect(context, cleanSecret) {
+        EntryThumbnailResolver.configureDiskCache(context)
+        EntryThumbnailResolver.configureBearerTokenProvider {
+            cleanSecret.takeIf { it.isNotBlank() }
+        }
+    }
+
     fun applyLocalCacheFallback(
         query: String,
         visibility: LinkVisibility,
         tags: List<String>,
         pageOffset: Int
     ): Boolean {
-        val cachedAll = cache.loadLinks()
-        if (cachedAll.isEmpty()) return false
+        val diskLinks = cache.loadLinks()
+        val offlineLinks = offlineSyncManager.cachedLinks.value
+        val combined = if (offlineLinks.isNotEmpty()) {
+            (offlineLinks + diskLinks.filterNot { d -> offlineLinks.any { it.id == d.id } }).distinctBy { it.id }
+        } else {
+            diskLinks
+        }
+        if (combined.isEmpty()) return false
         val filtered = filterCachedLinks(
-            source = cachedAll,
+            source = combined,
             query = query,
             visibility = visibility,
             tags = tags
@@ -210,7 +289,7 @@ fun ShaarliApp(
                     val cachedTags = cache.loadTags()
                     if (cachedTags.isNotEmpty()) {
                         availableTags = cachedTags
-                    } else if (reportErrorIfUnavailable && links.isEmpty()) {
+                    } else if (reportErrorIfUnavailable && links.isEmpty() && offlineSyncManager.checkCurrentConnectivity()) {
                         errorMessage = errMsg
                     }
                 }
@@ -271,7 +350,7 @@ fun ShaarliApp(
                         tags = tags,
                         pageOffset = pageOffset
                     )
-                    if (errMsg.contains("401", ignoreCase = true) || (!restored && links.isEmpty())) {
+                    if (errMsg.contains("401", ignoreCase = true) || (!restored && links.isEmpty() && offlineSyncManager.checkCurrentConnectivity())) {
                         errorMessage = errMsg
                     }
                 }
@@ -296,7 +375,7 @@ fun ShaarliApp(
                             tags = tags,
                             pageOffset = pageOffset
                         )
-                        if (!restored && links.isEmpty()) {
+                        if (!restored && links.isEmpty() && offlineSyncManager.checkCurrentConnectivity()) {
                             errorMessage = err.message ?: "Erreur réseau"
                         }
                     }
@@ -322,6 +401,17 @@ fun ShaarliApp(
                 tags = selectedTags,
                 pageOffset = 0,
                 preferCacheFirst = false
+            )
+        }
+    }
+
+    LaunchedEffect(syncedOfflineLinks, pendingOperations) {
+        if (syncedOfflineLinks.isNotEmpty() && !isLoading) {
+            applyLocalCacheFallback(
+                query = searchQuery,
+                visibility = selectedVisibility,
+                tags = selectedTags,
+                pageOffset = offset
             )
         }
     }
@@ -416,6 +506,7 @@ fun ShaarliApp(
                 isLoading = isLoading,
                 errorMessage = errorMessage,
                 snackbarHostState = snackbarHostState,
+                bearerToken = cleanSecret.takeIf { it.isNotBlank() },
                 onSearchQueryChange = { newQuery ->
                     searchQuery = newQuery
                     offset = 0
@@ -474,6 +565,9 @@ fun ShaarliApp(
                 },
                 onRefresh = {
                     scope.launch {
+                        if (offlineSyncManager.checkCurrentConnectivity()) {
+                            offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                        }
                         triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                         linksJob?.join()
                         delay(1_200L)
@@ -616,20 +710,21 @@ fun ShaarliApp(
                     val linkWithInstance = newEditableLink.copy(
                         instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(cleanBaseUrl)
                     )
-                    restApi.createLink(linkWithInstance)
-                        .onSuccess { created ->
-                            val createdId = created.id.toInt().takeIf { it != 0 } ?: (links.size + 1)
-                            val domainLink = created.toDomainLink(createdId)
-                            links = listOf(domainLink) + links
-                            cache.upsertLink(domainLink)
-                            errorMessage = null
-                            showAddDialog = false
-                            triggerTagsRefresh(delayMs = 1_200L)
-                            snackbarHostState.showSnackbar("Lien ajouté à Shaarli.")
-                        }
-                        .onFailure { err ->
-                            addLinkError = err.message ?: "Échec de la création"
-                        }
+                    val draftDomain = linkWithInstance.toDomainLink(
+                        originalId = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1))
+                    )
+                    val savedDomain = offlineSyncManager.createLinkOfflineFirst(draftDomain)
+                    cache.upsertLink(savedDomain)
+                    links = listOf(savedDomain) + links.filterNot { it.id == savedDomain.id }
+                    totalCount = (totalCount ?: links.size) + 1
+                    errorMessage = null
+                    showAddDialog = false
+                    if (offlineSyncManager.checkCurrentConnectivity()) {
+                        triggerTagsRefresh(delayMs = 1_200L)
+                        snackbarHostState.showSnackbar("Lien ajouté à Shaarli.")
+                    } else {
+                        snackbarHostState.showSnackbar("Enregistré hors ligne (synchronisation auto au retour réseau).")
+                    }
                     isCreatingLink = false
                 }
             }
@@ -644,20 +739,27 @@ fun ShaarliApp(
             availableTags = availableTags,
             onDismiss = { editingLink = null },
             onSaved = { savedLink ->
-                links = links.map { existing ->
-                    if (existing.id.toLong() == savedLink.id) {
-                        val updatedItem = savedLink.toShaarliLink(existing)
-                        cache.upsertLink(updatedItem)
-                        updatedItem
-                    } else {
-                        existing
-                    }
-                }
-                errorMessage = null
-                editingLink = null
-                triggerTagsRefresh(delayMs = 1_200L)
+                val existingMatch = links.firstOrNull { it.id.toLong() == savedLink.id }
+                val updatedDomain = existingMatch?.let { savedLink.toShaarliLink(it) }
+                    ?: savedLink.toDomainLink()
                 scope.launch {
-                    snackbarHostState.showSnackbar("Entrée mise à jour.")
+                    val syncedDomain = offlineSyncManager.updateLinkOfflineFirst(updatedDomain)
+                    links = links.map { existing ->
+                        if (existing.id == syncedDomain.id || existing.id.toLong() == savedLink.id) {
+                            syncedDomain
+                        } else {
+                            existing
+                        }
+                    }
+                    cache.upsertLink(syncedDomain)
+                    errorMessage = null
+                    editingLink = null
+                    if (offlineSyncManager.checkCurrentConnectivity()) {
+                        triggerTagsRefresh(delayMs = 1_200L)
+                        snackbarHostState.showSnackbar("Entrée mise à jour.")
+                    } else {
+                        snackbarHostState.showSnackbar("Modification enregistrée hors ligne.")
+                    }
                 }
             }
         )
@@ -676,17 +778,16 @@ fun ShaarliApp(
                     onClick = {
                         isDeleting = true
                         scope.launch {
-                            linkUpdater.deleteLink(target.id.toLong())
-                                .onSuccess {
-                                    links = links.filterNot { it.id == target.id }
-                                    cache.removeLink(target.id)
-                                    errorMessage = null
-                                    deletingLink = null
-                                    snackbarHostState.showSnackbar("Entrée supprimée.")
-                                }
-                                .onFailure { err ->
-                                    snackbarHostState.showSnackbar("Échec suppression : ${err.message}")
-                                }
+                            offlineSyncManager.deleteLinkOfflineFirst(target)
+                            links = links.filterNot { it.id == target.id && it.url == target.url }
+                            cache.removeLink(target.id)
+                            errorMessage = null
+                            deletingLink = null
+                            if (offlineSyncManager.checkCurrentConnectivity()) {
+                                snackbarHostState.showSnackbar("Entrée supprimée.")
+                            } else {
+                                snackbarHostState.showSnackbar("Suppression enregistrée hors ligne.")
+                            }
                             isDeleting = false
                         }
                     }
