@@ -129,6 +129,7 @@ fun ShaarliApp(
 
     var showSettings by remember { mutableStateOf(config.apiSecret.isBlank()) }
     var showBackupDialog by remember { mutableStateOf(false) }
+    var showAiConfigDialog by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var isCreatingLink by remember { mutableStateOf(false) }
     var addLinkError by remember { mutableStateOf<String?>(null) }
@@ -496,6 +497,7 @@ fun ShaarliApp(
                 },
                 onOpenSettingsDialog = { showSettings = true },
                 onOpenAboutDialog = { showAboutDialog = true },
+                onOpenAiConfigDialog = { showAiConfigDialog = true },
                 onEditLink = { link ->
                     if (availableTags.isEmpty()) {
                         triggerTagsRefresh(delayMs = 0L)
@@ -552,6 +554,17 @@ fun ShaarliApp(
                     }
                 ) {
                     Text("Fermer")
+                }
+            }
+        )
+    }
+
+    if (showAiConfigDialog) {
+        AiSummaryConfigDialog(
+            onDismiss = { showAiConfigDialog = false },
+            onSaved = {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Configuration IA enregistrée.")
                 }
             }
         )
