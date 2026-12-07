@@ -77,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.LinkVisibility
+import com.straangli.shaarli.ShaarliDiagLog
 import com.straangli.shaarli.ShaarliOverflowMenu
 import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.data.ShaarliLink
@@ -284,7 +285,13 @@ fun LinksScreen(
                 )
                 OutlinedButton(
                     enabled = tagFilterInput.isNotBlank(),
-                    onClick = { onAddTagFilter(tagFilterInput) }
+                    onClick = {
+                        val cleanTag = tagFilterInput.trim().removePrefix("#")
+                        if (cleanTag.isNotEmpty()) {
+                            ShaarliDiagLog.log("TAG_FILTER_ADD source=input tag=$cleanTag")
+                            onAddTagFilter(tagFilterInput)
+                        }
+                    }
                 ) {
                     Text("Ajouter")
                 }
@@ -301,6 +308,7 @@ fun LinksScreen(
                     tagSuggestions.forEach { tag ->
                         SuggestionChip(
                             onClick = {
+                                ShaarliDiagLog.log("TAG_FILTER_SELECT source=suggestion tag=${tag.name}")
                                 onAddTagFilter(tag.name)
                                 onTagFilterInputChange("")
                             },
@@ -326,7 +334,10 @@ fun LinksScreen(
                     selectedTags.forEach { tag ->
                         InputChip(
                             selected = true,
-                            onClick = { onRemoveTagFilter(tag) },
+                            onClick = {
+                                ShaarliDiagLog.log("TAG_FILTER_REMOVE tag=$tag")
+                                onRemoveTagFilter(tag)
+                            },
                             label = { Text("#$tag") },
                             trailingIcon = {
                                 Icon(
@@ -338,7 +349,10 @@ fun LinksScreen(
                         )
                     }
                     AssistChip(
-                        onClick = onClearAllFilters,
+                        onClick = {
+                            ShaarliDiagLog.log("FILTERS_CLEAR")
+                            onClearAllFilters()
+                        },
                         label = { Text("Réinitialiser filtres") }
                     )
                 }
@@ -381,7 +395,10 @@ fun LinksScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .combinedClickable(
-                                    onClick = { previewLink = item },
+                                    onClick = {
+                                        ShaarliDiagLog.log("PREVIEW_OPEN id=${item.id} tags=${item.tags.size} url=${item.url}")
+                                        previewLink = item
+                                    },
                                     onLongClick = {
                                         clipboardManager.setText(AnnotatedString(item.url))
                                         scope.launch {
@@ -499,7 +516,10 @@ fun LinksScreen(
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         item.tags.forEach { tag ->
                                             AssistChip(
-                                                onClick = { onAddTagFilter(tag) },
+                                                onClick = {
+                                                    ShaarliDiagLog.log("TAG_FILTER_SELECT source=card id=${item.id} tag=$tag")
+                                                    onAddTagFilter(tag)
+                                                },
                                                 label = { Text("#$tag") }
                                             )
                                         }
@@ -549,6 +569,7 @@ fun LinksScreen(
             link = target,
             onDismiss = { previewLink = null },
             onSelectTag = { tag ->
+                ShaarliDiagLog.log("TAG_FILTER_SELECT source=preview id=${target.id} tag=$tag")
                 previewLink = null
                 onAddTagFilter(tag)
                 onTagFilterInputChange("")
@@ -560,6 +581,7 @@ fun LinksScreen(
                 }
             },
             onPrependSummaryToDescription = { summary ->
+                ShaarliDiagLog.log("AI_SUMMARY_PREPEND id=${target.id} chars=${summary.length}")
                 previewLink = null
                 onEditLink(
                     target.copy(
@@ -668,6 +690,7 @@ private fun LinkPreviewDialog(
                 OutlinedButton(
                     enabled = !isSummarizing,
                     onClick = {
+                        ShaarliDiagLog.log("AI_SUMMARY_TRIGGER id=${link.id} url=${link.url}")
                         isSummarizing = true
                         summaryError = null
                         scope.launch {
