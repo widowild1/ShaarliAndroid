@@ -24,7 +24,6 @@ import com.straangli.shaarli.InstanceNoteBuilder
 import com.straangli.shaarli.LinkVisibility
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.ShaarliRestLinkUpdater
-import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.SharedPayload
 import com.straangli.shaarli.data.ClientBookmarkCache
 import com.straangli.shaarli.data.ConfigRepository
