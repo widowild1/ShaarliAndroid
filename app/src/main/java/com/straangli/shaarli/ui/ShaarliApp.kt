@@ -144,17 +144,20 @@ fun ShaarliApp(
     var tagsJob by remember { mutableStateOf<Job?>(null) }
     var searchDebounceJob by remember { mutableStateOf<Job?>(null) }
 
-    val restApi = remember(config.baseUrl, config.apiSecret) {
+    val cleanBaseUrl = config.baseUrl.trim().trimEnd('/')
+    val cleanSecret = config.apiSecret.trim()
+
+    val restApi = remember(cleanBaseUrl, cleanSecret) {
         ShaarliRestApiV1(
-            baseUrl = config.baseUrl,
-            apiSecret = config.apiSecret
+            baseUrl = cleanBaseUrl,
+            apiSecret = cleanSecret
         )
     }
 
-    val linkUpdater = remember(config.baseUrl, config.apiSecret) {
+    val linkUpdater = remember(cleanBaseUrl, cleanSecret) {
         ShaarliRestLinkUpdater(
-            baseUrl = config.baseUrl,
-            apiSecret = config.apiSecret
+            baseUrl = cleanBaseUrl,
+            apiSecret = cleanSecret
         )
     }
 
@@ -181,9 +184,7 @@ fun ShaarliApp(
         delayMs: Long = 0L,
         reportErrorIfUnavailable: Boolean = false
     ) {
-        val currentBaseUrl = config.baseUrl.trim()
-        val currentSecret = config.apiSecret.trim()
-        if (currentBaseUrl.isBlank() || currentSecret.isBlank()) {
+        if (cleanBaseUrl.isBlank() || cleanSecret.isBlank()) {
             tagsJob?.cancel()
             availableTags = emptyList()
             return
@@ -197,16 +198,20 @@ fun ShaarliApp(
                 .onSuccess { fetchedTags ->
                     availableTags = fetchedTags
                     cache.saveTags(fetchedTags)
-                    if (links.isNotEmpty() && errorMessage?.contains("401", ignoreCase = true) == true) {
+                    if (errorMessage?.contains("401", ignoreCase = true) == true) {
                         errorMessage = null
                     }
                 }
                 .onFailure { err ->
+                    val errMsg = err.message ?: "Erreur réseau"
+                    if (errMsg.contains("401", ignoreCase = true)) {
+                        errorMessage = errMsg
+                    }
                     val cachedTags = cache.loadTags()
                     if (cachedTags.isNotEmpty()) {
                         availableTags = cachedTags
                     } else if (reportErrorIfUnavailable && links.isEmpty()) {
-                        errorMessage = err.message ?: "Erreur réseau"
+                        errorMessage = errMsg
                     }
                 }
         }
@@ -235,10 +240,7 @@ fun ShaarliApp(
             isLoading = !hasCache
             errorMessage = null
 
-            val cleanBaseUrl = config.baseUrl.trim()
-            val cleanSecret = config.apiSecret.trim()
-            val useRestV1 = cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()
-            if (useRestV1) {
+            if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
                 restApi.fetchLinks(
                     offset = pageOffset,
                     limit = limit,
@@ -262,14 +264,15 @@ fun ShaarliApp(
                         cache.saveLinks(merged)
                     }
                 }.onFailure { err ->
+                    val errMsg = err.message ?: "Erreur réseau"
                     val restored = applyLocalCacheFallback(
                         query = query,
                         visibility = visibility,
                         tags = tags,
                         pageOffset = pageOffset
                     )
-                    if (!restored && links.isEmpty()) {
-                        errorMessage = err.message ?: "Erreur réseau"
+                    if (errMsg.contains("401", ignoreCase = true) || (!restored && links.isEmpty())) {
+                        errorMessage = errMsg
                     }
                 }
             } else {
@@ -323,9 +326,7 @@ fun ShaarliApp(
         }
     }
 
-    LaunchedEffect(config.baseUrl, config.apiSecret) {
-        val cleanBaseUrl = config.baseUrl.trim()
-        val cleanSecret = config.apiSecret.trim()
+    LaunchedEffect(cleanBaseUrl, cleanSecret) {
         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
             offset = 0
             triggerLinksLoad(
@@ -402,7 +403,7 @@ fun ShaarliApp(
         }
         else -> {
             LinksScreen(
-                instanceLabel = config.baseUrl,
+                instanceLabel = cleanBaseUrl,
                 links = links,
                 availableTags = availableTags,
                 searchQuery = searchQuery,
@@ -500,7 +501,7 @@ fun ShaarliApp(
                     if (availableTags.isEmpty()) {
                         triggerTagsRefresh(delayMs = 0L)
                     }
-                    editingLink = link.toEditableLink(instanceUrl = config.baseUrl)
+                    editingLink = link.toEditableLink(instanceUrl = cleanBaseUrl)
                 },
                 onShareLink = { link ->
                     val shareText = if (link.title.isNotBlank()) "${link.title} - ${link.url}" else link.url
@@ -532,7 +533,7 @@ fun ShaarliApp(
             title = { Text("Export / Import") },
             text = {
                 ShaarliBackupSection(
-                    config = config,
+                    config = config.copy(baseUrl = cleanBaseUrl, apiSecret = cleanSecret),
                     viewModel = backupViewModel,
                     onRefreshLinks = {
                         scope.launch {
@@ -584,7 +585,7 @@ fun ShaarliApp(
 
     if (showAddDialog) {
         AddLinkDialog(
-            instanceUrl = config.baseUrl,
+            instanceUrl = cleanBaseUrl,
             initialUrl = draftUrl,
             initialTitle = draftTitle,
             availableTags = availableTags,
@@ -601,7 +602,7 @@ fun ShaarliApp(
                     isCreatingLink = true
                     addLinkError = null
                     val linkWithInstance = newEditableLink.copy(
-                        instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(config.baseUrl)
+                        instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(cleanBaseUrl)
                     )
                     restApi.createLink(linkWithInstance)
                         .onSuccess { created ->
@@ -627,7 +628,7 @@ fun ShaarliApp(
         EditLinkDialog(
             link = targetLink,
             updater = linkUpdater,
-            instanceUrl = config.baseUrl,
+            instanceUrl = cleanBaseUrl,
             availableTags = availableTags,
             onDismiss = { editingLink = null },
             onSaved = { savedLink ->
@@ -694,8 +695,8 @@ fun ShaarliApp(
 
     if (showAboutDialog) {
         AboutDialog(
-            baseUrl = config.baseUrl,
-            apiSecret = config.apiSecret,
+            baseUrl = cleanBaseUrl,
+            apiSecret = cleanSecret,
             onDismiss = { showAboutDialog = false }
         )
     }
