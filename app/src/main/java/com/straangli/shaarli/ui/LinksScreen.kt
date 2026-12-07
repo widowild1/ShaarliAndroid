@@ -541,8 +541,8 @@ fun LinksScreen(
                                 )
                                 if (item.description.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = item.description,
+                                    MarkdownText(
+                                        markdown = item.description,
                                         style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 3,
                                         overflow = TextOverflow.Ellipsis
@@ -758,8 +758,8 @@ private fun LinkPreviewDialog(
                 }
 
                 if (link.description.isNotBlank()) {
-                    Text(
-                        text = link.description,
+                    MarkdownText(
+                        markdown = link.description,
                         style = MaterialTheme.typography.bodyMedium
                     )
                 } else {
@@ -856,8 +856,8 @@ private fun LinkPreviewDialog(
                                     }
                                 }
                             }
-                            Text(
-                                text = summary,
+                            MarkdownText(
+                                markdown = summary,
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
