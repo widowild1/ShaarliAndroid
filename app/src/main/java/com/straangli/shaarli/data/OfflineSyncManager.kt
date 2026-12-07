@@ -1,0 +1,365 @@
+package com.straangli.shaarli.data
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import com.straangli.shaarli.ShaarliDiagLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+enum class PendingActionType {
+    ADD,
+    EDIT,
+    DELETE
+}
+
+data class PendingLinkOperation(
+    val opId: String,
+    val type: PendingActionType,
+    val link: ShaarliLink,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+class OfflineSyncManager(
+    context: Context,
+    private val remoteAddLink: suspend (ShaarliLink) -> Result<ShaarliLink>,
+    private val remoteEditLink: suspend (ShaarliLink) -> Result<ShaarliLink>,
+    private val remoteDeleteLink: suspend (ShaarliLink) -> Result<Unit>,
+    private val remoteFetchAllLinks: suspend () -> Result<List<ShaarliLink>>
+) {
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stateMutex = Mutex()
+    private val syncMutex = Mutex()
+
+    private val linksCacheFile = File(appContext.filesDir, "shaarli_links_cache.json")
+    private val queueFile = File(appContext.filesDir, "shaarli_pending_queue.json")
+
+    private val _cachedLinks = MutableStateFlow<List<ShaarliLink>>(emptyList())
+    val cachedLinks: StateFlow<List<ShaarliLink>> = _cachedLinks.asStateFlow()
+
+    private val _pendingOperations = MutableStateFlow<List<PendingLinkOperation>>(emptyList())
+    val pendingOperations: StateFlow<List<PendingLinkOperation>> = _pendingOperations.asStateFlow()
+
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _isOnline = MutableStateFlow(checkCurrentConnectivity())
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    init {
+        loadFromDisk()
+        registerNetworkCallback()
+        if (_isOnline.value) {
+            scope.launch { flushQueueAndRefresh(refreshRemote = false) }
+        }
+    }
+
+    fun checkCurrentConnectivity(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun registerNetworkCallback() {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        connectivityManager = cm
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                _isOnline.value = checkCurrentConnectivity()
+                ShaarliDiagLog.diag("NET_AVAILABLE")
+                scope.launch {
+                    flushQueueAndRefresh(refreshRemote = true)
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val online = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                val wasOnline = _isOnline.getAndSet(online)
+                if (!wasOnline && online) {
+                    ShaarliDiagLog.diag("NET_VALIDATED_RECONNECTED")
+                    scope.launch {
+                        flushQueueAndRefresh(refreshRemote = true)
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                _isOnline.value = checkCurrentConnectivity()
+                ShaarliDiagLog.diag("NET_LOST")
+            }
+        }
+        networkCallback = callback
+
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching { cm.registerNetworkCallback(request, callback) }
+    }
+
+    fun unregisterNetworkCallback() {
+        val cm = connectivityManager ?: return
+        val cb = networkCallback ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+        networkCallback = null
+    }
+
+    private fun loadFromDisk() {
+        val loadedLinks = if (linksCacheFile.exists()) {
+            runCatching { parseLinksJson(linksCacheFile.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val loadedQueue = if (queueFile.exists()) {
+            runCatching { parseQueueJson(queueFile.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        _cachedLinks.value = loadedLinks
+        _pendingOperations.value = loadedQueue
+    }
+
+    private fun saveLinksToDisk(links: List<ShaarliLink>) {
+        _cachedLinks.value = links
+        runCatching { linksCacheFile.writeText(serializeLinksJson(links), Charsets.UTF_8) }
+    }
+
+    private fun saveQueueToDisk(queue: List<PendingLinkOperation>) {
+        _pendingOperations.value = queue
+        runCatching { queueFile.writeText(serializeQueueJson(queue), Charsets.UTF_8) }
+    }
+
+    /**
+     * Crée ou note un lien en mode offline-first :
+     * - Met à jour immédiatement le cache local (sans erreur réseau).
+     * - Envoie au serveur si en ligne, sinon met en file d'attente pour rejeu automatique.
+     */
+    suspend fun createLinkOfflineFirst(draft: ShaarliLink): ShaarliLink {
+        val localLink = if (draft.id <= 0) {
+            draft.copy(id = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1)))
+        } else {
+            draft
+        }
+
+        stateMutex.withLock {
+            saveLinksToDisk(listOf(localLink) + _cachedLinks.value.filterNot { it.id == localLink.id })
+        }
+
+        if (checkCurrentConnectivity()) {
+            val remoteResult = remoteAddLink(localLink)
+            if (remoteResult.isSuccess) {
+                val synced = remoteResult.getOrThrow()
+                stateMutex.withLock {
+                    saveLinksToDisk(
+                        _cachedLinks.value.map { if (it.id == localLink.id) synced else it }
+                    )
+                }
+                ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${synced.id}")
+                return synced
+            }
+        }
+
+        enqueueOperation(PendingActionType.ADD, localLink)
+        ShaarliDiagLog.diag("OFFLINE_ADD_QUEUED tempId=${localLink.id}")
+        return localLink
+    }
+
+    suspend fun updateLinkOfflineFirst(updated: ShaarliLink): ShaarliLink {
+        stateMutex.withLock {
+            saveLinksToDisk(
+                _cachedLinks.value.map { if (it.id == updated.id || it.url == updated.url) updated else it }
+            )
+        }
+
+        if (checkCurrentConnectivity()) {
+            val remoteResult = remoteEditLink(updated)
+            if (remoteResult.isSuccess) {
+                val synced = remoteResult.getOrThrow()
+                stateMutex.withLock {
+                    saveLinksToDisk(
+                        _cachedLinks.value.map { if (it.id == updated.id || it.url == synced.url) synced else it }
+                    )
+                }
+                ShaarliDiagLog.diag("OFFLINE_EDIT_SYNCED id=${synced.id}")
+                return synced
+            }
+        }
+
+        enqueueOperation(PendingActionType.EDIT, updated)
+        ShaarliDiagLog.diag("OFFLINE_EDIT_QUEUED id=${updated.id}")
+        return updated
+    }
+
+    suspend fun deleteLinkOfflineFirst(target: ShaarliLink) {
+        stateMutex.withLock {
+            saveLinksToDisk(_cachedLinks.value.filterNot { it.id == target.id && it.url == target.url })
+        }
+
+        if (checkCurrentConnectivity()) {
+            val remoteResult = remoteDeleteLink(target)
+            if (remoteResult.isSuccess) {
+                ShaarliDiagLog.diag("OFFLINE_DEL_SYNCED id=${target.id}")
+                return
+            }
+        }
+
+        enqueueOperation(PendingActionType.DELETE, target)
+        ShaarliDiagLog.diag("OFFLINE_DEL_QUEUED id=${target.id}")
+    }
+
+    private suspend fun enqueueOperation(type: PendingActionType, link: ShaarliLink) {
+        stateMutex.withLock {
+            val op = PendingLinkOperation(
+                opId = UUID.randomUUID().toString(),
+                type = type,
+                link = link
+            )
+            saveQueueToDisk(_pendingOperations.value + op)
+        }
+    }
+
+    /**
+     * Rejoue la file d'attente lorsque la connexion est disponible, puis rafraîchit le cache local
+     * depuis le serveur si demandé. N'écrase pas les éléments encore en attente.
+     */
+    suspend fun flushQueueAndRefresh(refreshRemote: Boolean = true): Result<List<ShaarliLink>> {
+        if (!checkCurrentConnectivity()) {
+            return Result.success(_cachedLinks.value)
+        }
+
+        return syncMutex.withLock {
+            _isSyncing.value = true
+            try {
+                val remaining = mutableListOf<PendingLinkOperation>()
+                val currentOps = _pendingOperations.value
+
+                for (op in currentOps) {
+                    val ok = when (op.type) {
+                        PendingActionType.ADD -> remoteAddLink(op.link).isSuccess
+                        PendingActionType.EDIT -> remoteEditLink(op.link).isSuccess
+                        PendingActionType.DELETE -> remoteDeleteLink(op.link).isSuccess
+                    }
+                    if (!ok) {
+                        remaining += op
+                    }
+                }
+
+                stateMutex.withLock {
+                    saveQueueToDisk(remaining)
+                }
+
+                if (refreshRemote && remaining.isEmpty()) {
+                    val fetched = remoteFetchAllLinks()
+                    if (fetched.isSuccess) {
+                        val serverLinks = fetched.getOrThrow()
+                        stateMutex.withLock {
+                            saveLinksToDisk(serverLinks)
+                        }
+                        ShaarliDiagLog.diag("OFFLINE_REFRESH_OK count=${serverLinks.size}")
+                        return@withLock Result.success(serverLinks)
+                    }
+                }
+
+                Result.success(_cachedLinks.value)
+            } finally {
+                _isSyncing.value = false
+            }
+        }
+    }
+
+    // --- Sérialisation JSON légère sans dépendance externe ---
+
+    private fun linkToJson(link: ShaarliLink): JSONObject = JSONObject().apply {
+        put("id", link.id)
+        put("url", link.url)
+        put("title", link.title)
+        put("description", link.description)
+        put("tags", JSONArray(link.tags))
+        put("isPrivate", link.isPrivate)
+        put("created", link.created)
+    }
+
+    private fun jsonToLink(obj: JSONObject): ShaarliLink {
+        val tagsArray = obj.optJSONArray("tags") ?: JSONArray()
+        val tags = buildList {
+            for (i in 0 until tagsArray.length()) {
+                val t = tagsArray.optString(i, "")
+                if (t.isNotBlank()) add(t)
+            }
+        }
+        return ShaarliLink(
+            id = obj.optInt("id", 0),
+            url = obj.optString("url", ""),
+            title = obj.optString("title", ""),
+            description = obj.optString("description", ""),
+            tags = tags,
+            isPrivate = obj.optBoolean("isPrivate", false),
+            created = obj.optString("created", "")
+        )
+    }
+
+    private fun serializeLinksJson(links: List<ShaarliLink>): String =
+        JSONArray().apply { links.forEach { put(linkToJson(it)) } }.toString()
+
+    private fun parseLinksJson(raw: String): List<ShaarliLink> {
+        val arr = JSONArray(raw)
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(jsonToLink(it)) }
+            }
+        }
+    }
+
+    private fun serializeQueueJson(queue: List<PendingLinkOperation>): String =
+        JSONArray().apply {
+            queue.forEach { op ->
+                put(
+                    JSONObject().apply {
+                        put("opId", op.opId)
+                        put("type", op.type.name)
+                        put("link", linkToJson(op.link))
+                        put("createdAtMs", op.createdAtMs)
+                    }
+                )
+            }
+        }.toString()
+
+    private fun parseQueueJson(raw: String): List<PendingLinkOperation> {
+        val arr = JSONArray(raw)
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val type = runCatching { PendingActionType.valueOf(obj.optString("type")) }.getOrNull() ?: continue
+                val linkObj = obj.optJSONObject("link") ?: continue
+                add(
+                    PendingLinkOperation(
+                        opId = obj.optString("opId", UUID.randomUUID().toString()),
+                        type = type,
+                        link = jsonToLink(linkObj),
+                        createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+    }
+}
