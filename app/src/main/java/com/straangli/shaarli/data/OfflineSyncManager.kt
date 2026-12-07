@@ -18,6 +18,8 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 enum class PendingActionType {
@@ -40,6 +42,23 @@ fun ShaarliLink.toNewShaarliLink(): NewShaarliLink = NewShaarliLink(
     tags = tags,
     isPrivate = isPrivate
 )
+
+private fun ensureTodayDateTag(
+    tags: List<String>,
+    date: LocalDate = LocalDate.now()
+): List<String> {
+    val dateTag = date.format(DateTimeFormatter.BASIC_ISO_DATE) // AAAAMMJJ
+    val normalized = tags
+        .flatMap { it.split(',', ' ') }
+        .map { it.trim().removePrefix("#") }
+        .filter { it.isNotEmpty() }
+
+    return if (normalized.any { it.equals(dateTag, ignoreCase = true) }) {
+        normalized
+    } else {
+        normalized + dateTag
+    }
+}
 
 class OfflineSyncManager(
     context: Context,
@@ -174,15 +193,17 @@ class OfflineSyncManager(
     }
 
     /**
-     * Crée ou note un lien en mode offline-first :
-     * - Met à jour immédiatement le cache local (sans erreur réseau).
-     * - Envoie au serveur si en ligne, sinon met en file d'attente pour rejeu automatique.
+- Crée ou note un lien en mode offline-first :
+- - Ajoute le tag de date du jour (AAAAMMJJ) sans doublon.
+- - Met à jour immédiatement le cache local (sans erreur réseau).
+- - Envoie au serveur si en ligne, sinon met en file d'attente pour rejeu automatique.
      */
     suspend fun createLinkOfflineFirst(draft: ShaarliLink): ShaarliLink {
-        val localLink = if (draft.id <= 0) {
-            draft.copy(id = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1)))
+        val taggedDraft = draft.copy(tags = ensureTodayDateTag(draft.tags))
+        val localLink = if (taggedDraft.id <= 0) {
+            taggedDraft.copy(id = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1)))
         } else {
-            draft
+            taggedDraft
         }
 
         stateMutex.withLock {
@@ -192,19 +213,21 @@ class OfflineSyncManager(
         if (checkCurrentConnectivity()) {
             val remoteResult = remoteAddLink(localLink)
             if (remoteResult.isSuccess) {
-                val synced = remoteResult.getOrThrow()
+                val synced = remoteResult.getOrThrow().copy(
+                    tags = ensureTodayDateTag(remoteResult.getOrThrow().tags)
+                )
                 stateMutex.withLock {
                     saveLinksToDisk(
                         _cachedLinks.value.map { if (it.id == localLink.id) synced else it }
                     )
                 }
-                ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${synced.id}")
+                ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${synced.id} tags=${synced.tags}")
                 return synced
             }
         }
 
         enqueueOperation(PendingActionType.ADD, localLink)
-        ShaarliDiagLog.diag("OFFLINE_ADD_QUEUED tempId=${localLink.id}")
+        ShaarliDiagLog.diag("OFFLINE_ADD_QUEUED tempId=${localLink.id} tags=${localLink.tags}")
         return localLink
     }
 
@@ -263,8 +286,8 @@ class OfflineSyncManager(
     }
 
     /**
-     * Rejoue la file d'attente lorsque la connexion est disponible, puis rafraîchit le cache local
-     * depuis le serveur si demandé. N'écrase pas les éléments encore en attente.
+- Rejoue la file d'attente lorsque la connexion est disponible, puis rafraîchit le cache local
+- depuis le serveur si demandé. N'écrase pas les éléments encore en attente.
      */
     suspend fun flushQueueAndRefresh(refreshRemote: Boolean = true): Result<List<ShaarliLink>> {
         if (!checkCurrentConnectivity()) {
