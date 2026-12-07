@@ -56,6 +56,7 @@ object ShaarliJwtSigner {
 
 internal object ShaarliJwtGate {
     private const val MAX_FUTURE_SKEW_SECONDS = 0L
+    private const val RETRY_401_DELAY_MS = 1_600L
     private val requestMutex = Mutex()
     private val jwtMutex = Mutex()
     private var lastIssuedEpochSeconds: Long = 0L
@@ -99,7 +100,7 @@ internal object ShaarliJwtGate {
         }
 
         if (firstCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
-            delay(1_100L)
+            delay(RETRY_401_DELAY_MS)
             val retryToken = nextToken(apiSecret)
             val (retryCode, retryBody) = sendOnce(retryToken)
             if (retryCode in 200..299) {
