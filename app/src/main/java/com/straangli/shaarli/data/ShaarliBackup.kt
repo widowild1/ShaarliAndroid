@@ -1,11 +1,12 @@
 package com.straangli.shaarli.data
 
-import org.json.JSONArray
-import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import kotlin.text.RegexOption
+import org.json.JSONArray
+import org.json.JSONObject
 
 object ShaarliBackup {
 
@@ -64,7 +65,7 @@ object ShaarliBackup {
         )
         val hrefRegex = Regex("""\bHREF\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
         val tagsRegex = Regex("""\bTAGS\s*=\s*(?:"([^"]*)"|'([^']*)')""", RegexOption.IGNORE_CASE)
-        val privateRegex = Regex("""\bPRIVATE\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", Regex.IGNORE_CASE)
+        val privateRegex = Regex("""\bPRIVATE\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", RegexOption.IGNORE_CASE)
         val ddRegex = Regex("""^\s*<DD\b[^>]*>(.*)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
         val imported = mutableListOf<NewShaarliLink>()
