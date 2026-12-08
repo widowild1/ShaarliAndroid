@@ -22,8 +22,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.R
 import com.straangli.shaarli.ShaarliDiagLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -678,7 +680,7 @@ fun EntryThumbnail(
     if (loaded != null) {
         Image(
             bitmap = loaded,
-            contentDescription = "Aperçu de l'entrée",
+            contentDescription = stringResource(R.string.thumbnail_preview_cd),
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .fillMaxWidth()
