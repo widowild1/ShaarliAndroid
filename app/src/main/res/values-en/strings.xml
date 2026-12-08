@@ -185,4 +185,22 @@
     <string name="backup_export_html">Export HTML</string>
     <string name="backup_import_json">Import JSON</string>
     <string name="backup_import_html">Import HTML</string>
+    <!-- DescriptionNoteComposer -->
+    <string name="composer_url_not_configured">URL not configured</string>
+    <string name="composer_instance_note_header">Instance note and link (%1$s)</string>
+    <string name="composer_note_text_label">Note text</string>
+    <string name="composer_target_ref_label">Optional link ID or path (e.g. 4049 or ?do=tags)</string>
+    <string name="composer_insert_note">Insert note</string>
+    <string name="composer_complete_url">Fill URL</string>
+    <string name="composer_replace_url">Replace URL</string>
+    <!-- MainScreen -->
+    <string name="main_action_backup">Backup</string>
+    <string name="main_fab_add">+</string>
+    <string name="main_dialog_new_link_or_note">New link or note</string>
+    <!-- ShaarliOverflowMenu -->
+    <string name="menu_sync_thumbnails">Sync thumbnails</string>
+    <string name="menu_activity_instance">Activity &amp; instance</string>
+    <string name="menu_ai_summary_api">AI Summary (API)</string>
+    <string name="menu_debug_logs">Debug logs</string>
+
 </resources>
