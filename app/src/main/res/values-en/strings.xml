@@ -118,4 +118,94 @@
     <string name="backup_export_button">Export backup</string>
     <string name="backup_import_button">Import backup</string>
     <string name="backup_clear_status">Clear status</string>
+    <!-- Activity & Instance -->
+<string name="activity_screen_title">Activity &amp; Instance</string>
+<string name="activity_default_instance_title">Shaarli Instance</string>
+<string name="activity_version_unknown">unknown</string>
+<string name="activity_version_label">Version: %1$s</string>
+<string name="activity_public_links_label">Public links: %1$d</string>
+<string name="activity_private_links_label">Private links: %1$d</string>
+<string name="activity_timezone_label">Time zone: %1$s</string>
+<string name="activity_actions_journal_title">Actions log</string>
+<string name="activity_no_recent_actions">No recent actions.</string>
+<string name="activity_default_action_type">Action</string>
+
+<!-- AI Summary Config -->
+<string name="ai_config_dialog_title">AI Summary Configuration</string>
+<string name="ai_config_provider_label">Provider or local LLM (engine examples):</string>
+<string name="ai_config_preset_example">Engine example (%1$s): \%2$s</string>
+<string name="ai_config_endpoint_label">AI API URL *</string>
+<string name="ai_config_api_key_label">API Key (optional for local LLM)</string>
+<string name="ai_config_hide_key_cd">Hide API key</string>
+<string name="ai_config_show_key_cd">Show API key</string>
+<string name="ai_config_model_label">Model *</string>
+<string name="ai_config_model_placeholder_example">E.g.: %1$s</string>
+<string name="ai_config_model_placeholder_default">E.g.: mistral-large-latest / gpt-5.4 / gemini-3.8-flash / qwen3</string>
+<string name="ai_config_test_button">Test AI connection</string>
+<string name="ai_config_testing">Testing...</string>
+<string name="ai_config_test_success">Test succeeded</string>
+<string name="ai_config_saved">AI configuration saved.</string>
+
+<!-- Create Link Screen -->
+<string name="create_link_url_optional_label">URL (optional if description is entered)</string>
+<string name="create_link_title_optional_label">Title (optional)</string>
+<string name="create_link_description_label">Description / Note</string>
+<string name="create_link_tags_label">Tags (separated by comma or space)</string>
+<string name="create_link_private_label">Private</string>
+
+<!-- Entry Thumbnail -->
+<string name="thumbnail_preview_cd">Entry preview</string>
+
+<!-- Links Screen & Preview -->
+<string name="links_syncing_thumbnails_subtitle">%1$s • Thumbnails \%2$s</string>
+<string name="links_manage_tags_cd">Manage tags</string>
+<string name="links_search_placeholder_short">Search a link...</string>
+<string name="links_clear_cd">Clear</string>
+<string name="links_filter_tag_placeholder">Filter by tag...</string>
+<string name="links_clear_tag_cd">Clear tag</string>
+<string name="links_remove_tag_cd">Remove tag %1$s</string>
+<string name="links_reset_filters">Reset filters</string>
+<string name="links_empty_found">No links found.</string>
+<string name="links_url_copied">URL copied to clipboard.</string>
+<string name="links_visibility_private">Private</string>
+<string name="links_visibility_public">Public</string>
+<string name="links_open_browser_cd">Open in browser</string>
+<string name="links_page_of">Page %1$d / %2$d (\%3$d)</string>
+<string name="links_page_number">Page %1$d</string>
+<string name="links_refreshing_thumbnail">Refreshing thumbnail...</string>
+<string name="links_refresh_thumbnail">Refresh thumbnail</string>
+<string name="links_created_prefix">• %1$s</string>
+<string name="links_no_description">No description / note.</string>
+<string name="links_summarizing_ai">Generating AI summary...</string>
+<string name="links_ai_summary_title">AI Summary</string>
+<string name="links_copy">Copy</string>
+<string name="links_ai_summary_copied">AI summary copied to clipboard.</string>
+<string name="links_prepend_summary">Prepend</string>
+<string name="links_copy_url">Copy URL</string>
+
+<!-- Settings Dialog -->
+<string name="settings_dialog_title">Shaarli Configuration</string>
+<string name="settings_instance_url_label">Instance URL</string>
+<string name="settings_instance_url_placeholder">https://shaarli.example.org</string>
+<string name="settings_api_secret_label">API Secret Key</string>
+<string name="settings_toggle_secret_cd">Show or hide API key</string>
+
+<!-- ShaarliApp -->
+<string name="app_share_link_chooser">Share link</string>
+<string name="app_backup_title">Export / Import</string>
+<string name="app_link_added_online">Link added to Shaarli.</string>
+<string name="app_link_saved_offline">Saved offline (auto-sync when back online).</string>
+<string name="app_link_updated_online">Entry updated.</string>
+<string name="app_link_updated_offline">Edit saved offline.</string>
+<string name="app_delete_entry_title">Delete entry</string>
+<string name="app_delete_entry_confirm">Delete \"%1$s\" from Shaarli?</string>
+<string name="app_link_deleted_online">Entry deleted.</string>
+<string name="app_link_deleted_offline">Deletion saved offline.</string>
+
+<!-- Backup Section -->
+<string name="backup_export_json">Export JSON</string>
+<string name="backup_export_html">Export HTML</string>
+<string name="backup_import_json">Import JSON</string>
+<string name="backup_import_html">Import HTML</string>
+
 </resources>
