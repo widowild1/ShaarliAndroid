@@ -9,6 +9,18 @@ import java.time.ZoneOffset
 
 object ShaarliBackup {
 
+    fun deduplicateLinks(links: List<ShaarliLink>): List<ShaarliLink> {
+        val seenKeys = HashSet<String>(links.size)
+        return links.filter { link ->
+            val key = when {
+                link.url.isNotBlank() -> "url:${link.url.trim().lowercase()}"
+                link.id != 0 -> "id:${link.id}"
+                else -> "title:${link.title.trim().lowercase()}|desc:${link.description.trim().lowercase()}"
+            }
+            seenKeys.add(key)
+        }
+    }
+
     fun exportToNetscapeHtml(links: List<ShaarliLink>): String = buildString {
         appendLine("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
         appendLine("<!-- This is an automatically generated file.")
