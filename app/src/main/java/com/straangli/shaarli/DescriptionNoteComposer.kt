@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
 object InstanceNoteBuilder {
@@ -99,11 +100,15 @@ fun DescriptionNoteComposer(
         )
     }
 
+    val instanceLabel = normalizedInstance.ifBlank {
+        stringResource(R.string.composer_url_not_configured)
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         OutlinedTextField(
             value = description,
             onValueChange = onDescriptionChange,
-            label = { Text("Description") },
+            label = { Text(stringResource(R.string.field_description_label)) },
             minLines = 3,
             maxLines = 6,
             modifier = Modifier.fillMaxWidth()
@@ -112,7 +117,7 @@ fun DescriptionNoteComposer(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Note et lien d'instance (${normalizedInstance.ifBlank { "URL non configurée" }})",
+            text = stringResource(R.string.composer_instance_note_header, instanceLabel),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -122,7 +127,7 @@ fun DescriptionNoteComposer(
         OutlinedTextField(
             value = noteDraft,
             onValueChange = { noteDraft = it },
-            label = { Text("Texte de la note") },
+            label = { Text(stringResource(R.string.composer_note_text_label)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -132,7 +137,7 @@ fun DescriptionNoteComposer(
         OutlinedTextField(
             value = targetRef,
             onValueChange = { targetRef = it },
-            label = { Text("ID lien ou chemin optionnel (ex: 4049 ou ?do=tags)") },
+            label = { Text(stringResource(R.string.composer_target_ref_label)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -153,7 +158,7 @@ fun DescriptionNoteComposer(
                 },
                 modifier = Modifier.weight(1f)
             ) {
-                Text("Insérer la note")
+                Text(stringResource(R.string.composer_insert_note))
             }
 
             if (onUrlChange != null) {
@@ -166,7 +171,7 @@ fun DescriptionNoteComposer(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Compléter URL")
+                    Text(stringResource(R.string.composer_complete_url))
                 }
 
                 OutlinedButton(
@@ -176,7 +181,7 @@ fun DescriptionNoteComposer(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Remplacer URL")
+                    Text(stringResource(R.string.composer_replace_url))
                 }
             }
         }
