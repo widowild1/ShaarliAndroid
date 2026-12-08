@@ -220,6 +220,9 @@ fun ShaarliApp(
     val syncedOfflineLinks by offlineSyncManager.cachedLinks.collectAsState()
     val pendingOperations by offlineSyncManager.pendingOperations.collectAsState()
     val isSyncingQueue by offlineSyncManager.isSyncing.collectAsState()
+    val pendingLinkIds = remember(pendingOperations) {
+        pendingOperations.map { it.link.id }.toSet()
+    }
 
     DisposableEffect(offlineSyncManager) {
         onDispose {
@@ -508,6 +511,7 @@ fun ShaarliApp(
                 snackbarHostState = snackbarHostState,
                 bearerToken = cleanSecret.takeIf { it.isNotBlank() },
                 pendingOperationsCount = pendingOperations.size,
+                pendingLinkIds = pendingLinkIds,
                 isSyncingQueue = isSyncingQueue,
                 onFlushQueue = {
                     offlineSyncManager.flushQueueAndRefresh(refreshRemote = true)
@@ -718,7 +722,8 @@ fun ShaarliApp(
                     isCreatingLink = true
                     addLinkError = null
                     val linkWithInstance = newEditableLink.copy(
-                        instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(cleanBaseUrl)
+                        instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(cleanBaseUrl),
+                        isPrivate = newEditableLink.isPrivate || config.defaultPrivateLinks
                     )
                     val draftDomain = linkWithInstance.toDomainLink(
                         originalId = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1))
