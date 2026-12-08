@@ -37,9 +37,17 @@ import com.straangli.shaarli.data.OfflineSyncManager
 import com.straangli.shaarli.data.ShaarliApiClient
 import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.data.ShaarliLink
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 private fun ShaarliLink.toEditableLink(instanceUrl: String = ""): EditableLink = EditableLink(
     id = id.toLong(),
@@ -102,6 +110,39 @@ private fun filterCachedLinks(
     }
 }
 
+private suspend fun checkAutotagDatePluginEnabled(
+    baseUrl: String,
+    apiSecret: String
+): Boolean? = withContext(Dispatchers.IO) {
+    if (baseUrl.isBlank() || apiSecret.isBlank()) return@withContext null
+    runCatching {
+        val normalizedBase = baseUrl.trim().trimEnd('/')
+        val conn = (URL("$normalizedBase/api/v1/info").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8_000
+            readTimeout = 8_000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Authorization", "Bearer $apiSecret")
+        }
+        val body = try {
+            val code = conn.responseCode
+            if (code !in 200..299) return@withContext null
+            conn.inputStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        } finally {
+            conn.disconnect()
+        }
+        val root = JSONObject(body)
+        val settings = root.optJSONObject("settings") ?: return@withContext null
+        val plugins = settings.optJSONArray("enabled_plugins") ?: return@withContext false
+        for (i in 0 until plugins.length()) {
+            if (plugins.optString(i).equals("autotag_date", ignoreCase = true)) {
+                return@withContext true
+            }
+        }
+        false
+    }.getOrNull()
+}
+
 @Composable
 fun ShaarliApp(
     configRepository: ConfigRepository,
@@ -122,6 +163,7 @@ fun ShaarliApp(
     var config by remember { mutableStateOf(configRepository.loadConfig()) }
     var links by remember { mutableStateOf(initialCachedLinks.take(20)) }
     var availableTags by remember { mutableStateOf(initialCachedTags) }
+    var autotagDateEnabled by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedVisibility by remember { mutableStateOf(LinkVisibility.ALL) }
     var selectedTags by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -163,6 +205,13 @@ fun ShaarliApp(
 
     val cleanBaseUrl = config.baseUrl.trim().trimEnd('/')
     val cleanSecret = config.apiSecret.trim()
+
+    val todayTag = remember {
+        SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+    }
+    val pluginAlreadyHandlesDate = remember(autotagDateEnabled, availableTags, todayTag) {
+        autotagDateEnabled || availableTags.any { it.name.trim().removePrefix("#") == todayTag }
+    }
 
     val restApi = remember(cleanBaseUrl, cleanSecret) {
         ShaarliRestApiV1(
@@ -251,6 +300,16 @@ fun ShaarliApp(
         EntryThumbnailResolver.configureDiskCache(context)
         EntryThumbnailResolver.configureBearerTokenProvider {
             cleanSecret.takeIf { it.isNotBlank() }
+        }
+    }
+
+    LaunchedEffect(cleanBaseUrl, cleanSecret) {
+        if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
+            checkAutotagDatePluginEnabled(cleanBaseUrl, cleanSecret)?.let { enabled ->
+                autotagDateEnabled = enabled
+            }
+        } else {
+            autotagDateEnabled = false
         }
     }
 
@@ -727,6 +786,7 @@ fun ShaarliApp(
             initialTitle = draftTitle,
             defaultPrivate = config.defaultPrivateLinks,
             availableTags = availableTags,
+            pluginAlreadyHandlesDate = pluginAlreadyHandlesDate,
             isSubmitting = isCreatingLink,
             errorMessage = addLinkError,
             onDismiss = {
@@ -769,6 +829,7 @@ fun ShaarliApp(
             updater = linkUpdater,
             instanceUrl = cleanBaseUrl,
             availableTags = availableTags,
+            pluginAlreadyHandlesDate = pluginAlreadyHandlesDate,
             onDismiss = { editingLink = null },
             onSaved = { savedLink ->
                 val existingMatch = links.firstOrNull { it.id.toLong() == savedLink.id }
