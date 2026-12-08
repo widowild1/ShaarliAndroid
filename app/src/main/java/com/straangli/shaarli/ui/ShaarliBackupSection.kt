@@ -20,7 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.R
 import com.straangli.shaarli.data.ShaarliConfig
 
 @Composable
@@ -85,7 +87,7 @@ fun ShaarliBackupSection(
                     }
                 }
             ) {
-                Text("Exporter JSON")
+                Text(stringResource(R.string.backup_export_json))
             }
 
             OutlinedButton(
@@ -97,7 +99,7 @@ fun ShaarliBackupSection(
                     }
                 }
             ) {
-                Text("Exporter HTML")
+                Text(stringResource(R.string.backup_export_html))
             }
         }
 
@@ -108,7 +110,7 @@ fun ShaarliBackupSection(
                     openJsonLauncher.launch(arrayOf("application/json", "text/plain", "text/*"))
                 }
             ) {
-                Text("Importer JSON")
+                Text(stringResource(R.string.backup_import_json))
             }
 
             OutlinedButton(
@@ -117,7 +119,7 @@ fun ShaarliBackupSection(
                     openHtmlLauncher.launch(arrayOf("text/html", "application/xhtml+xml", "text/plain", "text/*"))
                 }
             ) {
-                Text("Importer HTML")
+                Text(stringResource(R.string.backup_import_html))
             }
         }
 
