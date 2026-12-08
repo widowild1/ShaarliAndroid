@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +32,17 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.data.ShaarliConfig
 
+private data class LanguageOption(
+    val tag: String,
+    val label: String
+)
+
+private val LANGUAGE_OPTIONS = listOf(
+    LanguageOption(tag = ShaarliConfig.DEFAULT_APP_LANGUAGE, label = "Système"),
+    LanguageOption(tag = "fr", label = "Français"),
+    LanguageOption(tag = "en", label = "English")
+)
+
 @Composable
 fun SettingsDialog(
     currentConfig: ShaarliConfig,
@@ -41,6 +53,9 @@ fun SettingsDialog(
     var apiSecret by remember(currentConfig) { mutableStateOf(currentConfig.apiSecret) }
     var defaultPrivateLinks by remember(currentConfig) {
         mutableStateOf<Boolean>(currentConfig.defaultPrivateLinks)
+    }
+    var appLanguage by remember(currentConfig) {
+        mutableStateOf(currentConfig.appLanguage.ifBlank { ShaarliConfig.DEFAULT_APP_LANGUAGE })
     }
     var showSecret by remember { mutableStateOf(false) }
 
@@ -85,6 +100,27 @@ fun SettingsDialog(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Langue de l'application",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        LANGUAGE_OPTIONS.forEach { option ->
+                            FilterChip(
+                                selected = appLanguage.equals(option.tag, ignoreCase = true),
+                                onClick = { appLanguage = option.tag },
+                                label = { Text(option.label) }
+                            )
+                        }
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -111,7 +147,8 @@ fun SettingsDialog(
                         currentConfig.copy(
                             baseUrl = baseUrl.trim(),
                             apiSecret = apiSecret.trim(),
-                            defaultPrivateLinks = defaultPrivateLinks
+                            defaultPrivateLinks = defaultPrivateLinks,
+                            appLanguage = appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
                         )
                     )
                 }
