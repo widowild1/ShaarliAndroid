@@ -41,11 +41,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.R
 import kotlinx.coroutines.launch
 
 private enum class AiProviderPreset(
@@ -109,8 +111,9 @@ fun AiSummaryConfigDialog(
     var testResultMessage by remember { mutableStateOf<String?>(null) }
     var testErrorMessage by remember { mutableStateOf<String?>(null) }
 
-    val modelPlaceholder = activePreset?.let { "Ex. : ${it.modelExample}" }
-        ?: "Ex. : mistral-large-latest / gpt-5.4 / gemini-3.8-flash / qwen3"
+    val modelPlaceholder = activePreset?.let {
+        context.getString(R.string.ai_config_model_placeholder_example, it.modelExample)
+    } ?: stringResource(R.string.ai_config_model_placeholder_default)
 
     fun validateFields(): AiSummaryConfig? {
         val cleanEndpoint = endpointUrl.trim()
@@ -133,7 +136,7 @@ fun AiSummaryConfigDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isTesting) onDismiss() },
-        title = { Text("Configuration Résumé IA") },
+        title = { Text(stringResource(R.string.ai_config_dialog_title)) },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -142,7 +145,7 @@ fun AiSummaryConfigDialog(
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    text = "Fournisseur ou LLM local (exemples de moteurs) :",
+                    text = stringResource(R.string.ai_config_provider_label),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -168,7 +171,7 @@ fun AiSummaryConfigDialog(
 
                 activePreset?.let { preset ->
                     Text(
-                        text = "Exemple de moteur (${preset.label}) : ${preset.modelExample}",
+                        text = context.getString(R.string.ai_config_preset_example, preset.label, preset.modelExample),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -182,7 +185,7 @@ fun AiSummaryConfigDialog(
                         testResultMessage = null
                         testErrorMessage = null
                     },
-                    label = { Text("URL de l'API IA *") },
+                    label = { Text(stringResource(R.string.ai_config_endpoint_label)) },
                     placeholder = { Text(activePreset?.endpointUrl ?: "http://localhost:11434/v1/chat/completions") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -196,7 +199,7 @@ fun AiSummaryConfigDialog(
                         testResultMessage = null
                         testErrorMessage = null
                     },
-                    label = { Text("Clé API (optionnelle pour LLM local)") },
+                    label = { Text(stringResource(R.string.ai_config_api_key_label)) },
                     singleLine = true,
                     visualTransformation = if (showApiKey) {
                         VisualTransformation.None
@@ -212,9 +215,9 @@ fun AiSummaryConfigDialog(
                                     Icons.Filled.Visibility
                                 },
                                 contentDescription = if (showApiKey) {
-                                    "Masquer la clé API"
+                                    stringResource(R.string.ai_config_hide_key_cd)
                                 } else {
-                                    "Afficher la clé API"
+                                    stringResource(R.string.ai_config_show_key_cd)
                                 }
                             )
                         }
@@ -230,7 +233,7 @@ fun AiSummaryConfigDialog(
                         testResultMessage = null
                         testErrorMessage = null
                     },
-                    label = { Text("Modèle *") },
+                    label = { Text(stringResource(R.string.ai_config_model_label)) },
                     placeholder = { Text(modelPlaceholder) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -273,7 +276,7 @@ fun AiSummaryConfigDialog(
                             strokeWidth = 2.dp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Test en cours...")
+                        Text(stringResource(R.string.ai_config_testing))
                     } else {
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
@@ -281,7 +284,7 @@ fun AiSummaryConfigDialog(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Tester la connexion IA")
+                        Text(stringResource(R.string.ai_config_test_button))
                     }
                 }
 
@@ -342,7 +345,7 @@ fun AiSummaryConfigDialog(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "Test réussi",
+                                    text = stringResource(R.string.ai_config_test_success),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -366,7 +369,7 @@ fun AiSummaryConfigDialog(
                     onDismiss()
                 }
             ) {
-                Text("Enregistrer")
+                Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
@@ -374,7 +377,7 @@ fun AiSummaryConfigDialog(
                 enabled = !isTesting,
                 onClick = onDismiss
             ) {
-                Text("Annuler")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
