@@ -1,21 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="dialog_new_link_title">New link</string>
-    <string name="dialog_edit_link_title">Edit link</string>
-    <string name="field_url_label">URL *</string>
-    <string name="field_title_label">Title</string>
-    <string name="field_add_tag_label">Add a tag</string>
-    <string name="field_private_link">Private link</string>
+    <string name="app_name">Shaarli</string>
+
+    <!-- Common actions -->
     <string name="action_save">Save</string>
     <string name="action_saving">Saving...</string>
     <string name="action_cancel">Cancel</string>
-    <string name="action_fetch_description">Fetch description</string>
-    <string name="action_fetching_description">Fetching description...</string>
-    <string name="error_no_description_found">No description found on the page.</string>
-    <string name="settings_language_label">Language</string>
-    <string name="language_system">System</string>
-    <string name="language_fr">Français</string>
-    <string name="language_en">English</string>
+    <string name="action_close">Close</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="action_back">Back</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_deleting">Deleting...</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_share">Share</string>
+    <string name="action_add">Add</string>
+
+    <!-- Settings & language -->
     <string name="settings_dialog_title">Shaarli Configuration</string>
     <string name="settings_instance_url_label">Instance URL</string>
     <string name="settings_instance_url_placeholder">https://shaarli.example.org</string>
@@ -26,8 +26,8 @@
     <string name="language_fr">Français</string>
     <string name="language_en">English</string>
     <string name="settings_default_private_links">Private links by default</string>
-    <string name="action_save">Save</string>
-    <string name="action_cancel">Cancel</string>
+
+    <!-- Add / edit link dialogs -->
     <string name="dialog_new_link_title">New link</string>
     <string name="dialog_edit_link_title">Edit link</string>
     <string name="field_url_label">URL *</string>
@@ -39,47 +39,83 @@
     <string name="field_private_link">Private link</string>
     <string name="action_fetch_description">Fetch description</string>
     <string name="action_fetching_description">Fetching description...</string>
-    <string name="action_save">Save</string>
-    <string name="action_saving">Saving...</string>
-    <string name="action_cancel">Cancel</string>
     <string name="error_url_required">URL is required.</string>
     <string name="error_no_description_found">No description found on the page.</string>
     <string name="error_fetch_metadata">Unable to fetch page metadata.</string>
     <string name="error_update_link">Error while updating link.</string>
+
+    <!-- Links screen -->
     <string name="links_app_title">Shaarli</string>
-<string name="links_search_label">Search</string>
-<string name="links_search_placeholder">Title, URL, description, tag...</string>
-<string name="links_clear_search_cd">Clear search</string>
-<string name="links_filter_all">All</string>
-<string name="links_filter_public">Public</string>
-<string name="links_filter_private">Private</string>
-<string name="links_filter_tag_label">Filter by tag</string>
-<string name="links_add_tag_filter_cd">Add tag filter</string>
-<string name="links_remove_tag_filter_cd">Remove filter %1$s</string>
-<string name="links_clear_filters">Reset</string>
-<string name="links_pending_sync_banner">Changes waiting for sync (%1$d)</string>
-<string name="links_sync_now">Sync now</string>
-<string name="links_syncing">Syncing...</string>
-<string name="links_badge_private">Private</string>
-<string name="links_badge_pending_sync">Pending</string>
-<string name="links_empty_state">No links to display.</string>
-<string name="links_refresh_cd">Refresh</string>
-<string name="links_add_cd">Add link</string>
-<string name="links_overflow_cd">More options</string>
-<string name="links_menu_tags">Tags</string>
-<string name="links_menu_activity">Activity / Logs</string>
-<string name="links_menu_backup">Export / Import</string>
-<string name="links_menu_ai_summary">AI Summary</string>
-<string name="links_menu_settings">Settings</string>
-<string name="links_menu_about">About</string>
-<string name="links_action_edit">Edit</string>
-<string name="links_action_share">Share</string>
-<string name="links_action_delete">Delete</string>
-<string name="links_action_open_browser">Open</string>
-<string name="links_page_previous">Previous</string>
-<string name="links_page_next">Next</string>
-<string name="links_page_info">%1$d - %2$d</string>
-<string name="links_page_info_total">%1$d - %2$d of %3$d</string>
-<string name="links_preview_title">Link preview</string>
-<string name="links_close">Close</string>
+    <string name="links_search_label">Search</string>
+    <string name="links_search_placeholder">Title, URL, description, tag...</string>
+    <string name="links_clear_search_cd">Clear search</string>
+    <string name="links_filter_all">All</string>
+    <string name="links_filter_public">Public</string>
+    <string name="links_filter_private">Private</string>
+    <string name="links_filter_tag_label">Filter by tag</string>
+    <string name="links_add_tag_filter_cd">Add tag filter</string>
+    <string name="links_remove_tag_filter_cd">Remove filter %1$s</string>
+    <string name="links_clear_filters">Reset</string>
+    <string name="links_pending_sync_banner">Changes waiting for sync (%1$d)</string>
+    <string name="links_sync_now">Sync now</string>
+    <string name="links_syncing">Syncing...</string>
+    <string name="links_badge_private">Private</string>
+    <string name="links_badge_pending_sync">Pending</string>
+    <string name="links_empty_state">No links to display.</string>
+    <string name="links_refresh_cd">Refresh</string>
+    <string name="links_add_cd">Add link</string>
+    <string name="links_overflow_cd">More options</string>
+    <string name="links_menu_tags">Tags</string>
+    <string name="links_menu_activity">Activity / Logs</string>
+    <string name="links_menu_backup">Export / Import</string>
+    <string name="links_menu_ai_summary">AI Summary</string>
+    <string name="links_menu_settings">Settings</string>
+    <string name="links_menu_about">About</string>
+    <string name="links_action_edit">Edit</string>
+    <string name="links_action_share">Share</string>
+    <string name="links_action_delete">Delete</string>
+    <string name="links_action_open_browser">Open</string>
+    <string name="links_page_previous">Previous</string>
+    <string name="links_page_next">Next</string>
+    <string name="links_page_info">%1$d - %2$d</string>
+    <string name="links_page_info_total">%1$d - %2$d of %3$d</string>
+    <string name="links_preview_title">Link preview</string>
+    <string name="links_close">Close</string>
+
+    <!-- About -->
+    <string name="about_dialog_title">About ShaarliAndroid</string>
+    <string name="about_instance_label">Instance: %1$s</string>
+    <string name="about_version_loading">Shaarli version: loading...</string>
+    <string name="about_version_value">Shaarli version: %1$s</string>
+    <string name="about_version_unavailable">Shaarli version: unavailable</string>
+
+    <!-- Tags -->
+    <string name="tags_screen_title">Tags</string>
+    <string name="tags_empty_state">No tags found.</string>
+    <string name="tags_rename_title">Rename tag</string>
+    <string name="tags_new_name_label">New name</string>
+    <string name="tags_delete_title">Delete tag</string>
+    <string name="tags_delete_confirm">Delete tag \"%1$s\"?</string>
+    <string name="tags_filter_links">View links</string>
+
+    <!-- Activity / Logs -->
+    <string name="activity_screen_title">Activity and diagnostics</string>
+    <string name="activity_empty_state">No activity entries available.</string>
+
+    <!-- Create link screen -->
+    <string name="create_link_screen_title">New link</string>
+    <string name="create_link_submit">Save link</string>
+
+    <!-- AI configuration -->
+    <string name="ai_config_dialog_title">AI Summary Configuration</string>
+    <string name="ai_config_endpoint_label">API / endpoint URL</string>
+    <string name="ai_config_model_label">Model</string>
+    <string name="ai_config_api_key_label">API Key</string>
+    <string name="ai_config_saved">AI configuration saved.</string>
+
+    <!-- Export / Import -->
+    <string name="backup_section_title">Backup and restore</string>
+    <string name="backup_export_button">Export backup</string>
+    <string name="backup_import_button">Import backup</string>
+    <string name="backup_clear_status">Clear status</string>
 </resources>
