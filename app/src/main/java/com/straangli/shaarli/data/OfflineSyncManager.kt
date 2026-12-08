@@ -62,6 +62,12 @@ class OfflineSyncManager(
     private val _pendingOperations = MutableStateFlow<List<PendingLinkOperation>>(emptyList())
     val pendingOperations: StateFlow<List<PendingLinkOperation>> = _pendingOperations.asStateFlow()
 
+    private val _pendingLinkIds = MutableStateFlow<Set<Int>>(emptySet())
+    val pendingLinkIds: StateFlow<Set<Int>> = _pendingLinkIds.asStateFlow()
+
+    private val _pendingLinkUrls = MutableStateFlow<Set<String>>(emptySet())
+    val pendingLinkUrls: StateFlow<Set<String>> = _pendingLinkUrls.asStateFlow()
+
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
@@ -148,6 +154,15 @@ class OfflineSyncManager(
         networkCallback = null
     }
 
+    private fun refreshPendingIndices(queue: List<PendingLinkOperation>) {
+        _pendingLinkIds.value = queue.mapNotNull { op ->
+            op.link.id.takeIf { it != 0 }
+        }.toSet()
+        _pendingLinkUrls.value = queue.mapNotNull { op ->
+            op.link.url.trim().takeIf { it.isNotEmpty() }
+        }.toSet()
+    }
+
     private fun loadFromDisk() {
         val loadedLinks = if (linksCacheFile.exists()) {
             runCatching { parseLinksJson(linksCacheFile.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
@@ -161,6 +176,7 @@ class OfflineSyncManager(
         }
         _cachedLinks.value = loadedLinks
         _pendingOperations.value = loadedQueue
+        refreshPendingIndices(loadedQueue)
     }
 
     private fun saveLinksToDisk(links: List<ShaarliLink>) {
@@ -170,6 +186,7 @@ class OfflineSyncManager(
 
     private fun saveQueueToDisk(queue: List<PendingLinkOperation>) {
         _pendingOperations.value = queue
+        refreshPendingIndices(queue)
         runCatching { queueFile.writeText(serializeQueueJson(queue), Charsets.UTF_8) }
     }
 
@@ -253,12 +270,24 @@ class OfflineSyncManager(
 
     private suspend fun enqueueOperation(type: PendingActionType, link: ShaarliLink) {
         stateMutex.withLock {
+            val filteredQueue = when (type) {
+                PendingActionType.EDIT -> _pendingOperations.value.filterNot { existing ->
+                    existing.type == PendingActionType.EDIT &&
+                        ((existing.link.id != 0 && existing.link.id == link.id) ||
+                            (existing.link.url.isNotBlank() && existing.link.url == link.url))
+                }
+                PendingActionType.DELETE -> _pendingOperations.value.filterNot { existing ->
+                    (existing.link.id != 0 && existing.link.id == link.id) ||
+                        (existing.link.url.isNotBlank() && existing.link.url == link.url)
+                }
+                PendingActionType.ADD -> _pendingOperations.value
+            }
             val op = PendingLinkOperation(
                 opId = UUID.randomUUID().toString(),
                 type = type,
                 link = link
             )
-            saveQueueToDisk(_pendingOperations.value + op)
+            saveQueueToDisk(filteredQueue + op)
         }
     }
 
@@ -278,13 +307,54 @@ class OfflineSyncManager(
                 val currentOps = _pendingOperations.value
 
                 for (op in currentOps) {
-                    val ok = when (op.type) {
-                        PendingActionType.ADD -> remoteAddLink(op.link).isSuccess
-                        PendingActionType.EDIT -> remoteEditLink(op.link).isSuccess
-                        PendingActionType.DELETE -> remoteDeleteLink(op.link).isSuccess
-                    }
-                    if (!ok) {
-                        remaining += op
+                    when (op.type) {
+                        PendingActionType.ADD -> {
+                            val res = remoteAddLink(op.link)
+                            if (res.isSuccess) {
+                                val synced = res.getOrThrow()
+                                stateMutex.withLock {
+                                    saveLinksToDisk(
+                                        _cachedLinks.value.map {
+                                            if (it.id == op.link.id || (op.link.url.isNotBlank() && it.url == op.link.url)) {
+                                                synced
+                                            } else {
+                                                it
+                                            }
+                                        }
+                                    )
+                                }
+                                ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${synced.id}")
+                            } else {
+                                remaining += op
+                            }
+                        }
+                        PendingActionType.EDIT -> {
+                            val res = remoteEditLink(op.link)
+                            if (res.isSuccess) {
+                                val synced = res.getOrThrow()
+                                stateMutex.withLock {
+                                    saveLinksToDisk(
+                                        _cachedLinks.value.map {
+                                            if (it.id == op.link.id || (synced.url.isNotBlank() && it.url == synced.url)) {
+                                                synced
+                                            } else {
+                                                it
+                                            }
+                                        }
+                                    )
+                                }
+                                ShaarliDiagLog.diag("OFFLINE_EDIT_SYNCED id=${synced.id}")
+                            } else {
+                                remaining += op
+                            }
+                        }
+                        PendingActionType.DELETE -> {
+                            if (remoteDeleteLink(op.link).isSuccess) {
+                                ShaarliDiagLog.diag("OFFLINE_DEL_SYNCED id=${op.link.id}")
+                            } else {
+                                remaining += op
+                            }
+                        }
                     }
                 }
 
