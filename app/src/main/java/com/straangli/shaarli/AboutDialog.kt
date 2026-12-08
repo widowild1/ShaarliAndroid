@@ -2,7 +2,12 @@ package com.straangli.shaarli
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -12,67 +17,133 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.data.ClientBookmarkCache
 
 @Composable
 fun AboutDialog(
     baseUrl: String,
     apiSecret: String,
+    appVersionName: String = "",
+    appVersionCode: Int = 0,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var versionText by remember(baseUrl, apiSecret) {
-        mutableStateOf<String?>(null)
-    }
-    var isLoadingVersion by remember(baseUrl, apiSecret) {
-        mutableStateOf(true)
+    val cache = remember(context) { ClientBookmarkCache(context) }
+    val cachedVersion = remember { cache.loadInstanceInfo()?.version?.ifBlank { null } }
+
+    var remoteVersion by remember { mutableStateOf(cachedVersion) }
+    var isLoading by remember { mutableStateOf(cachedVersion == null) }
+    var versionError by remember { mutableStateOf<String?>(null) }
+
+    val versionLabel = remember(context, appVersionName, appVersionCode) {
+        val pkgInfo = runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }.getOrNull()
+        val resolvedName = appVersionName.ifBlank { pkgInfo?.versionName.orEmpty() }
+        val resolvedCode = if (appVersionCode != 0) {
+            appVersionCode.toLong()
+        } else {
+            pkgInfo?.longVersionCode ?: 0L
+        }
+        if (resolvedCode > 0L) "$resolvedName ($resolvedCode)" else resolvedName
     }
 
     LaunchedEffect(baseUrl, apiSecret) {
-        isLoadingVersion = true
-        if (baseUrl.isBlank()) {
-            versionText = null
-            isLoadingVersion = false
+        if (baseUrl.isBlank() || apiSecret.isBlank()) {
+            isLoading = false
             return@LaunchedEffect
         }
-        val infoClient = ShaarliInfoApiClient(baseUrl = baseUrl, apiSecret = apiSecret)
-        infoClient.fetchShaarliVersion()
-            .onSuccess { fetchedVersion: String ->
-                versionText = fetchedVersion.takeIf { it.isNotBlank() }
-            }
-            .onFailure { _: Throwable ->
-                versionText = null
-            }
-        isLoadingVersion = false
-    }
+        if (remoteVersion == null) {
+            isLoading = true
+        }
+        versionError = null
 
-    val versionLabel = when {
-        isLoadingVersion -> stringResource(R.string.about_version_loading)
-        !versionText.isNullOrBlank() -> context.getString(R.string.about_version_value, versionText)
-        else -> stringResource(R.string.about_version_unavailable)
+        val client = ShaarliInfoApiClient(baseUrl = baseUrl, apiSecret = apiSecret)
+        client.fetchShaarliVersion()
+            .onSuccess { fetched ->
+                remoteVersion = fetched
+                versionError = null
+                val currentInfo = cache.loadInstanceInfo()
+                cache.saveInstanceInfo(
+                    ShaarliInstanceInfo(
+                        title = currentInfo?.title.orEmpty(),
+                        version = fetched,
+                        globalCounter = currentInfo?.globalCounter,
+                        privateCounter = currentInfo?.privateCounter,
+                        timezone = currentInfo?.timezone
+                    )
+                )
+            }
+            .onFailure { err ->
+                if (remoteVersion.isNullOrBlank()) {
+                    versionError = err.message ?: "Erreur réseau"
+                }
+            }
+        isLoading = false
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.about_dialog_title)) },
+        title = { Text(stringResource(R.string.about_dialog_title_shaarli)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.titleMedium
-                )
-                if (baseUrl.isNotBlank()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.about_app_version_label))
+                    Text(versionLabel, fontWeight = FontWeight.Medium)
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.about_shaarli_version_label))
+                    when {
+                        !remoteVersion.isNullOrBlank() -> {
+                            Text(remoteVersion.orEmpty(), fontWeight = FontWeight.Medium)
+                        }
+                        isLoading -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = versionError ?: stringResource(R.string.about_version_unknown_cap),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.about_developer_label))
                     Text(
-                        text = context.getString(R.string.about_instance_label, baseUrl),
-                        style = MaterialTheme.typography.bodySmall
+                        text = stringResource(R.string.about_developer_name),
+                        fontWeight = FontWeight.Medium
                     )
                 }
-                Text(
-                    text = versionLabel,
-                    style = MaterialTheme.typography.bodyMedium
-                )
             }
         },
         confirmButton = {
