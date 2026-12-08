@@ -2,6 +2,9 @@ package com.straangli.shaarli.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.straangli.shaarli.EditableLink
+import com.straangli.shaarli.LinkVisibility
+import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.data.ShaarliApiClient
 import com.straangli.shaarli.data.ShaarliBackup
 import com.straangli.shaarli.data.ShaarliConfig
@@ -15,6 +18,7 @@ data class BackupUiState(
     val isBusy: Boolean = false,
     val fetchedLinksCount: Int = 0,
     val currentPage: Int = 0,
+    val totalLinksCount: Int? = null,
     val statusMessage: String? = null
 )
 
@@ -34,86 +38,94 @@ class ShaarliBackupViewModel(
     }
 
     fun exportJson(config: ShaarliConfig, onContentReady: (String) -> Unit) {
-        exportLinks(config = config, onContentReady = onContentReady) { links ->
+        exportLinksViaRestApi(config = config, onContentReady = onContentReady) { links ->
             ShaarliBackup.exportToJson(links)
         }
     }
 
     fun exportHtml(config: ShaarliConfig, onContentReady: (String) -> Unit) {
-        exportLinks(config = config, onContentReady = onContentReady) { links ->
+        exportLinksViaRestApi(config = config, onContentReady = onContentReady) { links ->
             ShaarliBackup.exportToNetscapeHtml(links)
         }
     }
 
-    private fun exportLinks(
+    private fun EditableLink.toBackupLink(fallbackIndex: Int): ShaarliLink = ShaarliLink(
+        id = id.toInt().takeIf { it != 0 } ?: (fallbackIndex + 1),
+        title = title.ifBlank { url },
+        url = url,
+        description = description,
+        tags = tags,
+        isPrivate = isPrivate,
+        created = ""
+    )
+
+    private fun exportLinksViaRestApi(
         config: ShaarliConfig,
         onContentReady: (String) -> Unit,
         formatter: (List<ShaarliLink>) -> String
     ) {
+        val cleanBase = config.baseUrl.trim().trimEnd('/')
+        val cleanSecret = config.apiSecret.trim()
+        if (cleanBase.isBlank() || cleanSecret.isBlank()) {
+            _uiState.value = BackupUiState(
+                isBusy = false,
+                statusMessage = "Export impossible : URL ou clé secrète API manquante."
+            )
+            return
+        }
+
         viewModelScope.launch {
             _uiState.value = BackupUiState(
                 isBusy = true,
                 fetchedLinksCount = 0,
                 currentPage = 0,
+                totalLinksCount = null,
                 statusMessage = null
             )
 
-            val pageSize = 100
-            val all = mutableListOf<ShaarliLink>()
-            val seenKeys = HashSet<String>()
-            var currentOffset = 0
-            var pageIndex = 0
+            val restApi = ShaarliRestApiV1(
+                baseUrl = cleanBase,
+                apiSecret = cleanSecret
+            )
 
-            while (pageIndex < 200) {
-                val pageResult = apiClient.fetchLinks(
-                    config = config,
-                    query = "",
-                    limit = pageSize,
-                    offset = currentOffset
-                )
-                if (pageResult.isFailure) {
-                    val err = pageResult.exceptionOrNull()
-                    _uiState.value = BackupUiState(
-                        isBusy = false,
-                        fetchedLinksCount = all.size,
-                        currentPage = pageIndex,
-                        statusMessage = "Export échoué : ${err?.message ?: "Erreur inconnue"}"
-                    )
-                    return@launch
-                }
-
-                val page = pageResult.getOrThrow()
-                if (page.isEmpty()) break
-
-                var newItems = 0
-                for (item in page) {
-                    val key = if (item.id != 0) "id:${item.id}" else "url:${item.url.trim()}|created:${item.created}"
-                    if (seenKeys.add(key)) {
-                        all.add(item)
-                        newItems++
-                    }
-                }
-
-                pageIndex++
-                _uiState.value = BackupUiState(
-                    isBusy = true,
-                    fetchedLinksCount = all.size,
-                    currentPage = pageIndex,
-                    statusMessage = null
-                )
-
-                if (newItems == 0) break
-                currentOffset += page.size
+            val totalFromInfo = restApi.fetchInfo().getOrNull()?.let { info ->
+                info.globalCounter ?: info.privateCounter
             }
 
-            val exportedText = formatter(all)
-            _uiState.value = BackupUiState(
-                isBusy = false,
-                fetchedLinksCount = all.size,
-                currentPage = pageIndex,
-                statusMessage = "${all.size} lien(s) récupéré(s) pour l'export."
-            )
-            onContentReady(exportedText)
+            restApi.fetchAllLinks(
+                pageSize = 100,
+                visibility = LinkVisibility.ALL,
+                onPageLoaded = { fetchedCount, pageNumber, pageTotal ->
+                    _uiState.value = BackupUiState(
+                        isBusy = true,
+                        fetchedLinksCount = fetchedCount,
+                        currentPage = pageNumber,
+                        totalLinksCount = pageTotal ?: totalFromInfo,
+                        statusMessage = null
+                    )
+                }
+            ).onSuccess { editableItems ->
+                val domainLinks = editableItems.mapIndexed { idx, item ->
+                    item.toBackupLink(idx)
+                }
+                val exportedText = formatter(domainLinks)
+                _uiState.value = BackupUiState(
+                    isBusy = false,
+                    fetchedLinksCount = domainLinks.size,
+                    currentPage = _uiState.value.currentPage,
+                    totalLinksCount = totalFromInfo ?: domainLinks.size,
+                    statusMessage = "${domainLinks.size} lien(s) exporté(s) depuis l'API."
+                )
+                onContentReady(exportedText)
+            }.onFailure { err ->
+                _uiState.value = BackupUiState(
+                    isBusy = false,
+                    fetchedLinksCount = _uiState.value.fetchedLinksCount,
+                    currentPage = _uiState.value.currentPage,
+                    totalLinksCount = totalFromInfo,
+                    statusMessage = "Export échoué : ${err.message ?: "Erreur inconnue"}"
+                )
+            }
         }
     }
 
