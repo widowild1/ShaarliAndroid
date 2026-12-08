@@ -24,7 +24,10 @@ data class EditableLink(
     val description: String = "",
     val tags: List<String> = emptyList(),
     val isPrivate: Boolean = false,
-    val instanceUrl: String = ""
+    val instanceUrl: String = "",
+    val shorturl: String = "",
+    val created: String = "",
+    val updated: String = ""
 )
 
 fun interface LinkUpdater {
@@ -277,7 +280,10 @@ class ShaarliRestLinkUpdater(
             description = obj.optString("description", fallback.description),
             tags = parsedTags,
             isPrivate = obj.optBoolean("private", fallback.isPrivate),
-            instanceUrl = fallback.instanceUrl
+            instanceUrl = fallback.instanceUrl,
+            shorturl = obj.optString("shorturl", fallback.shorturl).trim(),
+            created = obj.optString("created", fallback.created).trim(),
+            updated = obj.optString("updated", fallback.updated).trim()
         )
     }
 }
