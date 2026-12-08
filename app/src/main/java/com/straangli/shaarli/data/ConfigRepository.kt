@@ -6,7 +6,8 @@ import androidx.security.crypto.MasterKey
 
 data class ShaarliConfig(
     val baseUrl: String = DEFAULT_BASE_URL,
-    val apiSecret: String = ""
+    val apiSecret: String = "",
+    val defaultPrivateLinks: Boolean = false
 ) {
     companion object {
         const val DEFAULT_BASE_URL = "https://shaarli.example.org"
@@ -33,7 +34,12 @@ class ConfigRepository(context: Context) {
             ?.ifEmpty { ShaarliConfig.DEFAULT_BASE_URL }
             ?: ShaarliConfig.DEFAULT_BASE_URL
         val secret = prefs.getString(KEY_API_SECRET, "")?.trim() ?: ""
-        return ShaarliConfig(baseUrl = url, apiSecret = secret)
+        val defaultPrivate = prefs.getBoolean(KEY_DEFAULT_PRIVATE_LINKS, false)
+        return ShaarliConfig(
+            baseUrl = url,
+            apiSecret = secret,
+            defaultPrivateLinks = defaultPrivate
+        )
     }
 
     fun saveConfig(config: ShaarliConfig) {
@@ -44,11 +50,13 @@ class ConfigRepository(context: Context) {
         prefs.edit()
             .putString(KEY_BASE_URL, cleanUrl)
             .putString(KEY_API_SECRET, config.apiSecret.trim())
+            .putBoolean(KEY_DEFAULT_PRIVATE_LINKS, config.defaultPrivateLinks)
             .commit()
     }
 
     companion object {
         private const val KEY_BASE_URL = "base_url"
         private const val KEY_API_SECRET = "api_secret"
+        private const val KEY_DEFAULT_PRIVATE_LINKS = "default_private_links"
     }
 }
