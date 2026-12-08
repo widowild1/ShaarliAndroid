@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dialog_new_link_title">Nouveau lien</string>
+    <string name="dialog_edit_link_title">Modifier le lien</string>
+    <string name="field_url_label">URL *</string>
+    <string name="field_title_label">Titre</string>
+    <string name="field_add_tag_label">Ajouter un tag</string>
+    <string name="field_private_link">Lien privé</string>
+    <string name="action_save">Enregistrer</string>
+    <string name="action_saving">Enregistrement...</string>
+    <string name="action_cancel">Annuler</string>
+    <string name="action_fetch_description">Récupérer description</string>
+    <string name="action_fetching_description">Récupération description...</string>
+    <string name="error_no_description_found">Aucune description trouvée sur la page.</string>
+    <string name="settings_language_label">Langue</string>
+    <string name="language_system">Système</string>
+    <string name="language_fr">Français</string>
+    <string name="language_en">English</string>
+</resources>
