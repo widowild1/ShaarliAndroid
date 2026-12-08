@@ -54,9 +54,7 @@ class ConfigRepository(context: Context) {
             .trim()
             .trimEnd('/')
             .ifEmpty { ShaarliConfig.DEFAULT_BASE_URL }
-        val cleanLanguage = config.appLanguage
-            .trim()
-            .ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
+        val cleanLanguage = config.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
         prefs.edit()
             .putString(KEY_BASE_URL, cleanUrl)
             .putString(KEY_API_SECRET, config.apiSecret.trim())
