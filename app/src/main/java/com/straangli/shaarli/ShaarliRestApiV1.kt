@@ -184,6 +184,54 @@ class ShaarliRestApiV1(
         }
     }
 
+    suspend fun fetchAllLinks(
+        pageSize: Int = 100,
+        visibility: LinkVisibility = LinkVisibility.ALL,
+        onPageLoaded: (fetchedCount: Int, pageNumber: Int, totalCount: Int?) -> Unit = { _, _, _ -> }
+    ): Result<List<EditableLink>> {
+        val safePageSize = pageSize.coerceIn(1, 500)
+        val all = mutableListOf<EditableLink>()
+        val seenIds = HashSet<Long>()
+        val seenFallbackKeys = HashSet<String>()
+        var currentOffset = 0
+        var pageNumber = 0
+
+        while (pageNumber < 500) {
+            val pageResult = fetchLinks(
+                offset = currentOffset,
+                limit = safePageSize,
+                visibility = visibility
+            )
+            if (pageResult.isFailure) {
+                return Result.failure(pageResult.exceptionOrNull() ?: IllegalStateException("Erreur de pagination"))
+            }
+
+            val page = pageResult.getOrThrow()
+            if (page.items.isEmpty()) break
+
+            var newCount = 0
+            for (item in page.items) {
+                val isNew = if (item.id > 0L) {
+                    seenIds.add(item.id)
+                } else {
+                    seenFallbackKeys.add("${item.url}|${item.title}")
+                }
+                if (isNew) {
+                    all.add(item)
+                    newCount++
+                }
+            }
+
+            pageNumber++
+            onPageLoaded(all.size, pageNumber, page.totalCount)
+
+            if (newCount == 0) break
+            currentOffset += page.items.size
+        }
+
+        return Result.success(all)
+    }
+
     suspend fun fetchLinkById(linkId: Long): Result<EditableLink> {
         return executeRequest(
             pathAndQuery = "/api/v1/links/$linkId",
