@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.straangli.shaarli.data.NewShaarliLink
 import com.straangli.shaarli.data.ShaarliApiClient
 import com.straangli.shaarli.data.ShaarliConfig
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,8 +68,18 @@ class CreateLinkViewModel(
 
         val parsedTags = current.tagsText
             .split(',', ' ')
-            .map { it.trim() }
+            .map { it.trim().removePrefix("#") }
             .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+
+        val dateRegex = Regex("""^\d{8}$""")
+        val todayTag = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        val hasExistingDateTag = parsedTags.any { dateRegex.matches(it) }
+        val finalTags = if (!hasExistingDateTag && parsedTags.none { it.equals(todayTag, ignoreCase = true) }) {
+            parsedTags + todayTag
+        } else {
+            parsedTags
+        }
 
         viewModelScope.launch {
             _uiState.value = current.copy(isSubmitting = true, errorMessage = null)
@@ -74,7 +87,7 @@ class CreateLinkViewModel(
                 url = cleanUrl,
                 title = current.title.trim(),
                 description = cleanDescription,
-                tags = parsedTags,
+                tags = finalTags,
                 isPrivate = current.isPrivate
             )
 
