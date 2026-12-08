@@ -18,9 +18,6 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.time.LocalDate
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 enum class PendingActionType {
@@ -43,23 +40,6 @@ fun ShaarliLink.toNewShaarliLink(): NewShaarliLink = NewShaarliLink(
     tags = tags,
     isPrivate = isPrivate
 )
-
-private fun ensureTodayDateTag(
-    tags: List<String>,
-    date: LocalDate = LocalDate.now(ZoneOffset.UTC)
-): List<String> {
-    val dateTag = date.format(DateTimeFormatter.BASIC_ISO_DATE) // AAAAMMJJ en UTC
-    val normalized = tags
-        .flatMap { it.split(',', ' ') }
-        .map { it.trim().removePrefix("#") }
-        .filter { it.isNotEmpty() }
-
-    return if (normalized.any { it.equals(dateTag, ignoreCase = true) }) {
-        normalized
-    } else {
-        normalized + dateTag
-    }
-}
 
 class OfflineSyncManager(
     context: Context,
@@ -193,12 +173,16 @@ class OfflineSyncManager(
         runCatching { queueFile.writeText(serializeQueueJson(queue), Charsets.UTF_8) }
     }
 
+    /**
+     * Crée ou note un lien en mode offline-first :
+     * - Met à jour immédiatement le cache local (sans erreur réseau).
+     * - Envoie au serveur si en ligne, sinon met en file d'attente pour rejeu automatique.
+     */
     suspend fun createLinkOfflineFirst(draft: ShaarliLink): ShaarliLink {
-        val taggedDraft = draft.copy(tags = ensureTodayDateTag(draft.tags))
-        val localLink = if (taggedDraft.id <= 0) {
-            taggedDraft.copy(id = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1)))
+        val localLink = if (draft.id <= 0) {
+            draft.copy(id = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1)))
         } else {
-            taggedDraft
+            draft
         }
 
         stateMutex.withLock {
@@ -208,21 +192,19 @@ class OfflineSyncManager(
         if (checkCurrentConnectivity()) {
             val remoteResult = remoteAddLink(localLink)
             if (remoteResult.isSuccess) {
-                val synced = remoteResult.getOrThrow().copy(
-                    tags = ensureTodayDateTag(remoteResult.getOrThrow().tags)
-                )
+                val synced = remoteResult.getOrThrow()
                 stateMutex.withLock {
                     saveLinksToDisk(
                         _cachedLinks.value.map { if (it.id == localLink.id) synced else it }
                     )
                 }
-                ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${synced.id} tags=${synced.tags}")
+                ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${synced.id}")
                 return synced
             }
         }
 
         enqueueOperation(PendingActionType.ADD, localLink)
-        ShaarliDiagLog.diag("OFFLINE_ADD_QUEUED tempId=${localLink.id} tags=${localLink.tags}")
+        ShaarliDiagLog.diag("OFFLINE_ADD_QUEUED tempId=${localLink.id}")
         return localLink
     }
 
@@ -253,21 +235,8 @@ class OfflineSyncManager(
     }
 
     suspend fun deleteLinkOfflineFirst(target: ShaarliLink) {
-        val isLocalOnly = target.id <= 0
-
         stateMutex.withLock {
             saveLinksToDisk(_cachedLinks.value.filterNot { it.id == target.id && it.url == target.url })
-            if (isLocalOnly) {
-                val cleanedQueue = _pendingOperations.value.filterNot { op ->
-                    op.link.id == target.id || (target.url.isNotBlank() && op.link.url == target.url)
-                }
-                saveQueueToDisk(cleanedQueue)
-            }
-        }
-
-        if (isLocalOnly) {
-            ShaarliDiagLog.diag("OFFLINE_DEL_LOCAL_ONLY id=${target.id} url=${target.url}")
-            return
         }
 
         if (checkCurrentConnectivity()) {
@@ -293,9 +262,12 @@ class OfflineSyncManager(
         }
     }
 
+    /**
+     * Rejoue la file d'attente lorsque la connexion est disponible, puis rafraîchit le cache local
+     * depuis le serveur si demandé. N'écrase pas les éléments encore en attente.
+     */
     suspend fun flushQueueAndRefresh(refreshRemote: Boolean = true): Result<List<ShaarliLink>> {
         if (!checkCurrentConnectivity()) {
-            ShaarliDiagLog.diag("OFFLINE_FLUSH_SKIP offline pending=${_pendingOperations.value.size}")
             return Result.success(_cachedLinks.value)
         }
 
@@ -304,26 +276,14 @@ class OfflineSyncManager(
             try {
                 val remaining = mutableListOf<PendingLinkOperation>()
                 val currentOps = _pendingOperations.value
-                ShaarliDiagLog.diag("OFFLINE_FLUSH_START count=${currentOps.size}")
 
                 for (op in currentOps) {
-                    val result: Result<*> = when (op.type) {
-                        PendingActionType.ADD -> remoteAddLink(op.link)
-                        PendingActionType.EDIT -> remoteEditLink(op.link)
-                        PendingActionType.DELETE -> {
-                            if (op.link.id <= 0) {
-                                ShaarliDiagLog.diag("OFFLINE_FLUSH_SKIP_LOCAL_DEL id=${op.link.id}")
-                                Result.success(Unit)
-                            } else {
-                                remoteDeleteLink(op.link)
-                            }
-                        }
+                    val ok = when (op.type) {
+                        PendingActionType.ADD -> remoteAddLink(op.link).isSuccess
+                        PendingActionType.EDIT -> remoteEditLink(op.link).isSuccess
+                        PendingActionType.DELETE -> remoteDeleteLink(op.link).isSuccess
                     }
-                    if (result.isSuccess) {
-                        ShaarliDiagLog.diag("OFFLINE_FLUSH_OK type=${op.type} id=${op.link.id}")
-                    } else {
-                        val reason = result.exceptionOrNull()?.message.orEmpty().take(120)
-                        ShaarliDiagLog.diag("OFFLINE_FLUSH_ERR type=${op.type} id=${op.link.id} err=$reason")
+                    if (!ok) {
                         remaining += op
                     }
                 }
