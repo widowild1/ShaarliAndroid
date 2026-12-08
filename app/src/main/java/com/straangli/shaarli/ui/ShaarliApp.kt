@@ -1,5 +1,6 @@
 package com.straangli.shaarli.ui
 
+import android.app.Activity
 import android.content.Intent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -29,10 +30,12 @@ import com.straangli.shaarli.R
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.ShaarliRestLinkUpdater
 import com.straangli.shaarli.SharedPayload
+import com.straangli.shaarli.applyAppLanguage
 import com.straangli.shaarli.data.ClientBookmarkCache
 import com.straangli.shaarli.data.ConfigRepository
 import com.straangli.shaarli.data.OfflineSyncManager
 import com.straangli.shaarli.data.ShaarliApiClient
+import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.data.ShaarliLink
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -230,6 +233,13 @@ fun ShaarliApp(
 
     val syncedOfflineLinks by offlineSyncManager.cachedLinks.collectAsState()
     val pendingOperations by offlineSyncManager.pendingOperations.collectAsState()
+
+    val pendingSyncIds = remember(pendingOperations) {
+        pendingOperations.map { it.link.id }.filter { it != 0 }.toSet()
+    }
+    val pendingSyncUrls = remember(pendingOperations) {
+        pendingOperations.map { it.link.url.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
 
     DisposableEffect(offlineSyncManager) {
         onDispose {
@@ -506,6 +516,8 @@ fun ShaarliApp(
                 instanceLabel = cleanBaseUrl,
                 links = links,
                 availableTags = availableTags,
+                pendingSyncIds = pendingSyncIds,
+                pendingSyncUrls = pendingSyncUrls,
                 searchQuery = searchQuery,
                 selectedVisibility = selectedVisibility,
                 selectedTags = selectedTags,
@@ -679,13 +691,22 @@ fun ShaarliApp(
             currentConfig = config,
             onDismiss = { showSettings = false },
             onSave = { updated ->
+                val previousLanguage = config.appLanguage
                 val normalized = updated.copy(
                     baseUrl = updated.baseUrl.trim().trimEnd('/'),
-                    apiSecret = updated.apiSecret.trim()
+                    apiSecret = updated.apiSecret.trim(),
+                    defaultPrivateLinks = updated.defaultPrivateLinks,
+                    appLanguage = updated.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
                 )
                 configRepository.saveConfig(normalized)
                 config = normalized
                 showSettings = false
+
+                if (!previousLanguage.equals(normalized.appLanguage, ignoreCase = true)) {
+                    applyAppLanguage(context, normalized.appLanguage)
+                    (context as? Activity)?.recreate()
+                }
+
                 if (normalized.baseUrl.isNotBlank() && normalized.apiSecret.isNotBlank()) {
                     offset = 0
                     scope.launch {
@@ -704,6 +725,7 @@ fun ShaarliApp(
             instanceUrl = cleanBaseUrl,
             initialUrl = draftUrl,
             initialTitle = draftTitle,
+            defaultPrivate = config.defaultPrivateLinks,
             availableTags = availableTags,
             isSubmitting = isCreatingLink,
             errorMessage = addLinkError,
