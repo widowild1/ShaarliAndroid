@@ -1,7 +1,5 @@
 package com.straangli.shaarli.data
 
-import com.straangli.shaarli.LinkVisibility
-import com.straangli.shaarli.ShaarliDiagLog
 import com.straangli.shaarli.ShaarliJwtGate
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -38,98 +36,18 @@ class ShaarliApiClient {
         config: ShaarliConfig,
         query: String = "",
         limit: Int = 40
-    ): Result<List<ShaarliLink>> {
-        return fetchLinksInternal(
-            config = config,
-            query = query,
-            visibilityParam = null,
-            offset = 0,
-            limit = limit
-        )
-    }
-
-    suspend fun fetchLinks(
-        config: ShaarliConfig,
-        query: String = "",
-        visibility: LinkVisibility,
-        offset: Int = 0,
-        limit: Int = 40
-    ): Result<List<ShaarliLink>> {
-        val visibilityParam = when (visibility) {
-            LinkVisibility.ALL -> null
-            LinkVisibility.PUBLIC -> "public"
-            LinkVisibility.PRIVATE -> "private"
-        }
-
-        if (visibility != LinkVisibility.PRIVATE) {
-            return fetchLinksInternal(
-                config = config,
-                query = query,
-                visibilityParam = visibilityParam,
-                offset = offset,
-                limit = limit
-            )
-        }
-
-        val directPrivate = fetchLinksInternal(
-            config = config,
-            query = query,
-            visibilityParam = "private",
-            offset = offset,
-            limit = limit
-        )
-        if (directPrivate.isSuccess) {
-            return directPrivate
-        }
-
-        val errMsg = directPrivate.exceptionOrNull()?.message.orEmpty()
-        val is401 = errMsg.contains("401", ignoreCase = true) ||
-            errMsg.contains("Not authorized", ignoreCase = true)
-
-        if (!is401) {
-            return directPrivate
-        }
-
-        ShaarliDiagLog.diag("PRIVATE_FILTER_401_FALLBACK query=$query offset=$offset limit=$limit")
-
-        val fetchLimit = (offset + limit).coerceAtLeast(limit).coerceAtMost(200)
-        return fetchLinksInternal(
-            config = config,
-            query = query,
-            visibilityParam = null,
-            offset = 0,
-            limit = fetchLimit
-        ).map { allLinks ->
-            allLinks
-                .filter { it.isPrivate }
-                .drop(offset)
-                .take(limit)
-        }
-    }
-
-    private suspend fun fetchLinksInternal(
-        config: ShaarliConfig,
-        query: String,
-        visibilityParam: String?,
-        offset: Int,
-        limit: Int
     ): Result<List<ShaarliLink>> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanBase = config.baseUrl.trim().trimEnd('/')
             require(cleanBase.isNotEmpty()) { "URL Shaarli manquante." }
             require(config.apiSecret.isNotEmpty()) { "Clé secrète API manquante." }
 
-            val params = buildList {
-                add("offset=${offset.coerceAtLeast(0)}")
-                add("limit=$limit")
-                if (query.isNotBlank()) {
-                    add("searchterm=${URLEncoder.encode(query.trim(), "UTF-8")}")
-                }
-                if (!visibilityParam.isNullOrBlank()) {
-                    add("visibility=${URLEncoder.encode(visibilityParam, "UTF-8")}")
-                }
+            val encodedSearch = URLEncoder.encode(query.trim(), "UTF-8")
+            val endpoint = if (query.isBlank()) {
+                "$cleanBase/api/v1/links?limit=$limit"
+            } else {
+                "$cleanBase/api/v1/links?limit=$limit&searchterm=$encodedSearch"
             }
-            val endpoint = "$cleanBase/api/v1/links?${params.joinToString("&")}"
 
             ShaarliJwtGate.runWithSingle401Retry(
                 apiSecret = config.apiSecret,
