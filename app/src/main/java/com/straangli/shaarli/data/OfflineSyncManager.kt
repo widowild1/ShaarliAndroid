@@ -253,8 +253,21 @@ class OfflineSyncManager(
     }
 
     suspend fun deleteLinkOfflineFirst(target: ShaarliLink) {
+        val isLocalOnly = target.id <= 0
+
         stateMutex.withLock {
             saveLinksToDisk(_cachedLinks.value.filterNot { it.id == target.id && it.url == target.url })
+            if (isLocalOnly) {
+                val cleanedQueue = _pendingOperations.value.filterNot { op ->
+                    op.link.id == target.id || (target.url.isNotBlank() && op.link.url == target.url)
+                }
+                saveQueueToDisk(cleanedQueue)
+            }
+        }
+
+        if (isLocalOnly) {
+            ShaarliDiagLog.diag("OFFLINE_DEL_LOCAL_ONLY id=${target.id} url=${target.url}")
+            return
         }
 
         if (checkCurrentConnectivity()) {
@@ -297,7 +310,14 @@ class OfflineSyncManager(
                     val result: Result<*> = when (op.type) {
                         PendingActionType.ADD -> remoteAddLink(op.link)
                         PendingActionType.EDIT -> remoteEditLink(op.link)
-                        PendingActionType.DELETE -> remoteDeleteLink(op.link)
+                        PendingActionType.DELETE -> {
+                            if (op.link.id <= 0) {
+                                ShaarliDiagLog.diag("OFFLINE_FLUSH_SKIP_LOCAL_DEL id=${op.link.id}")
+                                Result.success(Unit)
+                            } else {
+                                remoteDeleteLink(op.link)
+                            }
+                        }
                     }
                     if (result.isSuccess) {
                         ShaarliDiagLog.diag("OFFLINE_FLUSH_OK type=${op.type} id=${op.link.id}")
