@@ -193,12 +193,6 @@ class OfflineSyncManager(
         runCatching { queueFile.writeText(serializeQueueJson(queue), Charsets.UTF_8) }
     }
 
-    /**
-- Crée ou note un lien en mode offline-first :
-- - Ajoute le tag de date du jour (AAAAMMJJ en UTC) sans doublon.
-- - Met à jour immédiatement le cache local (sans erreur réseau).
-- - Envoie au serveur si en ligne, sinon met en file d'attente pour rejeu automatique.
-     */
     suspend fun createLinkOfflineFirst(draft: ShaarliLink): ShaarliLink {
         val taggedDraft = draft.copy(tags = ensureTodayDateTag(draft.tags))
         val localLink = if (taggedDraft.id <= 0) {
@@ -286,12 +280,9 @@ class OfflineSyncManager(
         }
     }
 
-    /**
-- Rejoue la file d'attente lorsque la connexion est disponible, puis rafraîchit le cache local
-- depuis le serveur si demandé. N'écrase pas les éléments encore en attente.
-     */
     suspend fun flushQueueAndRefresh(refreshRemote: Boolean = true): Result<List<ShaarliLink>> {
         if (!checkCurrentConnectivity()) {
+            ShaarliDiagLog.diag("OFFLINE_FLUSH_SKIP offline pending=${_pendingOperations.value.size}")
             return Result.success(_cachedLinks.value)
         }
 
@@ -300,14 +291,19 @@ class OfflineSyncManager(
             try {
                 val remaining = mutableListOf<PendingLinkOperation>()
                 val currentOps = _pendingOperations.value
+                ShaarliDiagLog.diag("OFFLINE_FLUSH_START count=${currentOps.size}")
 
                 for (op in currentOps) {
-                    val ok = when (op.type) {
-                        PendingActionType.ADD -> remoteAddLink(op.link).isSuccess
-                        PendingActionType.EDIT -> remoteEditLink(op.link).isSuccess
-                        PendingActionType.DELETE -> remoteDeleteLink(op.link).isSuccess
+                    val result: Result<*> = when (op.type) {
+                        PendingActionType.ADD -> remoteAddLink(op.link)
+                        PendingActionType.EDIT -> remoteEditLink(op.link)
+                        PendingActionType.DELETE -> remoteDeleteLink(op.link)
                     }
-                    if (!ok) {
+                    if (result.isSuccess) {
+                        ShaarliDiagLog.diag("OFFLINE_FLUSH_OK type=${op.type} id=${op.link.id}")
+                    } else {
+                        val reason = result.exceptionOrNull()?.message.orEmpty().take(120)
+                        ShaarliDiagLog.diag("OFFLINE_FLUSH_ERR type=${op.type} id=${op.link.id} err=$reason")
                         remaining += op
                     }
                 }
