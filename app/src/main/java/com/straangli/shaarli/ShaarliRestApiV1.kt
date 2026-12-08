@@ -77,6 +77,15 @@ class ShaarliRestApiV1(
         return URLEncoder.encode(value, StandardCharsets.UTF_8.toString())
     }
 
+    private fun extractHttpErrorCodeAndBody(throwable: Throwable): Pair<Int?, String> {
+        val msg = throwable.message.orEmpty()
+        val codeMatch = Regex("""\b(4\d\d|5\d\d)\b""").find(msg)
+        val code = codeMatch?.value?.toIntOrNull()
+        val jsonStart = msg.indexOf('{')
+        val body = if (jsonStart >= 0) msg.substring(jsonStart) else msg
+        return code to body
+    }
+
     private suspend fun <T> executeRequest(
         pathAndQuery: String,
         method: String = "GET",
@@ -121,6 +130,9 @@ class ShaarliRestApiV1(
                         ShaarliDiagLog.http(
                             "$method ${connection.url} reqProps=$reqProps -> code=$code body=$body"
                         )
+                        if (code !in 200..299) {
+                            error("Erreur HTTP $code : $body")
+                        }
                         code to body
                     } finally {
                         connection.disconnect()
@@ -182,21 +194,55 @@ class ShaarliRestApiV1(
     }
 
     suspend fun createLink(link: EditableLink): Result<EditableLink> {
+        val cleanTags = link.tags
+            .map { it.trim().removePrefix("#") }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
         val payload = JSONObject()
             .put("url", link.url.trim())
             .put("title", link.title.trim())
             .put("description", link.description)
-            .put("tags", JSONArray(link.tags.map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }))
+            .put("tags", JSONArray(cleanTags))
             .put("private", link.isPrivate)
             .toString()
 
-        return executeRequest(
+        val postResult = executeRequest(
             pathAndQuery = "/api/v1/links",
             method = "POST",
             jsonBody = payload
         ) { body ->
-            if (body.isBlank()) link else parseSingleLink(body, fallback = link)
+            if (body.isBlank()) link.copy(tags = cleanTags)
+            else parseSingleLink(body, fallback = link.copy(tags = cleanTags))
         }
+
+        if (postResult.isSuccess) {
+            return postResult
+        }
+
+        val err = postResult.exceptionOrNull() ?: return postResult
+        val (statusCode, errorBody) = extractHttpErrorCodeAndBody(err)
+        if (statusCode == 409) {
+            val existing = parseSingleLink(errorBody, fallback = link.copy(tags = cleanTags))
+            if (existing.id > 0L) {
+                val mergedTags = (existing.tags + cleanTags).distinct()
+                val mergedLink = link.copy(
+                    id = existing.id,
+                    title = link.title.trim().ifBlank { existing.title },
+                    description = link.description.ifBlank { existing.description },
+                    tags = mergedTags,
+                    isPrivate = link.isPrivate
+                )
+                ShaarliDiagLog.diag("CREATE_409_UPDATE existingId=${existing.id} tags=$mergedTags")
+                return updateLink(mergedLink)
+            }
+            if (existing.url.isNotBlank()) {
+                ShaarliDiagLog.diag("CREATE_409_RETURN_EXISTING url=${existing.url}")
+                return Result.success(existing)
+            }
+        }
+
+        return postResult
     }
 
     suspend fun updateLink(link: EditableLink): Result<EditableLink> {
