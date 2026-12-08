@@ -1,6 +1,5 @@
 package com.straangli.shaarli.ui
 
-import android.app.Activity
 import android.content.Intent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -18,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.straangli.shaarli.AboutDialog
 import com.straangli.shaarli.AddLinkDialog
@@ -25,16 +25,16 @@ import com.straangli.shaarli.EditableLink
 import com.straangli.shaarli.EditLinkDialog
 import com.straangli.shaarli.InstanceNoteBuilder
 import com.straangli.shaarli.LinkVisibility
+import com.straangli.shaarli.R
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.ShaarliRestLinkUpdater
 import com.straangli.shaarli.SharedPayload
-import com.straangli.shaarli.applyAppLanguage
 import com.straangli.shaarli.data.ClientBookmarkCache
 import com.straangli.shaarli.data.ConfigRepository
 import com.straangli.shaarli.data.OfflineSyncManager
 import com.straangli.shaarli.data.ShaarliApiClient
-import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.data.ShaarliLink
+import com.straangli.shaarli.data.toNewShaarliLink
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,7 +108,6 @@ fun ShaarliApp(
     backupViewModel: ShaarliBackupViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
     val cache = remember(context) { ClientBookmarkCache(context) }
     val legacyApiClient = remember { ShaarliApiClient() }
     val scope = rememberCoroutineScope()
@@ -150,6 +149,15 @@ fun ShaarliApp(
     var linksJob by remember { mutableStateOf<Job?>(null) }
     var tagsJob by remember { mutableStateOf<Job?>(null) }
     var searchDebounceJob by remember { mutableStateOf<Job?>(null) }
+
+    val shareChooserTitle = stringResource(R.string.app_share_link_chooser)
+    val aiConfigSavedMsg = stringResource(R.string.ai_config_saved)
+    val linkAddedOnlineMsg = stringResource(R.string.app_link_added_online)
+    val linkSavedOfflineMsg = stringResource(R.string.app_link_saved_offline)
+    val linkUpdatedOnlineMsg = stringResource(R.string.app_link_updated_online)
+    val linkUpdatedOfflineMsg = stringResource(R.string.app_link_updated_offline)
+    val linkDeletedOnlineMsg = stringResource(R.string.app_link_deleted_online)
+    val linkDeletedOfflineMsg = stringResource(R.string.app_link_deleted_offline)
 
     val cleanBaseUrl = config.baseUrl.trim().trimEnd('/')
     val cleanSecret = config.apiSecret.trim()
@@ -223,10 +231,6 @@ fun ShaarliApp(
 
     val syncedOfflineLinks by offlineSyncManager.cachedLinks.collectAsState()
     val pendingOperations by offlineSyncManager.pendingOperations.collectAsState()
-    val isSyncingQueue by offlineSyncManager.isSyncing.collectAsState()
-    val pendingLinkIds = remember(pendingOperations) {
-        pendingOperations.map { it.link.id }.toSet()
-    }
 
     DisposableEffect(offlineSyncManager) {
         onDispose {
@@ -514,17 +518,6 @@ fun ShaarliApp(
                 errorMessage = errorMessage,
                 snackbarHostState = snackbarHostState,
                 bearerToken = cleanSecret.takeIf { it.isNotBlank() },
-                pendingOperationsCount = pendingOperations.size,
-                pendingLinkIds = pendingLinkIds,
-                isSyncingQueue = isSyncingQueue,
-                onFlushQueue = {
-                    offlineSyncManager.flushQueueAndRefresh(refreshRemote = true)
-                        .onSuccess { refreshed ->
-                            if (refreshed.isNotEmpty()) {
-                                cache.saveLinks(refreshed)
-                            }
-                        }
-                },
                 onSearchQueryChange = { newQuery ->
                     searchQuery = newQuery
                     offset = 0
@@ -625,7 +618,7 @@ fun ShaarliApp(
                         }
                         putExtra(Intent.EXTRA_TEXT, shareText)
                     }
-                    val chooser = Intent.createChooser(sendIntent, "Partager le lien").apply {
+                    val chooser = Intent.createChooser(sendIntent, shareChooserTitle).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     context.startActivity(chooser)
@@ -643,7 +636,7 @@ fun ShaarliApp(
                 backupViewModel.clearMessage()
                 showBackupDialog = false
             },
-            title = { Text("Export / Import") },
+            title = { Text(stringResource(R.string.app_backup_title)) },
             text = {
                 ShaarliBackupSection(
                     config = config.copy(baseUrl = cleanBaseUrl, apiSecret = cleanSecret),
@@ -665,7 +658,7 @@ fun ShaarliApp(
                         showBackupDialog = false
                     }
                 ) {
-                    Text("Fermer")
+                    Text(stringResource(R.string.action_close))
                 }
             }
         )
@@ -676,7 +669,7 @@ fun ShaarliApp(
             onDismiss = { showAiConfigDialog = false },
             onSaved = {
                 scope.launch {
-                    snackbarHostState.showSnackbar("Configuration IA enregistrée.")
+                    snackbarHostState.showSnackbar(aiConfigSavedMsg)
                 }
             }
         )
@@ -686,22 +679,14 @@ fun ShaarliApp(
         SettingsDialog(
             currentConfig = config,
             onDismiss = { showSettings = false },
-            onSave = { updated: ShaarliConfig ->
-                val previousLanguage = config.appLanguage
+            onSave = { updated ->
                 val normalized = updated.copy(
                     baseUrl = updated.baseUrl.trim().trimEnd('/'),
-                    apiSecret = updated.apiSecret.trim(),
-                    appLanguage = updated.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
+                    apiSecret = updated.apiSecret.trim()
                 )
                 configRepository.saveConfig(normalized)
                 config = normalized
                 showSettings = false
-
-                val languageChanged = !previousLanguage.equals(normalized.appLanguage, ignoreCase = true)
-                if (languageChanged) {
-                    applyAppLanguage(context, normalized.appLanguage)
-                }
-
                 if (normalized.baseUrl.isNotBlank() && normalized.apiSecret.isNotBlank()) {
                     offset = 0
                     scope.launch {
@@ -710,10 +695,6 @@ fun ShaarliApp(
                         delay(1_500L)
                         triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = true)
                     }
-                }
-
-                if (languageChanged) {
-                    activity?.recreate()
                 }
             }
         )
@@ -738,8 +719,7 @@ fun ShaarliApp(
                     isCreatingLink = true
                     addLinkError = null
                     val linkWithInstance = newEditableLink.copy(
-                        instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(cleanBaseUrl),
-                        isPrivate = newEditableLink.isPrivate || config.defaultPrivateLinks
+                        instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(cleanBaseUrl)
                     )
                     val draftDomain = linkWithInstance.toDomainLink(
                         originalId = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1))
@@ -752,9 +732,9 @@ fun ShaarliApp(
                     showAddDialog = false
                     if (offlineSyncManager.checkCurrentConnectivity()) {
                         triggerTagsRefresh(delayMs = 1_200L)
-                        snackbarHostState.showSnackbar("Lien ajouté à Shaarli.")
+                        snackbarHostState.showSnackbar(linkAddedOnlineMsg)
                     } else {
-                        snackbarHostState.showSnackbar("Enregistré hors ligne (synchronisation auto au retour réseau).")
+                        snackbarHostState.showSnackbar(linkSavedOfflineMsg)
                     }
                     isCreatingLink = false
                 }
@@ -787,9 +767,9 @@ fun ShaarliApp(
                     editingLink = null
                     if (offlineSyncManager.checkCurrentConnectivity()) {
                         triggerTagsRefresh(delayMs = 1_200L)
-                        snackbarHostState.showSnackbar("Entrée mise à jour.")
+                        snackbarHostState.showSnackbar(linkUpdatedOnlineMsg)
                     } else {
-                        snackbarHostState.showSnackbar("Modification enregistrée hors ligne.")
+                        snackbarHostState.showSnackbar(linkUpdatedOfflineMsg)
                     }
                 }
             }
@@ -799,9 +779,14 @@ fun ShaarliApp(
     deletingLink?.let { target ->
         AlertDialog(
             onDismissRequest = { if (!isDeleting) deletingLink = null },
-            title = { Text("Supprimer l'entrée") },
+            title = { Text(stringResource(R.string.app_delete_entry_title)) },
             text = {
-                Text("Supprimer « ${target.title.ifBlank { target.url }} » de Shaarli ?")
+                Text(
+                    context.getString(
+                        R.string.app_delete_entry_confirm,
+                        target.title.ifBlank { target.url }
+                    )
+                )
             },
             confirmButton = {
                 Button(
@@ -815,15 +800,21 @@ fun ShaarliApp(
                             errorMessage = null
                             deletingLink = null
                             if (offlineSyncManager.checkCurrentConnectivity()) {
-                                snackbarHostState.showSnackbar("Entrée supprimée.")
+                                snackbarHostState.showSnackbar(linkDeletedOnlineMsg)
                             } else {
-                                snackbarHostState.showSnackbar("Suppression enregistrée hors ligne.")
+                                snackbarHostState.showSnackbar(linkDeletedOfflineMsg)
                             }
                             isDeleting = false
                         }
                     }
                 ) {
-                    Text(if (isDeleting) "Suppression..." else "Supprimer")
+                    Text(
+                        if (isDeleting) {
+                            stringResource(R.string.action_deleting)
+                        } else {
+                            stringResource(R.string.action_delete)
+                        }
+                    )
                 }
             },
             dismissButton = {
@@ -831,7 +822,7 @@ fun ShaarliApp(
                     enabled = !isDeleting,
                     onClick = { deletingLink = null }
                 ) {
-                    Text("Annuler")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
