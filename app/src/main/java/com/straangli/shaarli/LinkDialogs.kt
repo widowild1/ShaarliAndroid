@@ -49,6 +49,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +60,34 @@ data class LinkPageMeta(
     val title: String = "",
     val description: String = ""
 )
+
+private fun currentDateTagYyyyMmDd(): String {
+    return SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+}
+
+private fun hasAnyDateTag(tags: List<String>, availableTags: List<ShaarliTagItem>): Boolean {
+    val dateRegex = Regex("""^\d{8}$""")
+    val inSelected = tags.any { dateRegex.matches(it.trim().removePrefix("#")) }
+    if (inSelected) return true
+    val today = currentDateTagYyyyMmDd()
+    return availableTags.any { it.name.trim().removePrefix("#") == today }
+}
+
+private fun resolveDateTagIfNeeded(
+    existingTags: List<String>,
+    availableTags: List<ShaarliTagItem>,
+    pluginAlreadyHandlesDate: Boolean = false
+): List<String> {
+    if (pluginAlreadyHandlesDate || hasAnyDateTag(existingTags, availableTags)) {
+        return existingTags
+    }
+    val dateTag = currentDateTagYyyyMmDd()
+    return if (existingTags.none { it.equals(dateTag, ignoreCase = true) }) {
+        existingTags + dateTag
+    } else {
+        existingTags
+    }
+}
 
 private fun normalizeForTagMatch(raw: String): String {
     val decomposed = Normalizer.normalize(raw.lowercase(), Normalizer.Form.NFD)
@@ -317,6 +348,7 @@ fun AddLinkDialog(
     initialTitle: String = "",
     defaultPrivate: Boolean = false,
     availableTags: List<ShaarliTagItem> = emptyList(),
+    pluginAlreadyHandlesDate: Boolean = false,
     isSubmitting: Boolean = false,
     errorMessage: String? = null,
     onDismiss: () -> Unit,
@@ -329,7 +361,15 @@ fun AddLinkDialog(
     var title by remember(initialTitle) { mutableStateOf(initialTitle) }
     var description by remember { mutableStateOf("") }
     var tagInput by remember { mutableStateOf("") }
-    var tags by remember { mutableStateOf<List<String>>(emptyList()) }
+    var tags by remember(availableTags, pluginAlreadyHandlesDate) {
+        mutableStateOf(
+            resolveDateTagIfNeeded(
+                existingTags = emptyList(),
+                availableTags = availableTags,
+                pluginAlreadyHandlesDate = pluginAlreadyHandlesDate
+            )
+        )
+    }
     var isPrivate by remember(defaultPrivate) { mutableStateOf(defaultPrivate) }
     var isFetchingMeta by remember { mutableStateOf(false) }
     var isGeneratingAi by remember { mutableStateOf(false) }
@@ -578,7 +618,7 @@ fun AddLinkDialog(
                 enabled = !isSubmitting && url.trim().isNotEmpty(),
                 onClick = {
                     val pendingTag = tagInput.trim().removePrefix("#")
-                    val finalTags = if (
+                    val withPending = if (
                         pendingTag.isNotEmpty() &&
                         tags.none { it.equals(pendingTag, ignoreCase = true) }
                     ) {
@@ -586,6 +626,11 @@ fun AddLinkDialog(
                     } else {
                         tags
                     }
+                    val finalTags = resolveDateTagIfNeeded(
+                        existingTags = withPending,
+                        availableTags = availableTags,
+                        pluginAlreadyHandlesDate = pluginAlreadyHandlesDate
+                    )
                     onSubmit(
                         EditableLink(
                             id = 0L,
@@ -626,6 +671,7 @@ fun EditLinkDialog(
     updater: LinkUpdater,
     instanceUrl: String = link.instanceUrl,
     availableTags: List<ShaarliTagItem> = emptyList(),
+    pluginAlreadyHandlesDate: Boolean = false,
     onDismiss: () -> Unit,
     onSaved: (EditableLink) -> Unit
 ) {
@@ -891,7 +937,7 @@ fun EditLinkDialog(
                 enabled = !isSaving && url.trim().isNotEmpty(),
                 onClick = {
                     val pendingTag = tagInput.trim().removePrefix("#")
-                    val finalTags = if (
+                    val withPending = if (
                         pendingTag.isNotEmpty() &&
                         tags.none { it.equals(pendingTag, ignoreCase = true) }
                     ) {
@@ -899,6 +945,11 @@ fun EditLinkDialog(
                     } else {
                         tags
                     }
+                    val finalTags = resolveDateTagIfNeeded(
+                        existingTags = withPending,
+                        availableTags = availableTags,
+                        pluginAlreadyHandlesDate = pluginAlreadyHandlesDate
+                    )
                     val updated = link.copy(
                         url = url.trim(),
                         title = title.trim(),
