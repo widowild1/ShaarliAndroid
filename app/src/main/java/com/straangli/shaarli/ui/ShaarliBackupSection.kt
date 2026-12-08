@@ -131,6 +131,15 @@ fun ShaarliBackupSection(
         }
 
         if (state.isBusy) {
+            val total = state.totalLinksCount
+            val progressText = when {
+                state.fetchedLinksCount > 0 && total != null && total > 0 ->
+                    "Récupération : ${state.fetchedLinksCount} / $total lien(s) (page ${state.currentPage})..."
+                state.fetchedLinksCount > 0 ->
+                    "Récupération : ${state.fetchedLinksCount} lien(s) (page ${state.currentPage})..."
+                else ->
+                    "Récupération des liens..."
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -138,11 +147,7 @@ fun ShaarliBackupSection(
             ) {
                 CircularProgressIndicator()
                 Text(
-                    text = if (state.fetchedLinksCount > 0) {
-                        "Récupération : ${state.fetchedLinksCount} lien(s) (page ${state.currentPage})..."
-                    } else {
-                        "Récupération des liens..."
-                    },
+                    text = progressText,
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
