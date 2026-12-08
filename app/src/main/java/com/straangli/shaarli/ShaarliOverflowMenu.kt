@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -48,7 +49,7 @@ fun ShaarliOverflowMenu(
         IconButton(onClick = { expanded = true }) {
             Icon(
                 imageVector = Icons.Filled.MoreVert,
-                contentDescription = "Plus d'options"
+                contentDescription = stringResource(R.string.links_overflow_cd)
             )
         }
 
@@ -58,7 +59,7 @@ fun ShaarliOverflowMenu(
         ) {
             if (onSyncThumbnails != null) {
                 DropdownMenuItem(
-                    text = { Text("Synchroniser les vignettes") },
+                    text = { Text(stringResource(R.string.menu_sync_thumbnails)) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Filled.Image,
@@ -73,7 +74,7 @@ fun ShaarliOverflowMenu(
             }
 
             DropdownMenuItem(
-                text = { Text("Configuration") },
+                text = { Text(stringResource(R.string.links_menu_settings)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.Settings,
@@ -87,7 +88,7 @@ fun ShaarliOverflowMenu(
             )
 
             DropdownMenuItem(
-                text = { Text("Activité & instance") },
+                text = { Text(stringResource(R.string.menu_activity_instance)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.History,
@@ -101,7 +102,7 @@ fun ShaarliOverflowMenu(
             )
 
             DropdownMenuItem(
-                text = { Text("Export / Import") },
+                text = { Text(stringResource(R.string.links_menu_backup)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.SwapVert,
@@ -115,7 +116,7 @@ fun ShaarliOverflowMenu(
             )
 
             DropdownMenuItem(
-                text = { Text("Résumé IA (API)") },
+                text = { Text(stringResource(R.string.menu_ai_summary_api)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.AutoAwesome,
@@ -129,7 +130,7 @@ fun ShaarliOverflowMenu(
             )
 
             DropdownMenuItem(
-                text = { Text("À propos") },
+                text = { Text(stringResource(R.string.links_menu_about)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.Info,
@@ -147,7 +148,7 @@ fun ShaarliOverflowMenu(
             DropdownMenuItem(
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Debug logs")
+                        Text(stringResource(R.string.menu_debug_logs))
                         Spacer(modifier = Modifier.width(12.dp))
                         Switch(
                             checked = debugEnabled,
