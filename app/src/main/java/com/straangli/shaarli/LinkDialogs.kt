@@ -1,30 +1,26 @@
 package com.straangli.shaarli
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,330 +34,39 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.charset.StandardCharsets
-import kotlinx.coroutines.Dispatchers
+import java.io.IOException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-data class LinkPageMeta(
-    val title: String = "",
-    val description: String = ""
-)
-
-suspend fun fetchLinkPageMeta(rawUrl: String): Result<LinkPageMeta> = withContext(Dispatchers.IO) {
-    runCatching {
-        val cleanUrl = rawUrl.trim()
-        require(cleanUrl.isNotEmpty())
-        val normalizedUrl = if (cleanUrl.startsWith("http://", ignoreCase = true) ||
-            cleanUrl.startsWith("https://", ignoreCase = true)
+private fun isLikelyNetworkError(throwable: Throwable?): Boolean {
+    var current: Throwable? = throwable
+    while (current != null) {
+        if (current is IOException) return true
+        val name = current.javaClass.simpleName.lowercase()
+        val msg = current.message.orEmpty().lowercase()
+        if (
+            "socket" in name ||
+            "connect" in name ||
+            "timeout" in name ||
+            "network" in name ||
+            "host" in name ||
+            "unable to resolve host" in msg ||
+            "network is unreachable" in msg ||
+            "failed to connect" in msg ||
+            "connection refused" in msg ||
+            "timed out" in msg
         ) {
-            "https://$cleanUrl"
-        } else {
-            cleanUrl
+            return true
         }
-
-        val connection = (URL(normalizedUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 10_000
-            readTimeout = 10_000
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; ShaarliAndroid)")
-            setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*")
-        }
-
-        val html = try {
-            val code = connection.responseCode
-            require(code in 200..299)
-            val stream = connection.inputStream
-            BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { reader ->
-                val buffer = StringBuilder()
-                val chars = CharArray(4096)
-                var totalRead = 0
-                val maxChars = 250_000
-                while (totalRead < maxChars) {
-                    val read = reader.read(chars, 0, minOf(chars.size, maxChars - totalRead))
-                    if (read <= 0) break
-                    buffer.append(chars, 0, read)
-                    totalRead += read
-                }
-                buffer.toString()
-            }
-        } finally {
-            connection.disconnect()
-        }
-
-        val titleMatch = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            .find(html)
-        val extractedTitle = decodeHtmlEntities(titleMatch?.groupValues?.getOrNull(1).orEmpty())
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-
-        val metaDescription = extractMetaDescription(html)
-        val fallbackDescription = if (metaDescription.isNotBlank()) {
-            metaDescription
-        } else {
-            extractFallbackBodySnippet(html)
-        }
-
-        LinkPageMeta(
-            title = extractedTitle,
-            description = fallbackDescription
-        )
+        current = current.cause
     }
-}
-
-private fun extractMetaDescription(html: String): String {
-    val metaTags = Regex("""<meta\b[^>]*>""", RegexOption.IGNORE_CASE).findAll(html)
-    for (match in metaTags) {
-        val tag = match.value
-        val nameAttr = Regex("""(?:name|property)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-            .find(tag)?.groupValues?.getOrNull(1)?.trim()?.lowercase()
-        if (nameAttr == "description" || nameAttr == "og:description" || nameAttr == "twitter:description") {
-            val content = Regex("""content\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
-                .find(tag)?.groupValues?.getOrNull(1).orEmpty()
-            val cleaned = decodeHtmlEntities(content).replace(Regex("""\s+"""), " ").trim()
-            if (cleaned.isNotEmpty()) {
-                return cleaned
-            }
-        }
-    }
-    return ""
-}
-
-private fun extractFallbackBodySnippet(html: String): String {
-    val withoutScripts = html
-        .replace(Regex("""<script\b[^>]*>.*?</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
-        .replace(Regex("""<style\b[^>]*>.*?</style>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
-        .replace(Regex("""<noscript\b[^>]*>.*?</noscript>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
-        .replace(Regex("""<[^>]+>"""), " ")
-    val cleaned = decodeHtmlEntities(withoutScripts)
-        .replace(Regex("""\s+"""), " ")
-        .trim()
-    return if (cleaned.length > 280) {
-        cleaned.take(280).substringBeforeLast(' ').trim() + "..."
-    } else {
-        cleaned
-    }
-}
-
-private fun decodeHtmlEntities(raw: String): String {
-    return raw
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&nbsp;", " ")
-}
-
-private fun normalizeTagsList(rawTags: List<String>): List<String> {
-    val seen = linkedSetOf<String>()
-    for (item in rawTags) {
-        val cleaned = item.trim().removePrefix("#").trim()
-        if (cleaned.isNotEmpty() && seen.none { it.equals(cleaned, ignoreCase = true) }) {
-            seen.add(cleaned)
-        }
-    }
-    return seen.toList()
+    return false
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LinkEditorBody(
-    url: String,
-    onUrlChange: (String) -> Unit,
-    title: String,
-    onTitleChange: (String) -> Unit,
-    description: String,
-    onDescriptionChange: (String) -> Unit,
-    tags: List<String>,
-    onTagsChange: (List<String>) -> Unit,
-    availableTags: List<ShaarliTagItem>,
-    isPrivate: Boolean,
-    onPrivateChange: (Boolean) -> Unit,
-    isFetchingMeta: Boolean,
-    onFetchMeta: () -> Unit,
-    enabled: Boolean
-) {
-    val context = LocalContext.current
-    var tagInput by remember { mutableStateOf("") }
-
-    fun addTagFromInput(raw: String) {
-        val parts = raw.split(',', ';', ' ')
-        val merged = normalizeTagsList(tags + parts)
-        onTagsChange(merged)
-        tagInput = ""
-    }
-
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-    ) {
-        OutlinedTextField(
-            value = url,
-            onValueChange = onUrlChange,
-            label = { Text(stringResource(R.string.field_url_label)) },
-            placeholder = { Text(stringResource(R.string.field_url_placeholder)) },
-            singleLine = true,
-            enabled = enabled,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Uri,
-                imeAction = ImeAction.Next
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OutlinedTextField(
-            value = title,
-            onValueChange = onTitleChange,
-            label = { Text(stringResource(R.string.field_title_label)) },
-            singleLine = true,
-            enabled = enabled,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OutlinedTextField(
-            value = description,
-            onValueChange = onDescriptionChange,
-            label = { Text(stringResource(R.string.field_description_label)) },
-            minLines = 3,
-            maxLines = 6,
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OutlinedButton(
-            onClick = onFetchMeta,
-            enabled = enabled && !isFetchingMeta && url.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (isFetchingMeta) {
-                CircularProgressIndicator(
-                    modifier = Modifier
-                        .size(16.dp)
-                        .padding(end = 8.dp),
-                    strokeWidth = 2.dp
-                )
-                Text(stringResource(R.string.action_fetching_description))
-            } else {
-                Text(stringResource(R.string.action_fetch_description))
-            }
-        }
-
-        OutlinedTextField(
-            value = tagInput,
-            onValueChange = { tagInput = it },
-            label = { Text(stringResource(R.string.field_add_tag_label)) },
-            singleLine = true,
-            enabled = enabled,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(
-                onDone = { addTagFromInput(tagInput) }
-            ),
-            trailingIcon = {
-                IconButton(
-                    enabled = enabled && tagInput.isNotBlank(),
-                    onClick = { addTagFromInput(tagInput) }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = stringResource(R.string.field_add_tag_label)
-                    )
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (tags.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                tags.forEach { tag ->
-                    val removeCd = context.getString(R.string.field_remove_tag_cd, tag)
-                    InputChip(
-                        selected = true,
-                        onClick = {
-                            if (enabled) {
-                                onTagsChange(tags.filterNot { it.equals(tag, ignoreCase = true) })
-                            }
-                        },
-                        label = { Text(tag) },
-                        trailingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = removeCd,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    )
-                }
-            }
-        }
-
-        val suggestedTags = remember(availableTags, tags) {
-            availableTags
-                .map { it.name.trim() }
-                .filter { candidate ->
-                    candidate.isNotEmpty() && tags.none { it.equals(candidate, ignoreCase = true) }
-                }
-                .take(8)
-        }
-        if (suggestedTags.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                suggestedTags.forEach { suggestion ->
-                    FilterChip(
-                        selected = false,
-                        enabled = enabled,
-                        onClick = {
-                            onTagsChange(normalizeTagsList(tags + suggestion))
-                        },
-                        label = { Text(suggestion) }
-                    )
-                }
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = enabled) { onPrivateChange(!isPrivate) }
-                .padding(vertical = 2.dp)
-        ) {
-            Checkbox(
-                checked = isPrivate,
-                enabled = enabled,
-                onCheckedChange = onPrivateChange
-            )
-            Text(
-                text = stringResource(R.string.field_private_link),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(start = 8.dp)
-            )
-        }
-    }
-}
-
-@Composable
 fun AddLinkDialog(
-    instanceUrl: String = "",
+    instanceUrl: String,
     initialUrl: String = "",
     initialTitle: String = "",
     availableTags: List<ShaarliTagItem> = emptyList(),
@@ -371,66 +76,145 @@ fun AddLinkDialog(
     onSubmit: (EditableLink) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var url by remember(initialUrl) { mutableStateOf(initialUrl) }
     var title by remember(initialTitle) { mutableStateOf(initialTitle) }
     var description by remember { mutableStateOf("") }
+    var tagInput by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf<List<String>>(emptyList()) }
     var isPrivate by remember { mutableStateOf(false) }
-    var isFetchingMeta by remember { mutableStateOf(false) }
-    var localError by remember(errorMessage) { mutableStateOf(errorMessage) }
 
-    val urlRequiredMsg = stringResource(R.string.error_url_required)
-    val noDescriptionMsg = stringResource(R.string.error_no_description_found)
-    val fetchFailedMsg = stringResource(R.string.error_fetch_metadata)
+    fun addTagFromInput() {
+        val clean = tagInput.trim().removePrefix("#")
+        if (clean.isNotEmpty() && tags.none { it.equals(clean, ignoreCase = true) }) {
+            tags = tags + clean
+        }
+        tagInput = ""
+    }
 
     AlertDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = { Text(stringResource(R.string.dialog_new_link_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LinkEditorBody(
-                    url = url,
-                    onUrlChange = {
-                        url = it
-                        localError = null
-                    },
-                    title = title,
-                    onTitleChange = { title = it },
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text(stringResource(R.string.field_url_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text(stringResource(R.string.field_title_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                DescriptionNoteComposer(
+                    instanceUrl = instanceUrl,
                     description = description,
                     onDescriptionChange = { description = it },
-                    tags = tags,
-                    onTagsChange = { tags = it },
-                    availableTags = availableTags,
-                    isPrivate = isPrivate,
-                    onPrivateChange = { isPrivate = it },
-                    isFetchingMeta = isFetchingMeta,
-                    onFetchMeta = {
-                        scope.launch {
-                            isFetchingMeta = true
-                            localError = null
-                            fetchLinkPageMeta(url)
-                                .onSuccess { meta ->
-                                    if (title.isBlank() && meta.title.isNotBlank()) {
-                                        title = meta.title
-                                    }
-                                    if (meta.description.isNotBlank()) {
-                                        description = meta.description
-                                    } else {
-                                        localError = noDescriptionMsg
-                                    }
-                                }
-                                .onFailure { err ->
-                                    localError = err.message?.takeIf { it.isNotBlank() } ?: fetchFailedMsg
-                                }
-                            isFetchingMeta = false
-                        }
-                    },
-                    enabled = !isSubmitting
+                    currentUrl = url,
+                    onUrlChange = { url = it }
                 )
-                localError?.let { msg ->
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = tagInput,
+                        onValueChange = { tagInput = it },
+                        label = { Text(stringResource(R.string.field_add_tag_label)) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { addTagFromInput() },
+                        enabled = tagInput.trim().removePrefix("#").isNotEmpty()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = stringResource(R.string.dialog_add_tag_cd)
+                        )
+                    }
+                }
+
+                if (tags.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        tags.forEach { tag ->
+                            InputChip(
+                                selected = true,
+                                onClick = {
+                                    tags = tags.filterNot { it.equals(tag, ignoreCase = true) }
+                                },
+                                label = { Text("#$tag") },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = context.getString(R.string.dialog_remove_tag_cd, tag)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (availableTags.isNotEmpty()) {
+                    val suggestions = remember(availableTags, tags) {
+                        availableTags
+                            .filter { item -> tags.none { it.equals(item.name, ignoreCase = true) } }
+                            .take(6)
+                    }
+                    if (suggestions.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.dialog_existing_tags_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            suggestions.forEach { item ->
+                                InputChip(
+                                    selected = false,
+                                    onClick = { tags = tags + item.name },
+                                    label = { Text("#${item.name}") }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(
+                        checked = isPrivate,
+                        onCheckedChange = { isPrivate = it }
+                    )
                     Text(
-                        text = msg,
+                        text = stringResource(R.string.field_private_link),
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -438,23 +222,27 @@ fun AddLinkDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = !isSubmitting && !isFetchingMeta,
+            Button(
+                enabled = !isSubmitting && url.trim().isNotEmpty(),
                 onClick = {
-                    val cleanUrl = url.trim()
-                    if (cleanUrl.isEmpty()) {
-                        localError = context.getString(R.string.error_url_required).ifBlank { urlRequiredMsg }
-                        return@TextButton
+                    val pendingTag = tagInput.trim().removePrefix("#")
+                    val finalTags = if (
+                        pendingTag.isNotEmpty() &&
+                        tags.none { it.equals(pendingTag, ignoreCase = true) }
+                    ) {
+                        tags + pendingTag
+                    } else {
+                        tags
                     }
                     onSubmit(
                         EditableLink(
                             id = 0L,
-                            url = cleanUrl,
+                            url = url.trim(),
                             title = title.trim(),
-                            description = description.trim(),
-                            tags = normalizeTagsList(tags),
+                            description = description,
+                            tags = finalTags,
                             isPrivate = isPrivate,
-                            instanceUrl = instanceUrl
+                            instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(instanceUrl)
                         )
                     )
                 }
@@ -479,6 +267,7 @@ fun AddLinkDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditLinkDialog(
     link: EditableLink,
@@ -488,70 +277,156 @@ fun EditLinkDialog(
     onDismiss: () -> Unit,
     onSaved: (EditableLink) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
     var url by remember(link.id) { mutableStateOf(link.url) }
     var title by remember(link.id) { mutableStateOf(link.title) }
     var description by remember(link.id) { mutableStateOf(link.description) }
-    var tags by remember(link.id) { mutableStateOf(normalizeTagsList(link.tags)) }
+    var tagInput by remember(link.id) { mutableStateOf("") }
+    var tags by remember(link.id) { mutableStateOf(link.tags) }
     var isPrivate by remember(link.id) { mutableStateOf(link.isPrivate) }
     var isSaving by remember { mutableStateOf(false) }
-    var isFetchingMeta by remember { mutableStateOf(false) }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var saveError by remember { mutableStateOf<String?>(null) }
 
-    val urlRequiredMsg = stringResource(R.string.error_url_required)
-    val noDescriptionMsg = stringResource(R.string.error_no_description_found)
-    val fetchFailedMsg = stringResource(R.string.error_fetch_metadata)
-    val updateFailedMsg = stringResource(R.string.error_update_link)
+    val effectiveInstanceUrl = remember(instanceUrl, link.instanceUrl) {
+        InstanceNoteBuilder.normalizeInstanceUrl(instanceUrl.ifBlank { link.instanceUrl })
+    }
 
-    val busy = isSaving || isFetchingMeta
+    fun addTagFromInput() {
+        val clean = tagInput.trim().removePrefix("#")
+        if (clean.isNotEmpty() && tags.none { it.equals(clean, ignoreCase = true) }) {
+            tags = tags + clean
+        }
+        tagInput = ""
+    }
 
     AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
+        onDismissRequest = { if (!isSaving) onDismiss() },
         title = { Text(stringResource(R.string.dialog_edit_link_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LinkEditorBody(
-                    url = url,
-                    onUrlChange = {
-                        url = it
-                        errorText = null
-                    },
-                    title = title,
-                    onTitleChange = { title = it },
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text(stringResource(R.string.field_url_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text(stringResource(R.string.field_title_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                DescriptionNoteComposer(
+                    instanceUrl = effectiveInstanceUrl,
                     description = description,
                     onDescriptionChange = { description = it },
-                    tags = tags,
-                    onTagsChange = { tags = it },
-                    availableTags = availableTags,
-                    isPrivate = isPrivate,
-                    onPrivateChange = { isPrivate = it },
-                    isFetchingMeta = isFetchingMeta,
-                    onFetchMeta = {
-                        scope.launch {
-                            isFetchingMeta = true
-                            errorText = null
-                            fetchLinkPageMeta(url)
-                                .onSuccess { meta ->
-                                    if (title.isBlank() && meta.title.isNotBlank()) {
-                                        title = meta.title
-                                    }
-                                    if (meta.description.isNotBlank()) {
-                                        description = meta.description
-                                    } else {
-                                        errorText = noDescriptionMsg
-                                    }
-                                }
-                                .onFailure { err ->
-                                    errorText = err.message?.takeIf { it.isNotBlank() } ?: fetchFailedMsg
-                                }
-                            isFetchingMeta = false
-                        }
-                    },
-                    enabled = !busy
+                    currentUrl = url,
+                    onUrlChange = { url = it },
+                    defaultTargetPathOrId = link.id.takeIf { it > 0L }?.toString()
                 )
-                errorText?.let { msg ->
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = tagInput,
+                        onValueChange = { tagInput = it },
+                        label = { Text(stringResource(R.string.field_add_tag_label)) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { addTagFromInput() },
+                        enabled = tagInput.trim().removePrefix("#").isNotEmpty()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = stringResource(R.string.dialog_add_tag_cd)
+                        )
+                    }
+                }
+
+                if (tags.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        tags.forEach { tag ->
+                            InputChip(
+                                selected = true,
+                                onClick = {
+                                    tags = tags.filterNot { it.equals(tag, ignoreCase = true) }
+                                },
+                                label = { Text("#$tag") },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = context.getString(R.string.dialog_remove_tag_cd, tag)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (availableTags.isNotEmpty()) {
+                    val suggestions = remember(availableTags, tags) {
+                        availableTags
+                            .filter { item -> tags.none { it.equals(item.name, ignoreCase = true) } }
+                            .take(6)
+                    }
+                    if (suggestions.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.dialog_existing_tags_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            suggestions.forEach { item ->
+                                InputChip(
+                                    selected = false,
+                                    onClick = { tags = tags + item.name },
+                                    label = { Text("#${item.name}") }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(
+                        checked = isPrivate,
+                        onCheckedChange = { isPrivate = it }
+                    )
                     Text(
-                        text = msg,
+                        text = stringResource(R.string.field_private_link),
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+
+                if (!saveError.isNullOrBlank()) {
+                    Text(
+                        text = saveError.orEmpty(),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -559,34 +434,41 @@ fun EditLinkDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = !busy,
+            Button(
+                enabled = !isSaving && url.trim().isNotEmpty(),
                 onClick = {
-                    val cleanUrl = url.trim()
-                    if (cleanUrl.isEmpty()) {
-                        errorText = urlRequiredMsg
-                        return@TextButton
+                    val pendingTag = tagInput.trim().removePrefix("#")
+                    val finalTags = if (
+                        pendingTag.isNotEmpty() &&
+                        tags.none { it.equals(pendingTag, ignoreCase = true) }
+                    ) {
+                        tags + pendingTag
+                    } else {
+                        tags
                     }
                     val updated = link.copy(
-                        url = cleanUrl,
+                        url = url.trim(),
                         title = title.trim(),
-                        description = description.trim(),
-                        tags = normalizeTagsList(tags),
+                        description = description,
+                        tags = finalTags,
                         isPrivate = isPrivate,
-                        instanceUrl = instanceUrl.ifBlank { link.instanceUrl }
+                        instanceUrl = effectiveInstanceUrl
                     )
+                    isSaving = true
+                    saveError = null
                     scope.launch {
-                        isSaving = true
-                        errorText = null
                         updater.updateLink(updated)
                             .onSuccess { saved ->
-                                isSaving = false
-                                onSaved(saved)
+                                onSaved(saved.copy(instanceUrl = effectiveInstanceUrl))
                             }
                             .onFailure { err ->
-                                isSaving = false
-                                errorText = err.message?.takeIf { it.isNotBlank() } ?: updateFailedMsg
+                                if (isLikelyNetworkError(err)) {
+                                    onSaved(updated)
+                                } else {
+                                    saveError = err.message ?: "Échec de la mise à jour"
+                                }
                             }
+                        isSaving = false
                     }
                 }
             ) {
@@ -601,7 +483,7 @@ fun EditLinkDialog(
         },
         dismissButton = {
             TextButton(
-                enabled = !busy,
+                enabled = !isSaving,
                 onClick = onDismiss
             ) {
                 Text(stringResource(R.string.action_cancel))
