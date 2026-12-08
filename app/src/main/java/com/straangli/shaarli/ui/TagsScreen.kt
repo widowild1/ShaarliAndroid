@@ -41,8 +41,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.R
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.data.ClientBookmarkCache
@@ -123,12 +125,17 @@ fun TagsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Tags", fontWeight = FontWeight.SemiBold) },
+                title = {
+                    Text(
+                        text = stringResource(R.string.tags_screen_title),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Retour"
+                            contentDescription = stringResource(R.string.action_back)
                         )
                     }
                 },
@@ -137,7 +144,10 @@ fun TagsScreen(
                         onClick = { loadTags(preferCacheFirst = false) },
                         enabled = !isLoading && !isMutating
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = stringResource(R.string.action_refresh)
+                        )
                     }
                 }
             )
@@ -154,7 +164,7 @@ fun TagsScreen(
             OutlinedTextField(
                 value = filterQuery,
                 onValueChange = { filterQuery = it },
-                label = { Text("Filtrer un tag...") },
+                label = { Text(stringResource(R.string.tags_filter_placeholder)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -162,7 +172,7 @@ fun TagsScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "${filteredTags.size} tag(s)",
+                text = context.getString(R.string.tags_count_label, filteredTags.size),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -188,7 +198,7 @@ fun TagsScreen(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    Text("Aucun tag trouvé.")
+                    Text(stringResource(R.string.tags_empty_state))
                 }
             } else {
                 LazyColumn(
@@ -227,13 +237,19 @@ fun TagsScreen(
                                         newTagName = tagItem.name
                                     }
                                 ) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Renommer #${tagItem.name}")
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = context.getString(R.string.tags_rename_cd, tagItem.name)
+                                    )
                                 }
                                 IconButton(
                                     enabled = !isMutating,
                                     onClick = { deletingTag = tagItem }
                                 ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Supprimer #${tagItem.name}")
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = context.getString(R.string.tags_delete_cd, tagItem.name)
+                                    )
                                 }
                             }
                         }
@@ -246,12 +262,12 @@ fun TagsScreen(
     renamingTag?.let { target ->
         AlertDialog(
             onDismissRequest = { if (!isMutating) renamingTag = null },
-            title = { Text("Renommer #${target.name}") },
+            title = { Text(context.getString(R.string.tags_rename_hashtag_title, target.name)) },
             text = {
                 OutlinedTextField(
                     value = newTagName,
                     onValueChange = { newTagName = it },
-                    label = { Text("Nouveau nom") },
+                    label = { Text(stringResource(R.string.tags_new_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -283,7 +299,7 @@ fun TagsScreen(
                         }
                     }
                 ) {
-                    Text("Valider")
+                    Text(stringResource(R.string.tags_action_validate))
                 }
             },
             dismissButton = {
@@ -291,7 +307,7 @@ fun TagsScreen(
                     enabled = !isMutating,
                     onClick = { renamingTag = null }
                 ) {
-                    Text("Annuler")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
@@ -300,8 +316,8 @@ fun TagsScreen(
     deletingTag?.let { target ->
         AlertDialog(
             onDismissRequest = { if (!isMutating) deletingTag = null },
-            title = { Text("Supprimer #${target.name}") },
-            text = { Text("Supprimer ce tag sur l'instance Shaarli ?") },
+            title = { Text(context.getString(R.string.tags_delete_hashtag_title, target.name)) },
+            text = { Text(stringResource(R.string.tags_delete_hashtag_confirm)) },
             confirmButton = {
                 Button(
                     enabled = !isMutating,
@@ -323,7 +339,7 @@ fun TagsScreen(
                         }
                     }
                 ) {
-                    Text("Supprimer")
+                    Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
@@ -331,7 +347,7 @@ fun TagsScreen(
                     enabled = !isMutating,
                     onClick = { deletingTag = null }
                 ) {
-                    Text("Annuler")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )
