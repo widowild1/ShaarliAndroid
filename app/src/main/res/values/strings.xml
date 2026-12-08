@@ -30,6 +30,9 @@
     <!-- Dialogues d'ajout / édition de lien -->
     <string name="dialog_new_link_title">Nouveau lien</string>
     <string name="dialog_edit_link_title">Modifier le lien</string>
+    <string name="dialog_add_tag_cd">Ajouter le tag</string>
+    <string name="dialog_remove_tag_cd">Retirer #%1$s</string>
+    <string name="dialog_existing_tags_label">Tags existants :</string>
     <string name="field_url_label">URL *</string>
     <string name="field_url_placeholder">https://exemple.org/article</string>
     <string name="field_title_label">Titre</string>
@@ -109,6 +112,12 @@
 
     <!-- À propos -->
     <string name="about_dialog_title">À propos de ShaarliAndroid</string>
+    <string name="about_dialog_title_shaarli">À propos — Shaarli</string>
+    <string name="about_app_version_label">Version de l\'application</string>
+    <string name="about_shaarli_version_label">Version de Shaarli</string>
+    <string name="about_version_unknown_cap">Inconnue</string>
+    <string name="about_developer_label">Développeur</string>
+    <string name="about_developer_name">widowild</string>
     <string name="about_instance_label">Instance : %1$s</string>
     <string name="about_version_loading">Version Shaarli : chargement...</string>
     <string name="about_version_value">Version Shaarli : %1$s</string>
@@ -122,6 +131,14 @@
     <string name="tags_delete_title">Supprimer le tag</string>
     <string name="tags_delete_confirm">Supprimer le tag « %1$s » ?</string>
     <string name="tags_filter_links">Voir les liens</string>
+    <string name="tags_filter_placeholder">Filtrer un tag...</string>
+    <string name="tags_count_label">%1$d tag(s)</string>
+    <string name="tags_rename_cd">Renommer #%1$s</string>
+    <string name="tags_delete_cd">Supprimer #%1$s</string>
+    <string name="tags_rename_hashtag_title">Renommer #%1$s</string>
+    <string name="tags_action_validate">Valider</string>
+    <string name="tags_delete_hashtag_title">Supprimer #%1$s</string>
+    <string name="tags_delete_hashtag_confirm">Supprimer ce tag sur l\'instance Shaarli ?</string>
 
     <!-- Activité & Instance / Logs -->
     <string name="activity_screen_title">Activité &amp; Instance</string>
@@ -185,6 +202,7 @@
     <string name="backup_export_html">Exporter HTML</string>
     <string name="backup_import_json">Importer JSON</string>
     <string name="backup_import_html">Importer HTML</string>
+
     <!-- DescriptionNoteComposer -->
     <string name="composer_url_not_configured">URL non configurée</string>
     <string name="composer_instance_note_header">Note et lien d\'instance (%1$s)</string>
@@ -193,10 +211,12 @@
     <string name="composer_insert_note">Insérer la note</string>
     <string name="composer_complete_url">Compléter URL</string>
     <string name="composer_replace_url">Remplacer URL</string>
+
     <!-- MainScreen -->
     <string name="main_action_backup">Sauvegarde</string>
     <string name="main_fab_add">+</string>
     <string name="main_dialog_new_link_or_note">Nouveau lien ou note</string>
+
     <!-- ShaarliOverflowMenu -->
     <string name="menu_sync_thumbnails">Synchroniser les vignettes</string>
     <string name="menu_activity_instance">Activité &amp; instance</string>
