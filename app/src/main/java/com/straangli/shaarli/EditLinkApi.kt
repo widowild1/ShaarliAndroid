@@ -66,6 +66,18 @@ internal object ShaarliJwtGate {
     private val requestMutex = Mutex()
     private val jwtMutex = Mutex()
 
+    private fun formatHttpError(code: Int, body: String): String {
+        val compactBody = body.replace(Regex("""\s+"""), " ").trim().take(240)
+        return when (code) {
+            HttpURLConnection.HTTP_UNAUTHORIZED ->
+                "Erreur HTTP 401 (Non autorisé) : vérifiez la clé secrète API ou l'en-tête Bearer. $compactBody".trim()
+            503 ->
+                "Erreur HTTP 503 (Service indisponible / surcharge temporaire). $compactBody".trim()
+            else ->
+                if (compactBody.isNotEmpty()) "Erreur HTTP $code : $compactBody" else "Erreur HTTP $code"
+        }
+    }
+
     internal suspend fun nextToken(apiSecret: String): String = jwtMutex.withLock {
         val nowEpochSeconds = System.currentTimeMillis() / 1000L
         val cleanSecret = apiSecret.trim()
@@ -92,16 +104,17 @@ internal object ShaarliJwtGate {
             }
 
             if (firstCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                ShaarliDiagLog.diag("JWT_401_RETRY delayMs=$RETRY_401_DELAY_MS")
                 delay(RETRY_401_DELAY_MS)
                 val retryToken = nextToken(apiSecret)
                 val (retryCode, retryBody) = sendOnce(retryToken)
                 if (retryCode in 200..299) {
                     return@withLock onSuccessBody(retryBody)
                 }
-                error("Erreur HTTP $retryCode : $retryBody")
+                error(formatHttpError(retryCode, retryBody))
             }
 
-            error("Erreur HTTP $firstCode : $firstBody")
+            error(formatHttpError(firstCode, firstBody))
         } finally {
             delay(POST_REQUEST_SPACING_MS)
         }
