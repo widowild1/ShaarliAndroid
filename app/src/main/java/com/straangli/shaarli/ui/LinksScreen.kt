@@ -86,6 +86,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.AppBrandLogo
 import com.straangli.shaarli.LinkVisibility
 import com.straangli.shaarli.R
 import com.straangli.shaarli.ShaarliDiagLog
@@ -198,22 +199,28 @@ fun LinksScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(stringResource(R.string.links_app_title), fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = if (isSyncingThumbnails && syncProgressText != null) {
-                                context.getString(
-                                    R.string.links_syncing_thumbnails_subtitle,
-                                    instanceLabel,
-                                    syncProgressText.orEmpty()
-                                )
-                            } else {
-                                instanceLabel
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AppBrandLogo(size = 30.dp)
+                        Column {
+                            Text(stringResource(R.string.links_app_title), fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (isSyncingThumbnails && syncProgressText != null) {
+                                    context.getString(
+                                        R.string.links_syncing_thumbnails_subtitle,
+                                        instanceLabel,
+                                        syncProgressText.orEmpty()
+                                    )
+                                } else {
+                                    instanceLabel
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 },
                 actions = {
