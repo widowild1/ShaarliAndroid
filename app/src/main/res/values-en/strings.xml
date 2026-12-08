@@ -30,6 +30,9 @@
     <!-- Add / edit link dialogs -->
     <string name="dialog_new_link_title">New link</string>
     <string name="dialog_edit_link_title">Edit link</string>
+    <string name="dialog_add_tag_cd">Add tag</string>
+    <string name="dialog_remove_tag_cd">Remove #%1$s</string>
+    <string name="dialog_existing_tags_label">Existing tags:</string>
     <string name="field_url_label">URL *</string>
     <string name="field_url_placeholder">https://example.org/article</string>
     <string name="field_title_label">Title</string>
@@ -109,6 +112,12 @@
 
     <!-- About -->
     <string name="about_dialog_title">About ShaarliAndroid</string>
+    <string name="about_dialog_title_shaarli">About — Shaarli</string>
+    <string name="about_app_version_label">App version</string>
+    <string name="about_shaarli_version_label">Shaarli version</string>
+    <string name="about_version_unknown_cap">Unknown</string>
+    <string name="about_developer_label">Developer</string>
+    <string name="about_developer_name">widowild</string>
     <string name="about_instance_label">Instance: %1$s</string>
     <string name="about_version_loading">Shaarli version: loading...</string>
     <string name="about_version_value">Shaarli version: %1$s</string>
@@ -122,6 +131,14 @@
     <string name="tags_delete_title">Delete tag</string>
     <string name="tags_delete_confirm">Delete tag \"%1$s\"?</string>
     <string name="tags_filter_links">View links</string>
+    <string name="tags_filter_placeholder">Filter a tag...</string>
+    <string name="tags_count_label">%1$d tag(s)</string>
+    <string name="tags_rename_cd">Rename #%1$s</string>
+    <string name="tags_delete_cd">Delete #%1$s</string>
+    <string name="tags_rename_hashtag_title">Rename #%1$s</string>
+    <string name="tags_action_validate">Confirm</string>
+    <string name="tags_delete_hashtag_title">Delete #%1$s</string>
+    <string name="tags_delete_hashtag_confirm">Delete this tag on the Shaarli instance?</string>
 
     <!-- Activity & Instance / Logs -->
     <string name="activity_screen_title">Activity &amp; Instance</string>
@@ -185,6 +202,7 @@
     <string name="backup_export_html">Export HTML</string>
     <string name="backup_import_json">Import JSON</string>
     <string name="backup_import_html">Import HTML</string>
+
     <!-- DescriptionNoteComposer -->
     <string name="composer_url_not_configured">URL not configured</string>
     <string name="composer_instance_note_header">Instance note and link (%1$s)</string>
@@ -193,14 +211,15 @@
     <string name="composer_insert_note">Insert note</string>
     <string name="composer_complete_url">Fill URL</string>
     <string name="composer_replace_url">Replace URL</string>
+
     <!-- MainScreen -->
     <string name="main_action_backup">Backup</string>
     <string name="main_fab_add">+</string>
     <string name="main_dialog_new_link_or_note">New link or note</string>
+
     <!-- ShaarliOverflowMenu -->
     <string name="menu_sync_thumbnails">Sync thumbnails</string>
     <string name="menu_activity_instance">Activity &amp; instance</string>
     <string name="menu_ai_summary_api">AI Summary (API)</string>
     <string name="menu_debug_logs">Debug logs</string>
-
 </resources>
