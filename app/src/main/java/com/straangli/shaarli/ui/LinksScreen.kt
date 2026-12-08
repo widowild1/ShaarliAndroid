@@ -1,1017 +1,146 @@
-package com.straangli.shaarli.ui
-
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
-import androidx.compose.material3.InputChipDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import com.straangli.shaarli.LinkVisibility
-import com.straangli.shaarli.R
-import com.straangli.shaarli.ShaarliDiagLog
-import com.straangli.shaarli.ShaarliOverflowMenu
-import com.straangli.shaarli.ShaarliTagItem
-import com.straangli.shaarli.data.ShaarliLink
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-
-private fun prependSummaryToDescription(summary: String, existingDescription: String): String {
-    val cleanSummary = summary.trim()
-    val cleanExisting = existingDescription.trim()
-    if (cleanSummary.isEmpty()) return existingDescription
-    if (cleanExisting.isEmpty()) return cleanSummary
-    if (cleanExisting.startsWith(cleanSummary)) return existingDescription
-    return "$cleanSummary\n\n$existingDescription"
-}
-
-@OptIn(
-    ExperimentalMaterial3Api::class,
-    ExperimentalLayoutApi::class,
-    ExperimentalFoundationApi::class
-)
 @Composable
-fun LinksScreen(
-    instanceLabel: String,
-    links: List<ShaarliLink>,
-    availableTags: List<ShaarliTagItem> = emptyList(),
-    pendingSyncIds: Set<Int> = emptySet(),
-    pendingSyncUrls: Set<String> = emptySet(),
-    searchQuery: String,
-    selectedVisibility: LinkVisibility = LinkVisibility.ALL,
-    selectedTags: List<String> = emptyList(),
-    tagFilterInput: String = "",
-    offset: Int = 0,
-    limit: Int = 20,
-    totalCount: Int? = null,
-    isLoading: Boolean,
-    errorMessage: String?,
-    snackbarHostState: SnackbarHostState,
-    bearerToken: String? = null,
-    onSearchQueryChange: (String) -> Unit,
-    onSearchSubmit: () -> Unit,
-    onVisibilityChange: (LinkVisibility) -> Unit = {},
-    onTagFilterInputChange: (String) -> Unit = {},
-    onAddTagFilter: (String) -> Unit = {},
-    onRemoveTagFilter: (String) -> Unit = {},
-    onClearAllFilters: () -> Unit = {},
-    onPreviousPage: () -> Unit = {},
-    onNextPage: () -> Unit = {},
-    onRefresh: () -> Unit,
-    onOpenTagsScreen: () -> Unit = {},
-    onOpenActivityScreen: () -> Unit = {},
-    onOpenBackupDialog: () -> Unit = {},
-    onOpenAddDialog: () -> Unit,
-    onOpenSettingsDialog: () -> Unit,
-    onOpenAboutDialog: () -> Unit = {},
-    onOpenAiConfigDialog: () -> Unit = {},
-    onEditLink: (ShaarliLink) -> Unit = {},
-    onShareLink: (ShaarliLink) -> Unit = {},
-    onDeleteLink: (ShaarliLink) -> Unit = {}
+private fun MarkdownDescriptionText(
+    markdown: String,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val clipboardManager = LocalClipboardManager.current
-    var previewLink by remember { mutableStateOf<ShaarliLink?>(null) }
-
-    var isSyncingThumbnails by remember { mutableStateOf(false) }
-    var syncProgressText by remember { mutableStateOf<String?>(null) }
-    var globalThumbRefreshTick by remember { mutableIntStateOf(0) }
-
-    val urlCopiedMsg = stringResource(R.string.links_url_copied)
-
-    LaunchedEffect(bearerToken) {
-        EntryThumbnailResolver.configureBearerTokenProvider { bearerToken }
+    val lines = remember(markdown) {
+        markdown.replace("\r\n", "\n").split("\n")
     }
 
-    val tagSuggestions = remember(tagFilterInput, availableTags, selectedTags) {
-        val query = tagFilterInput.trim().removePrefix("#").lowercase()
-        if (query.isEmpty()) {
-            emptyList()
-        } else {
-            val selectedSet = selectedTags.map { it.trim().removePrefix("#").lowercase() }.toSet()
-            val candidates = availableTags
-                .map { it.copy(name = it.name.trim().removePrefix("#")) }
-                .filter { it.name.isNotEmpty() && it.name.lowercase() !in selectedSet }
-
-            val startsWith = candidates
-                .filter { it.name.lowercase().startsWith(query) }
-                .sortedWith(compareByDescending<ShaarliTagItem> { it.count }.thenBy { it.name.lowercase() })
-
-            val contains = candidates
-                .filter { !it.name.lowercase().startsWith(query) && it.name.lowercase().contains(query) }
-                .sortedWith(compareByDescending<ShaarliTagItem> { it.count }.thenBy { it.name.lowercase() })
-
-            (startsWith + contains).take(8)
-        }
-    }
-
-    val hasPrevious = offset > 0
-    val hasNext = if (totalCount != null) {
-        offset + links.size < totalCount
-    } else {
-        links.size >= limit
-    }
-    val currentPage = (offset / limit.coerceAtLeast(1)) + 1
-    val totalPages = totalCount?.let { ((it - 1) / limit.coerceAtLeast(1)) + 1 }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(stringResource(R.string.links_app_title), fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = if (isSyncingThumbnails && syncProgressText != null) {
-                                context.getString(
-                                    R.string.links_syncing_thumbnails_subtitle,
-                                    instanceLabel,
-                                    syncProgressText.orEmpty()
-                                )
-                            } else {
-                                instanceLabel
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onOpenTagsScreen) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Label,
-                            contentDescription = stringResource(R.string.links_manage_tags_cd)
-                        )
-                    }
-                    IconButton(onClick = onRefresh) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = stringResource(R.string.links_refresh_cd)
-                        )
-                    }
-                    ShaarliOverflowMenu(
-                        onOpenSettings = onOpenSettingsDialog,
-                        onOpenActivity = onOpenActivityScreen,
-                        onOpenAbout = onOpenAboutDialog,
-                        onOpenImportExport = onOpenBackupDialog,
-                        onOpenAiConfig = onOpenAiConfigDialog,
-                        onSyncThumbnails = {
-                            if (!isSyncingThumbnails && links.isNotEmpty()) {
-                                scope.launch {
-                                    isSyncingThumbnails = true
-                                    syncProgressText = "0/${links.size}"
-                                    try {
-                                        EntryThumbnailResolver.syncThumbnailsForLinks(
-                                            items = links.map { it.url to it.description },
-                                            concurrency = 3
-                                        ) { done, total ->
-                                            syncProgressText = "$done/$total"
-                                        }
-                                        globalThumbRefreshTick += 1
-                                        snackbarHostState.showSnackbar("Vignettes synchronisées.")
-                                    } finally {
-                                        isSyncingThumbnails = false
-                                        syncProgressText = null
-                                    }
-                                }
-                            }
-                        }
-                    )
-                }
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(onClick = onOpenAddDialog) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = stringResource(R.string.links_add_cd)
-                )
-            }
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 12.dp)
-        ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = { Text(stringResource(R.string.links_search_placeholder_short)) },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = {
-                            onSearchQueryChange("")
-                            onSearchSubmit()
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Clear,
-                                contentDescription = stringResource(R.string.links_clear_cd)
-                            )
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp)
-            ) {
-                FilterChip(
-                    selected = selectedVisibility == LinkVisibility.ALL,
-                    onClick = { onVisibilityChange(LinkVisibility.ALL) },
-                    label = { Text(stringResource(R.string.links_filter_all)) }
-                )
-                FilterChip(
-                    selected = selectedVisibility == LinkVisibility.PUBLIC,
-                    onClick = { onVisibilityChange(LinkVisibility.PUBLIC) },
-                    label = { Text(stringResource(R.string.links_filter_public)) }
-                )
-                FilterChip(
-                    selected = selectedVisibility == LinkVisibility.PRIVATE,
-                    onClick = { onVisibilityChange(LinkVisibility.PRIVATE) },
-                    label = { Text(stringResource(R.string.links_filter_private)) }
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp)
-            ) {
-                OutlinedTextField(
-                    value = tagFilterInput,
-                    onValueChange = onTagFilterInputChange,
-                    placeholder = { Text(stringResource(R.string.links_filter_tag_placeholder)) },
-                    singleLine = true,
-                    trailingIcon = {
-                        if (tagFilterInput.isNotBlank()) {
-                            IconButton(onClick = { onTagFilterInputChange("") }) {
-                                Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = stringResource(R.string.links_clear_tag_cd)
-                                )
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedButton(
-                    enabled = tagFilterInput.isNotBlank(),
-                    onClick = {
-                        val cleanTag = tagFilterInput.trim().removePrefix("#")
-                        if (cleanTag.isNotEmpty()) {
-                            ShaarliDiagLog.diag("TAG_FILTER_ADD source=input tag=$cleanTag")
-                            onAddTagFilter(tagFilterInput)
-                        }
-                    }
-                ) {
-                    Text(stringResource(R.string.action_add))
-                }
-            }
-
-            if (tagSuggestions.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp)
-                ) {
-                    tagSuggestions.forEach { tag ->
-                        SuggestionChip(
-                            onClick = {
-                                ShaarliDiagLog.diag("TAG_FILTER_SELECT source=suggestion tag=${tag.name}")
-                                onAddTagFilter(tag.name)
-                                onTagFilterInputChange("")
-                            },
-                            label = {
-                                Text(
-                                    if (tag.count > 0) "#${tag.name} (${tag.count})"
-                                    else "#${tag.name}"
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-
-            if (selectedTags.isNotEmpty() || selectedVisibility != LinkVisibility.ALL || searchQuery.isNotBlank()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp)
-                ) {
-                    selectedTags.forEach { tag ->
-                        InputChip(
-                            selected = true,
-                            onClick = {
-                                ShaarliDiagLog.diag("TAG_FILTER_REMOVE tag=$tag")
-                                onRemoveTagFilter(tag)
-                            },
-                            label = { Text("#$tag") },
-                            trailingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = context.getString(R.string.links_remove_tag_cd, tag),
-                                    modifier = Modifier.size(InputChipDefaults.IconSize)
-                                )
-                            }
-                        )
-                    }
-                    AssistChip(
-                        onClick = {
-                            ShaarliDiagLog.diag("FILTERS_CLEAR")
-                            onClearAllFilters()
-                        },
-                        label = { Text(stringResource(R.string.links_reset_filters)) }
-                    )
-                }
-            }
-
-            if (!errorMessage.isNullOrBlank() && !isLoading) {
-                val cleanError = errorMessage.replace(Regex("""\s+"""), " ").take(200)
-                Text(
-                    text = cleanError,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(vertical = 6.dp)
-                )
-            }
-
-            if (isLoading && links.isEmpty()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    CircularProgressIndicator()
-                }
-            } else if (links.isEmpty()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Text(stringResource(R.string.links_empty_found))
-                }
-            } else {
-                val privateLabel = stringResource(R.string.links_visibility_private)
-                val publicLabel = stringResource(R.string.links_visibility_public)
-                val pendingSyncLabel = stringResource(R.string.links_badge_pending_sync)
-
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(links, key = { "${it.id}-${it.url}" }) { item ->
-                        val isPendingSync = item.id <= 0 ||
-                            item.id in pendingSyncIds ||
-                            (item.url.isNotBlank() && item.url.trim() in pendingSyncUrls)
-
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .combinedClickable(
-                                    onClick = {
-                                        ShaarliDiagLog.diag("PREVIEW_OPEN id=${item.id} tags=${item.tags.size} url=${item.url}")
-                                        previewLink = item
-                                    },
-                                    onLongClick = {
-                                        clipboardManager.setText(AnnotatedString(item.url))
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(urlCopiedMsg)
-                                        }
-                                    }
-                                )
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = item.title.ifBlank { item.url },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = if (isPendingSync) {
-                                                Icons.Default.Sync
-                                            } else {
-                                                Icons.Default.CloudDone
-                                            },
-                                            contentDescription = if (isPendingSync) {
-                                                pendingSyncLabel
-                                            } else {
-                                                publicLabel
-                                            },
-                                            tint = if (isPendingSync) {
-                                                MaterialTheme.colorScheme.tertiary
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
-                                            },
-                                            modifier = Modifier
-                                                .padding(start = 6.dp)
-                                                .size(20.dp)
-                                        )
-                                        Icon(
-                                            imageVector = if (item.isPrivate) {
-                                                Icons.Default.Lock
-                                            } else {
-                                                Icons.Default.Public
-                                            },
-                                            contentDescription = if (item.isPrivate) privateLabel else publicLabel,
-                                            modifier = Modifier
-                                                .padding(start = 6.dp)
-                                                .size(20.dp)
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                openLinkInBrowser(
-                                                    context = context,
-                                                    rawUrl = item.url,
-                                                    scope = scope,
-                                                    snackbarHostState = snackbarHostState
-                                                )
-                                            },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                                contentDescription = stringResource(R.string.links_open_browser_cd),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onShareLink(item) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Share,
-                                                contentDescription = stringResource(R.string.links_action_share),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onEditLink(item) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Edit,
-                                                contentDescription = stringResource(R.string.links_action_edit),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onDeleteLink(item) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = stringResource(R.string.links_action_delete),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = item.url,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable {
-                                        openLinkInBrowser(
-                                            context = context,
-                                            rawUrl = item.url,
-                                            scope = scope,
-                                            snackbarHostState = snackbarHostState
-                                        )
-                                    }
-                                )
-                                EntryThumbnail(
-                                    linkUrl = item.url,
-                                    description = item.description,
-                                    height = 140.dp,
-                                    refreshKey = globalThumbRefreshTick,
-                                    modifier = Modifier.padding(top = 6.dp)
-                                )
-                                if (item.description.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = item.description,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (item.tags.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        item.tags.forEach { tag ->
-                                            AssistChip(
-                                                onClick = {
-                                                    ShaarliDiagLog.diag("TAG_FILTER_SELECT source=card id=${item.id} tag=$tag")
-                                                    onAddTagFilter(tag)
-                                                },
-                                                label = { Text("#$tag") }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item(key = "pagination-controls") {
-                        val pageText = if (totalPages != null) {
-                            context.getString(R.string.links_page_of, currentPage, totalPages, totalCount ?: 0)
-                        } else {
-                            context.getString(R.string.links_page_number, currentPage)
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp)
-                        ) {
-                            OutlinedButton(
-                                enabled = hasPrevious && !isLoading,
-                                onClick = onPreviousPage
-                            ) {
-                                Text(stringResource(R.string.links_page_previous))
-                            }
-                            Text(
-                                text = pageText,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Button(
-                                enabled = hasNext && !isLoading,
-                                onClick = onNextPage
-                            ) {
-                                Text(stringResource(R.string.links_page_next))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    previewLink?.let { target ->
-        LinkPreviewDialog(
-            link = target,
-            globalRefreshTick = globalThumbRefreshTick,
-            onDismiss = { previewLink = null },
-            onSelectTag = { tag ->
-                ShaarliDiagLog.diag("TAG_FILTER_SELECT source=preview id=${target.id} tag=$tag")
-                previewLink = null
-                onAddTagFilter(tag)
-                onTagFilterInputChange("")
-            },
-            onCopyText = { textToCopy, message ->
-                clipboardManager.setText(AnnotatedString(textToCopy))
-                scope.launch {
-                    snackbarHostState.showSnackbar(message)
-                }
-            },
-            onPrependSummaryToDescription = { summary ->
-                ShaarliDiagLog.diag("AI_SUMMARY_PREPEND id=${target.id} chars=${summary.length}")
-                previewLink = null
-                onEditLink(
-                    target.copy(
-                        description = prependSummaryToDescription(summary, target.description)
-                    )
-                )
-            },
-            onOpenBrowser = {
-                previewLink = null
-                openLinkInBrowser(
-                    context = context,
-                    rawUrl = target.url,
-                    scope = scope,
-                    snackbarHostState = snackbarHostState
-                )
-            },
-            onEdit = {
-                previewLink = null
-                onEditLink(target)
-            }
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LinkPreviewDialog(
-    link: ShaarliLink,
-    globalRefreshTick: Int = 0,
-    onDismiss: () -> Unit,
-    onSelectTag: (String) -> Unit,
-    onCopyText: (String, String) -> Unit,
-    onPrependSummaryToDescription: (String) -> Unit,
-    onOpenBrowser: () -> Unit,
-    onEdit: () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var localThumbRefreshTick by remember(link.id, link.url) { mutableIntStateOf(0) }
-    var isRefreshingThumb by remember(link.id, link.url) { mutableStateOf(false) }
-
-    var summaryText by remember(link.id, link.url) { mutableStateOf<String?>(null) }
-    var summaryError by remember(link.id, link.url) { mutableStateOf<String?>(null) }
-    var isSummarizing by remember(link.id, link.url) { mutableStateOf(false) }
-
-    val summaryCopiedMsg = stringResource(R.string.links_ai_summary_copied)
-    val urlCopiedMsg = stringResource(R.string.links_url_copied)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = link.title.ifBlank { link.url },
-                style = MaterialTheme.typography.titleLarge
-            )
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                Text(
-                    text = link.url,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                EntryThumbnail(
-                    linkUrl = link.url,
-                    description = link.description,
-                    height = 200.dp,
-                    refreshKey = globalRefreshTick + localThumbRefreshTick
-                )
-
-                OutlinedButton(
-                    enabled = !isRefreshingThumb && link.url.isNotBlank(),
-                    onClick = {
-                        ShaarliDiagLog.diag("THUMB_REFRESH_SINGLE id=${link.id} url=${link.url}")
-                        isRefreshingThumb = true
-                        scope.launch {
-                            try {
-                                EntryThumbnailResolver.refreshThumbnailForLink(
-                                    linkUrl = link.url,
-                                    description = link.description,
-                                    forceReload = true
-                                )
-                                localThumbRefreshTick += 1
-                            } finally {
-                                isRefreshingThumb = false
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isRefreshingThumb) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .padding(end = 6.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Text(stringResource(R.string.links_refreshing_thumbnail))
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .padding(end = 6.dp)
-                        )
-                        Text(stringResource(R.string.links_refresh_thumbnail))
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (link.isPrivate) Icons.Default.Lock else Icons.Default.Public,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (link.isPrivate) {
-                            stringResource(R.string.links_visibility_private)
-                        } else {
-                            stringResource(R.string.links_visibility_public)
-                        },
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    if (link.created.isNotBlank()) {
-                        Text(
-                            text = context.getString(R.string.links_created_prefix, link.created),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                if (link.description.isNotBlank()) {
-                    Text(
-                        text = link.description,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                } else {
-                    Text(
-                        text = stringResource(R.string.links_no_description),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                OutlinedButton(
-                    enabled = !isSummarizing,
-                    onClick = {
-                        ShaarliDiagLog.diag("AI_SUMMARY_TRIGGER id=${link.id} url=${link.url}")
-                        isSummarizing = true
-                        summaryError = null
-                        scope.launch {
-                            LinkAiSummarizer.summarizeLink(
-                                context = context,
-                                url = link.url,
-                                title = link.title,
-                                description = link.description
-                            ).onSuccess { generated ->
-                                summaryText = generated
-                            }.onFailure { err ->
-                                summaryError = err.message ?: "Échec du résumé IA"
-                            }
-                            isSummarizing = false
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isSummarizing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .padding(end = 6.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Text(stringResource(R.string.links_summarizing_ai))
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .padding(end = 6.dp)
-                        )
-                        Text(stringResource(R.string.links_ai_summary_title))
-                    }
-                }
-
-                if (!summaryError.isNullOrBlank()) {
-                    Text(
-                        text = summaryError.orEmpty(),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-
-                summaryText?.let { summary ->
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(10.dp)
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.links_ai_summary_title),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TextButton(
-                                        onClick = {
-                                            onCopyText(summary, summaryCopiedMsg)
-                                        }
-                                    ) {
-                                        Text(stringResource(R.string.links_copy))
-                                    }
-                                    TextButton(
-                                        onClick = { onPrependSummaryToDescription(summary) }
-                                    ) {
-                                        Text(stringResource(R.string.links_prepend_summary))
-                                    }
-                                }
-                            }
-                            Text(
-                                text = summary,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                }
-
-                if (link.tags.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        link.tags.forEach { tag ->
-                            AssistChip(
-                                onClick = { onSelectTag(tag) },
-                                label = { Text("#$tag") }
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(
-                    onClick = {
-                        onCopyText(link.url, urlCopiedMsg)
-                        onDismiss()
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .padding(end = 4.dp)
-                    )
-                    Text(stringResource(R.string.links_copy_url))
-                }
-                TextButton(onClick = onEdit) {
-                    Text(stringResource(R.string.links_action_edit))
-                }
-                TextButton(onClick = onOpenBrowser) {
-                    Text(stringResource(R.string.links_action_open_browser))
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.links_close))
-            }
-        }
-    )
-}
-
-private fun openLinkInBrowser(
-    context: Context,
-    rawUrl: String,
-    scope: CoroutineScope,
-    snackbarHostState: SnackbarHostState
-) {
-    val trimmed = rawUrl.trim()
-    if (trimmed.isEmpty()) {
-        scope.launch { snackbarHostState.showSnackbar("URL du lien vide.") }
-        return
-    }
-
-    val normalizedUrl = if (
-        trimmed.startsWith("http://", ignoreCase = true) ||
-        trimmed.startsWith("https://", ignoreCase = true)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier
     ) {
-        trimmed
-    } else {
-        "https://$trimmed"
-    }
+        lines.take(if (maxLines == Int.MAX_VALUE) lines.size else maxLines * 2).forEach { rawLine ->
+            val trimmed = rawLine.trimEnd()
+            if (trimmed.isBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                return@forEach
+            }
 
-    val uri = Uri.parse(normalizedUrl)
-    val scheme = uri.scheme?.lowercase()
-    if (scheme != "http" && scheme != "https") {
-        scope.launch { snackbarHostState.showSnackbar("Schéma d'URL non pris en charge.") }
-        return
-    }
+            val headingMatch = Regex("""^(#{1,6})\s+(.*)$""").find(trimmed)
+            val quoteMatch = Regex("""^>\s?(.*)$""").find(trimmed)
+            val bulletMatch = Regex("""^[-*+]\s+(.*)$""").find(trimmed)
+            val orderedMatch = Regex("""^(\d+)\.\s+(.*)$""").find(trimmed)
 
-    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
+            val (displayText, style, isQuote) = when {
+                headingMatch != null -> {
+                    val level = headingMatch.groupValues[1].length
+                    val hStyle = when (level) {
+                        1 -> MaterialTheme.typography.titleMedium
+                        2 -> MaterialTheme.typography.titleSmall
+                        else -> MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    }
+                    Triple(headingMatch.groupValues[2], hStyle, false)
+                }
+                quoteMatch != null -> {
+                    Triple("« ${quoteMatch.groupValues[1]} »", MaterialTheme.typography.bodyMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), true)
+                }
+                bulletMatch != null -> {
+                    Triple("• ${bulletMatch.groupValues[1]}", MaterialTheme.typography.bodyMedium, false)
+                }
+                orderedMatch != null -> {
+                    Triple("${orderedMatch.groupValues[1]}. ${orderedMatch.groupValues[2]}", MaterialTheme.typography.bodyMedium, false)
+                }
+                else -> {
+                    Triple(trimmed, MaterialTheme.typography.bodyMedium, false)
+                }
+            }
 
-    try {
-        context.startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        scope.launch {
-            snackbarHostState.showSnackbar("Aucun navigateur disponible pour ouvrir ce lien.")
+            val annotated = remember(displayText) {
+                parseInlineMarkdown(displayText)
+            }
+
+            Text(
+                text = annotated,
+                style = style,
+                color = if (isQuote) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                maxLines = if (maxLines == Int.MAX_VALUE) Int.MAX_VALUE else 3,
+                overflow = overflow
+            )
         }
     }
+}
+
+private fun parseInlineMarkdown(text: String): AnnotatedString {
+    val builder = AnnotatedString.Builder()
+    var i = 0
+    while (i < text.length) {
+        when {
+            text.startsWith("**", i) -> {
+                val end = text.indexOf("**", i + 2)
+                if (end > i + 2) {
+                    val inner = text.substring(i + 2, end)
+                    val startIdx = builder.length
+                    builder.append(inner)
+                    builder.addStyle(
+                        androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold),
+                        startIdx,
+                        builder.length
+                    )
+                    i = end + 2
+                    continue
+                }
+            }
+            text[i] == '*' || text[i] == '_' -> {
+                val delim = text[i]
+                val end = text.indexOf(delim, i + 1)
+                if (end > i + 1) {
+                    val inner = text.substring(i + 1, end)
+                    val startIdx = builder.length
+                    builder.append(inner)
+                    builder.addStyle(
+                        androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+                        startIdx,
+                        builder.length
+                    )
+                    i = end + 1
+                    continue
+                }
+            }
+            text[i] == '`' -> {
+                val end = text.indexOf('`', i + 1)
+                if (end > i + 1) {
+                    val inner = text.substring(i + 1, end)
+                    val startIdx = builder.length
+                    builder.append(inner)
+                    builder.addStyle(
+                        androidx.compose.ui.text.SpanStyle(
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                        ),
+                        startIdx,
+                        builder.length
+                    )
+                    i = end + 1
+                    continue
+                }
+            }
+            text[i] == '[' -> {
+                val closeBracket = text.indexOf(']', i + 1)
+                if (closeBracket > i + 1 && closeBracket + 1 < text.length && text[closeBracket + 1] == '(') {
+                    val closeParen = text.indexOf(')', closeBracket + 2)
+                    if (closeParen > closeBracket + 2) {
+                        val label = text.substring(i + 1, closeBracket)
+                        val linkUrl = text.substring(closeBracket + 2, closeParen)
+                        val startIdx = builder.length
+                        builder.append("$label ($linkUrl)")
+                        builder.addStyle(
+                            androidx.compose.ui.text.SpanStyle(
+                                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline
+                            ),
+                            startIdx,
+                            builder.length
+                        )
+                        i = closeParen + 1
+                        continue
+                    }
+                }
+            }
+        }
+        builder.append(text[i])
+        i += 1
+    }
+    return builder.toAnnotatedString()
 }
