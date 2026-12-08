@@ -26,21 +26,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.R
 import com.straangli.shaarli.data.ShaarliConfig
 
 private data class LanguageOption(
     val tag: String,
-    val label: String
+    val labelResId: Int
 )
 
 private val LANGUAGE_OPTIONS = listOf(
-    LanguageOption(tag = ShaarliConfig.DEFAULT_APP_LANGUAGE, label = "Système"),
-    LanguageOption(tag = "fr", label = "Français"),
-    LanguageOption(tag = "en", label = "English")
+    LanguageOption(tag = ShaarliConfig.DEFAULT_APP_LANGUAGE, labelResId = R.string.language_system),
+    LanguageOption(tag = "fr", labelResId = R.string.language_fr),
+    LanguageOption(tag = "en", labelResId = R.string.language_en)
 )
 
 @Composable
@@ -61,7 +63,7 @@ fun SettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Configuration Shaarli") },
+        title = { Text(stringResource(R.string.settings_dialog_title)) },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -70,8 +72,8 @@ fun SettingsDialog(
                 OutlinedTextField(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
-                    label = { Text("URL de l'instance") },
-                    placeholder = { Text("https://shaarli.example.org") },
+                    label = { Text(stringResource(R.string.settings_instance_url_label)) },
+                    placeholder = { Text(stringResource(R.string.settings_instance_url_placeholder)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth()
@@ -79,7 +81,7 @@ fun SettingsDialog(
                 OutlinedTextField(
                     value = apiSecret,
                     onValueChange = { apiSecret = it },
-                    label = { Text("Clé secrète API") },
+                    label = { Text(stringResource(R.string.settings_api_secret_label)) },
                     singleLine = true,
                     visualTransformation = if (showSecret) {
                         VisualTransformation.None
@@ -94,7 +96,7 @@ fun SettingsDialog(
                                 } else {
                                     Icons.Default.Visibility
                                 },
-                                contentDescription = "Afficher ou masquer la clé API"
+                                contentDescription = stringResource(R.string.settings_toggle_secret_cd)
                             )
                         }
                     },
@@ -105,7 +107,7 @@ fun SettingsDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Langue de l'application",
+                        text = stringResource(R.string.settings_language_label),
                         style = MaterialTheme.typography.labelLarge
                     )
                     Row(
@@ -116,7 +118,7 @@ fun SettingsDialog(
                             FilterChip(
                                 selected = appLanguage.equals(option.tag, ignoreCase = true),
                                 onClick = { appLanguage = option.tag },
-                                label = { Text(option.label) }
+                                label = { Text(stringResource(option.labelResId)) }
                             )
                         }
                     }
@@ -133,7 +135,7 @@ fun SettingsDialog(
                         onCheckedChange = { defaultPrivateLinks = it }
                     )
                     Text(
-                        text = "Nouveaux liens privés par défaut",
+                        text = stringResource(R.string.settings_default_private_links),
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(start = 8.dp)
                     )
@@ -153,12 +155,12 @@ fun SettingsDialog(
                     )
                 }
             ) {
-                Text("Enregistrer")
+                Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Annuler")
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
