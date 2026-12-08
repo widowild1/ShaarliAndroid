@@ -222,4 +222,11 @@
     <string name="menu_activity_instance">Activity &amp; instance</string>
     <string name="menu_ai_summary_api">AI Summary (API)</string>
     <string name="menu_debug_logs">Debug logs</string>
+    <string name="ai_config_title">AI Engines Configuration</string>
+    <string name="ai_endpoint_label">API Endpoint</string>
+    <string name="ai_endpoint_placeholder">https://generativelanguage.googleapis.com/v1beta/openai/chat/completions</string>
+    <string name="ai_model_label">Model</string>
+    <string name="ai_model_placeholder">gemini-2.5-flash</string>
+    <string name="ai_api_key_label">API Key</string>
+
 </resources>
