@@ -1,290 +1,718 @@
 package com.straangli.shaarli
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.util.Base64
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 
-data class EditableLink(
-    val id: Long,
-    val url: String,
-    val title: String,
-    val description: String = "",
-    val tags: List<String> = emptyList(),
-    val isPrivate: Boolean = false,
-    val instanceUrl: String = ""
+private data class FetchedPageMeta(
+    val title: String = "",
+    val description: String = ""
 )
 
-fun interface LinkUpdater {
-    suspend fun updateLink(link: EditableLink): Result<EditableLink>
+private fun isLikelyNetworkError(throwable: Throwable?): Boolean {
+    var current: Throwable? = throwable
+    while (current != null) {
+        if (current is IOException) return true
+        val name = current.javaClass.simpleName.lowercase()
+        val msg = current.message.orEmpty().lowercase()
+        if (
+            "socket" in name ||
+            "connect" in name ||
+            "timeout" in name ||
+            "network" in name ||
+            "host" in name ||
+            "unable to resolve host" in msg ||
+            "network is unreachable" in msg ||
+            "failed to connect" in msg ||
+            "connection refused" in msg ||
+            "timed out" in msg
+        ) {
+            return true
+        }
+        current = current.cause
+    }
+    return false
 }
 
-object ShaarliJwtSigner {
-    fun createHs512Token(
-        apiSecret: String,
-        nowEpochSeconds: Long = System.currentTimeMillis() / 1000L
-    ): String {
-        val cleanSecret = apiSecret.trim()
-        require(cleanSecret.isNotEmpty()) { "Clé secrète API manquante" }
-
-        val headerJson = JSONObject()
-            .put("alg", "HS512")
-            .put("typ", "JWT")
-
-        val payloadJson = JSONObject()
-            .put("iat", nowEpochSeconds)
-
-        val encoder = Base64.getUrlEncoder().withoutPadding()
-        val encodedHeader = encoder.encodeToString(headerJson.toString().toByteArray(StandardCharsets.UTF_8))
-        val encodedPayload = encoder.encodeToString(payloadJson.toString().toByteArray(StandardCharsets.UTF_8))
-        val signingInput = "$encodedHeader.$encodedPayload"
-
-        val mac = Mac.getInstance("HmacSHA512")
-        mac.init(SecretKeySpec(cleanSecret.toByteArray(StandardCharsets.UTF_8), "HmacSHA512"))
-        val signature = mac.doFinal(signingInput.toByteArray(StandardCharsets.UTF_8))
-        val encodedSignature = encoder.encodeToString(signature)
-
-        return "$signingInput.$encodedSignature"
-    }
+private fun decodeBasicHtmlEntities(raw: String): String {
+    return raw
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#039;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace(Regex("""&#(\d+);""")) { match ->
+            val code = match.groupValues[1].toIntOrNull()
+            if (code != null && code in 32..0x10FFFF) code.toChar().toString() else match.value
+        }
+        .replace(Regex("""\s+"""), " ")
+        .trim()
 }
 
-internal object ShaarliJwtGate {
-    private const val RETRY_401_DELAY_MS = 2_100L
-    private const val POST_REQUEST_SPACING_MS = 350L
-    private val requestMutex = Mutex()
-    private val jwtMutex = Mutex()
+private fun extractMetaContent(html: String, attrName: String, attrValue: String): String? {
+    val pattern1 = Regex(
+        """<meta\b[^>]*\b$attrName\s*=\s*["']${Regex.escape(attrValue)}["'][^>]*\bcontent\s*=\s*["']([^"']*)["'][^>]*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    val pattern2 = Regex(
+        """<meta\b[^>]*\bcontent\s*=\s*["']([^"']*)["'][^>]*\b$attrName\s*=\s*["']${Regex.escape(attrValue)}["'][^>]*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    val match = pattern1.find(html) ?: pattern2.find(html) ?: return null
+    val decoded = decodeBasicHtmlEntities(match.groupValues[1])
+    return decoded.takeIf { it.isNotEmpty() }
+}
 
-    internal suspend fun nextToken(apiSecret: String): String = jwtMutex.withLock {
-        val nowEpochSeconds = System.currentTimeMillis() / 1000L
-        val cleanSecret = apiSecret.trim()
-        val token = ShaarliJwtSigner.createHs512Token(
-            apiSecret = cleanSecret,
-            nowEpochSeconds = nowEpochSeconds
+private fun extractFirstParagraph(html: String): String? {
+    val cleanedHtml = html
+        .replace(
+            Regex("""<(script|style|nav|header|footer|aside)\b[^>]*>.*?</\1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+            " "
         )
-        ShaarliDiagLog.jwt(
-            "iat=$nowEpochSeconds secretLen=${cleanSecret.length} secretPrefix=${cleanSecret.take(4)} bearer=$token"
-        )
-        token
+    val pMatches = Regex("""<p\b[^>]*>(.*?)</p>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        .findAll(cleanedHtml)
+    for (m in pMatches) {
+        val plain = decodeBasicHtmlEntities(m.groupValues[1].replace(Regex("""<[^>]+>"""), " "))
+        if (plain.length >= 40) {
+            return plain.take(280)
+        }
+    }
+    return null
+}
+
+private suspend fun fetchPageMetadata(rawUrl: String): FetchedPageMeta = withContext(Dispatchers.IO) {
+    val trimmed = rawUrl.trim()
+    val normalized = when {
+        trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+        trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
+        else -> return@withContext FetchedPageMeta()
     }
 
-    internal suspend fun <T> runWithSingle401Retry(
-        apiSecret: String,
-        sendOnce: (token: String) -> Pair<Int, String>,
-        onSuccessBody: (body: String) -> T
-    ): T = requestMutex.withLock {
+    runCatching {
+        val conn = (URL(normalized).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 6_000
+            readTimeout = 6_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile; ShaarliAndroid)")
+            setRequestProperty("Accept", "text/html,application/xhtml+xml")
+        }
         try {
-            val firstToken = nextToken(apiSecret)
-            val (firstCode, firstBody) = sendOnce(firstToken)
-            if (firstCode in 200..299) {
-                return@withLock onSuccessBody(firstBody)
-            }
-
-            if (firstCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
-                delay(RETRY_401_DELAY_MS)
-                val retryToken = nextToken(apiSecret)
-                val (retryCode, retryBody) = sendOnce(retryToken)
-                if (retryCode in 200..299) {
-                    return@withLock onSuccessBody(retryBody)
+            val code = conn.responseCode
+            if (code !in 200..299) return@withContext FetchedPageMeta()
+            val html = BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8)).use { reader ->
+                val sb = StringBuilder()
+                val buf = CharArray(2048)
+                var total = 0
+                while (total < 120_000) {
+                    val read = reader.read(buf)
+                    if (read <= 0) break
+                    sb.append(buf, 0, read)
+                    total += read
                 }
-                error("Erreur HTTP $retryCode : $retryBody")
+                sb.toString()
             }
 
-            error("Erreur HTTP $firstCode : $firstBody")
+            val rawTitle = extractMetaContent(html, "property", "og:title")
+                ?: Regex("""<title\b[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                    .find(html)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.let { decodeBasicHtmlEntities(it.replace(Regex("""<[^>]+>"""), " ")) }
+                ?: ""
+
+            val rawDesc = extractMetaContent(html, "name", "description")
+                ?: extractMetaContent(html, "property", "og:description")
+                ?: extractMetaContent(html, "name", "twitter:description")
+                ?: extractFirstParagraph(html)
+                ?: ""
+
+            FetchedPageMeta(
+                title = rawTitle.trim(),
+                description = rawDesc.trim()
+            )
         } finally {
-            delay(POST_REQUEST_SPACING_MS)
+            conn.disconnect()
         }
-    }
+    }.getOrDefault(FetchedPageMeta())
 }
 
-class ShaarliRestLinkUpdater(
-    private val baseUrl: String,
-    private val apiSecret: String
-) : LinkUpdater {
+private fun buildFallbackDescription(
+    fetchedDescription: String,
+    title: String,
+    url: String
+): String {
+    val cleanDesc = fetchedDescription.trim()
+    if (cleanDesc.isNotEmpty()) return cleanDesc
 
-    override suspend fun updateLink(link: EditableLink): Result<EditableLink> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanBase = baseUrl.trim().trimEnd('/')
-            val cleanSecret = apiSecret.trim()
-            require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
-            require(cleanSecret.isNotEmpty()) { "Clé secrète API manquante" }
+    val cleanTitle = title.trim()
+    if (cleanTitle.isNotEmpty() && !cleanTitle.equals(url.trim(), ignoreCase = true)) {
+        return cleanTitle
+    }
+    return ""
+}
 
-            val endpoint = URL("$cleanBase/api/v1/links/${link.id}")
-            val payload = JSONObject()
-                .put("url", link.url.trim())
-                .put("title", link.title.trim())
-                .put("description", link.description)
-                .put("tags", JSONArray(link.tags.map { it.trim() }.filter { it.isNotEmpty() }))
-                .put("private", link.isPrivate)
-                .toString()
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AddLinkDialog(
+    instanceUrl: String,
+    initialUrl: String = "",
+    initialTitle: String = "",
+    availableTags: List<ShaarliTagItem> = emptyList(),
+    isSubmitting: Boolean = false,
+    errorMessage: String? = null,
+    onDismiss: () -> Unit,
+    onSubmit: (EditableLink) -> Unit
+) {
+    var url by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
+    var description by remember { mutableStateOf("") }
+    var tagInput by remember { mutableStateOf("") }
+    var tags by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isPrivate by remember { mutableStateOf(false) }
 
-            ShaarliJwtGate.runWithSingle401Retry(
-                apiSecret = cleanSecret,
-                sendOnce = { jwt ->
-                    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "PUT"
-                        doOutput = true
-                        connectTimeout = 15_000
-                        readTimeout = 15_000
-                        setRequestProperty("Authorization", "Bearer $jwt")
-                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                        setRequestProperty("Accept", "application/json")
-                    }
+    var userEditedTitle by remember(initialTitle) { mutableStateOf(initialTitle.isNotBlank()) }
+    var userEditedDescription by remember { mutableStateOf(false) }
+    var isFetchingMeta by remember { mutableStateOf(false) }
 
-                    try {
-                        OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
-                            writer.write(payload)
-                            writer.flush()
+    LaunchedEffect(url) {
+        val candidateUrl = url.trim()
+        if (candidateUrl.length < 4 || !candidateUrl.contains(".")) {
+            isFetchingMeta = false
+            return@LaunchedEffect
+        }
+        delay(650L)
+        isFetchingMeta = true
+        val meta = fetchPageMetadata(candidateUrl)
+        isFetchingMeta = false
+
+        val resolvedTitle = if (!userEditedTitle && title.isBlank() && meta.title.isNotBlank()) {
+            title = meta.title
+            meta.title
+        } else {
+            title
+        }
+
+        if (!userEditedDescription && description.isBlank()) {
+            val fallback = buildFallbackDescription(
+                fetchedDescription = meta.description,
+                title = resolvedTitle,
+                url = candidateUrl
+            )
+            if (fallback.isNotEmpty()) {
+                description = fallback
+            }
+        }
+    }
+
+    LaunchedEffect(title) {
+        if (!userEditedDescription && description.isBlank() && !isFetchingMeta) {
+            val fallback = buildFallbackDescription(
+                fetchedDescription = "",
+                title = title,
+                url = url
+            )
+            if (fallback.isNotEmpty()) {
+                description = fallback
+            }
+        }
+    }
+
+    fun addTagFromInput() {
+        val clean = tagInput.trim().removePrefix("#")
+        if (clean.isNotEmpty() && tags.none { it.equals(clean, ignoreCase = true) }) {
+            tags = tags + clean
+        }
+        tagInput = ""
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        title = { Text("Nouveau lien") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("URL *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = {
+                        title = it
+                        userEditedTitle = true
+                    },
+                    label = { Text("Titre") },
+                    singleLine = true,
+                    trailingIcon = {
+                        if (isFetchingMeta) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.padding(end = 4.dp),
+                                strokeWidth = 2.dp
+                            )
                         }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-                        val code = connection.responseCode
-                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                        val responseBody = stream?.let { input ->
-                            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-                        }.orEmpty()
-                        code to responseBody
-                    } finally {
-                        connection.disconnect()
-                    }
-                },
-                onSuccessBody = { responseBody ->
-                    if (responseBody.isBlank()) {
-                        link
-                    } else {
-                        parseUpdatedLink(responseBody, fallback = link)
+                DescriptionNoteComposer(
+                    instanceUrl = instanceUrl,
+                    description = description,
+                    onDescriptionChange = {
+                        description = it
+                        userEditedDescription = true
+                    },
+                    currentUrl = url,
+                    onUrlChange = { url = it }
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = tagInput,
+                        onValueChange = { tagInput = it },
+                        label = { Text("Ajouter un tag") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { addTagFromInput() },
+                        enabled = tagInput.trim().removePrefix("#").isNotEmpty()
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Ajouter le tag")
                     }
                 }
-            )
-        }
-    }
 
-    suspend fun deleteLink(linkId: Long): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanBase = baseUrl.trim().trimEnd('/')
-            val cleanSecret = apiSecret.trim()
-            require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
-            require(cleanSecret.isNotEmpty()) { "Clé secrète API manquante" }
-
-            val endpoint = URL("$cleanBase/api/v1/links/$linkId")
-
-            ShaarliJwtGate.runWithSingle401Retry(
-                apiSecret = cleanSecret,
-                sendOnce = { jwt ->
-                    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "DELETE"
-                        connectTimeout = 15_000
-                        readTimeout = 15_000
-                        setRequestProperty("Authorization", "Bearer $jwt")
-                        setRequestProperty("Accept", "application/json")
+                if (tags.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        tags.forEach { tag ->
+                            InputChip(
+                                selected = true,
+                                onClick = {
+                                    tags = tags.filterNot { it.equals(tag, ignoreCase = true) }
+                                },
+                                label = { Text("#$tag") },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Retirer #$tag"
+                                    )
+                                }
+                            )
+                        }
                     }
+                }
 
-                    try {
-                        val code = connection.responseCode
-                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                        val body = stream?.let { input ->
-                            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-                        }.orEmpty()
-                        code to body
-                    } finally {
-                        connection.disconnect()
+                if (availableTags.isNotEmpty()) {
+                    val suggestions = remember(availableTags, tags) {
+                        availableTags
+                            .filter { item -> tags.none { it.equals(item.name, ignoreCase = true) } }
+                            .take(6)
                     }
-                },
-                onSuccessBody = { Unit }
-            )
-        }
-    }
+                    if (suggestions.isNotEmpty()) {
+                        Text(
+                            text = "Tags existants :",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            suggestions.forEach { item ->
+                                InputChip(
+                                    selected = false,
+                                    onClick = { tags = tags + item.name },
+                                    label = { Text("#${item.name}") }
+                                )
+                            }
+                        }
+                    }
+                }
 
-    private fun parseUpdatedLink(responseBody: String, fallback: EditableLink): EditableLink {
-        if (responseBody.isBlank()) return fallback
-        val root = JSONObject(responseBody)
-        val obj = root.optJSONObject("data") ?: root
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(
+                        checked = isPrivate,
+                        onCheckedChange = { isPrivate = it }
+                    )
+                    Text(
+                        text = "Lien privé",
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
 
-        val parsedTags = mutableListOf<String>()
-        val tagsArray = obj.optJSONArray("tags")
-        if (tagsArray != null) {
-            for (i in 0 until tagsArray.length()) {
-                val tag = tagsArray.optString(i).trim()
-                if (tag.isNotEmpty()) {
-                    parsedTags.add(tag)
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
-        } else {
-            parsedTags.addAll(fallback.tags)
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSubmitting && url.trim().isNotEmpty(),
+                onClick = {
+                    val pendingTag = tagInput.trim().removePrefix("#")
+                    val finalTags = if (
+                        pendingTag.isNotEmpty() &&
+                        tags.none { it.equals(pendingTag, ignoreCase = true) }
+                    ) {
+                        tags + pendingTag
+                    } else {
+                        tags
+                    }
+                    onSubmit(
+                        EditableLink(
+                            id = 0L,
+                            url = url.trim(),
+                            title = title.trim(),
+                            description = description,
+                            tags = finalTags,
+                            isPrivate = isPrivate,
+                            instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(instanceUrl)
+                        )
+                    )
+                }
+            ) {
+                Text(if (isSubmitting) "Enregistrement..." else "Enregistrer")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSubmitting,
+                onClick = onDismiss
+            ) {
+                Text("Annuler")
+            }
         }
-
-        return EditableLink(
-            id = obj.optLong("id", fallback.id),
-            url = obj.optString("url", fallback.url).ifBlank { fallback.url },
-            title = obj.optString("title", fallback.title),
-            description = obj.optString("description", fallback.description),
-            tags = parsedTags,
-            isPrivate = obj.optBoolean("private", fallback.isPrivate),
-            instanceUrl = fallback.instanceUrl
-        )
-    }
+    )
 }
 
-class ShaarliInfoApiClient(
-    private val baseUrl: String,
-    private val apiSecret: String
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EditLinkDialog(
+    link: EditableLink,
+    updater: LinkUpdater,
+    instanceUrl: String = link.instanceUrl,
+    availableTags: List<ShaarliTagItem> = emptyList(),
+    onDismiss: () -> Unit,
+    onSaved: (EditableLink) -> Unit
 ) {
-    suspend fun fetchShaarliVersion(): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanBase = baseUrl.trim().trimEnd('/')
-            val cleanSecret = apiSecret.trim()
-            require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
-            require(cleanSecret.isNotEmpty()) { "Clé secrète API manquante" }
+    val scope = rememberCoroutineScope()
 
-            val endpoint = URL("$cleanBase/api/v1/info")
+    var url by remember(link.id) { mutableStateOf(link.url) }
+    var title by remember(link.id) { mutableStateOf(link.title) }
+    var description by remember(link.id) { mutableStateOf(link.description) }
+    var tagInput by remember(link.id) { mutableStateOf("") }
+    var tags by remember(link.id) { mutableStateOf(link.tags) }
+    var isPrivate by remember(link.id) { mutableStateOf(link.isPrivate) }
+    var isSaving by remember { mutableStateOf(false) }
+    var isFetchingDescription by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
 
-            ShaarliJwtGate.runWithSingle401Retry(
-                apiSecret = cleanSecret,
-                sendOnce = { jwt ->
-                    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 15_000
-                        readTimeout = 15_000
-                        setRequestProperty("Authorization", "Bearer $jwt")
-                        setRequestProperty("Accept", "application/json")
-                    }
-
-                    try {
-                        val reqProps = connection.requestProperties
-                        val code = connection.responseCode
-                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                        val body = stream?.let { input ->
-                            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-                        }.orEmpty()
-                        ShaarliDiagLog.http(
-                            "GET ${connection.url} reqProps=$reqProps -> code=$code body=$body"
-                        )
-                        code to body
-                    } finally {
-                        connection.disconnect()
-                    }
-                },
-                onSuccessBody = { body ->
-                    val json = JSONObject(body)
-                    val infoObj = json.optJSONObject("data") ?: json
-                    val version = infoObj.optString("version")
-                        .ifBlank { infoObj.optString("shaarli_version") }
-                        .trim()
-
-                    require(version.isNotEmpty()) { "Version Shaarli absente de la réponse API" }
-                    version
-                }
-            )
-        }
+    val effectiveInstanceUrl = remember(instanceUrl, link.instanceUrl) {
+        InstanceNoteBuilder.normalizeInstanceUrl(instanceUrl.ifBlank { link.instanceUrl })
     }
+
+    fun addTagFromInput() {
+        val clean = tagInput.trim().removePrefix("#")
+        if (clean.isNotEmpty() && tags.none { it.equals(clean, ignoreCase = true) }) {
+            tags = tags + clean
+        }
+        tagInput = ""
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        title = { Text("Modifier le lien") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("URL *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Titre") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedButton(
+                    enabled = !isSaving && !isFetchingDescription && url.trim().isNotEmpty(),
+                    onClick = {
+                        isFetchingDescription = true
+                        saveError = null
+                        scope.launch {
+                            val meta = fetchPageMetadata(url.trim())
+                            val resolvedTitle = title.trim().ifBlank { meta.title }
+                            if (title.isBlank() && meta.title.isNotBlank()) {
+                                title = meta.title
+                            }
+                            val resolvedDesc = buildFallbackDescription(
+                                fetchedDescription = meta.description,
+                                title = resolvedTitle,
+                                url = url.trim()
+                            )
+                            if (resolvedDesc.isNotBlank()) {
+                                description = resolvedDesc
+                            } else {
+                                saveError = "Aucune description trouvée sur la page."
+                            }
+                            isFetchingDescription = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isFetchingDescription) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(end = 6.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text("Récupération description...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(end = 6.dp)
+                        )
+                        Text("Récupérer description")
+                    }
+                }
+
+                DescriptionNoteComposer(
+                    instanceUrl = effectiveInstanceUrl,
+                    description = description,
+                    onDescriptionChange = { description = it },
+                    currentUrl = url,
+                    onUrlChange = { url = it },
+                    defaultTargetPathOrId = link.id.takeIf { it > 0L }?.toString()
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = tagInput,
+                        onValueChange = { tagInput = it },
+                        label = { Text("Ajouter un tag") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { addTagFromInput() },
+                        enabled = tagInput.trim().removePrefix("#").isNotEmpty()
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Ajouter le tag")
+                    }
+                }
+
+                if (tags.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        tags.forEach { tag ->
+                            InputChip(
+                                selected = true,
+                                onClick = {
+                                    tags = tags.filterNot { it.equals(tag, ignoreCase = true) }
+                                },
+                                label = { Text("#$tag") },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Retirer #$tag"
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (availableTags.isNotEmpty()) {
+                    val suggestions = remember(availableTags, tags) {
+                        availableTags
+                            .filter { item -> tags.none { it.equals(item.name, ignoreCase = true) } }
+                            .take(6)
+                    }
+                    if (suggestions.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Tags existants :",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            suggestions.forEach { item ->
+                                InputChip(
+                                    selected = false,
+                                    onClick = { tags = tags + item.name },
+                                    label = { Text("#${item.name}") }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(
+                        checked = isPrivate,
+                        onCheckedChange = { isPrivate = it }
+                    )
+                    Text(
+                        text = "Lien privé",
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+
+                if (!saveError.isNullOrBlank()) {
+                    Text(
+                        text = saveError.orEmpty(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSaving && !isFetchingDescription && url.trim().isNotEmpty(),
+                onClick = {
+                    val pendingTag = tagInput.trim().removePrefix("#")
+                    val finalTags = if (
+                        pendingTag.isNotEmpty() &&
+                        tags.none { it.equals(pendingTag, ignoreCase = true) }
+                    ) {
+                        tags + pendingTag
+                    } else {
+                        tags
+                    }
+                    val updated = link.copy(
+                        url = url.trim(),
+                        title = title.trim(),
+                        description = description,
+                        tags = finalTags,
+                        isPrivate = isPrivate,
+                        instanceUrl = effectiveInstanceUrl
+                    )
+                    isSaving = true
+                    saveError = null
+                    scope.launch {
+                        updater.updateLink(updated)
+                            .onSuccess { saved ->
+                                onSaved(saved.copy(instanceUrl = effectiveInstanceUrl))
+                            }
+                            .onFailure { err ->
+                                if (isLikelyNetworkError(err)) {
+                                    onSaved(updated)
+                                } else {
+                                    saveError = err.message ?: "Échec de la mise à jour"
+                                }
+                            }
+                        isSaving = false
+                    }
+                }
+            ) {
+                Text(if (isSaving) "Enregistrement..." else "Enregistrer")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isSaving && !isFetchingDescription,
+                onClick = onDismiss
+            ) {
+                Text("Annuler")
+            }
+        }
+    )
 }
