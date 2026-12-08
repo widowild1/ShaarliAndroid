@@ -34,9 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.R
 import com.straangli.shaarli.ShaarliActionItem
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.data.ClientBookmarkCache
@@ -115,12 +117,17 @@ fun ActivityScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Activité & Instance", fontWeight = FontWeight.SemiBold) },
+                title = {
+                    Text(
+                        text = stringResource(R.string.activity_screen_title),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Retour"
+                            contentDescription = stringResource(R.string.action_back)
                         )
                     }
                 },
@@ -129,7 +136,10 @@ fun ActivityScreen(
                         onClick = { loadActivitySequentially() },
                         enabled = !isLoading
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = stringResource(R.string.action_refresh)
+                        )
                     }
                 }
             )
@@ -143,34 +153,40 @@ fun ActivityScreen(
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
+            val defaultInstanceTitle = stringResource(R.string.activity_default_instance_title)
+            val unknownVersion = stringResource(R.string.activity_version_unknown)
+
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(
-                        text = instanceInfo?.title?.ifBlank { "Instance Shaarli" } ?: "Instance Shaarli",
+                        text = instanceInfo?.title?.ifBlank { defaultInstanceTitle } ?: defaultInstanceTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     instanceInfo?.let { info ->
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Version : ${info.version.ifBlank { "inconnue" }}",
+                            text = context.getString(
+                                R.string.activity_version_label,
+                                info.version.ifBlank { unknownVersion }
+                            ),
                             style = MaterialTheme.typography.bodyMedium
                         )
                         info.globalCounter?.let { pub ->
                             Text(
-                                text = "Liens publics : $pub",
+                                text = context.getString(R.string.activity_public_links_label, pub),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                         info.privateCounter?.let { priv ->
                             Text(
-                                text = "Liens privés : $priv",
+                                text = context.getString(R.string.activity_private_links_label, priv),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                         info.timezone?.let { tz ->
                             Text(
-                                text = "Fuseau horaire : $tz",
+                                text = context.getString(R.string.activity_timezone_label, tz),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -194,7 +210,7 @@ fun ActivityScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Journal des actions",
+                    text = stringResource(R.string.activity_actions_journal_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -221,9 +237,10 @@ fun ActivityScreen(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    Text("Aucune action récente.")
+                    Text(stringResource(R.string.activity_no_recent_actions))
                 }
             } else {
+                val defaultActionType = stringResource(R.string.activity_default_action_type)
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
@@ -233,7 +250,7 @@ fun ActivityScreen(
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
-                                    text = item.type.ifBlank { "Action" },
+                                    text = item.type.ifBlank { defaultActionType },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Medium
                                 )
