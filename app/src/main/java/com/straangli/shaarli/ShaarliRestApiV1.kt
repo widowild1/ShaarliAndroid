@@ -508,6 +508,9 @@ class ShaarliRestApiV1(
         val urlVal = obj.optString("url", fallback?.url.orEmpty()).trim()
         val titleVal = obj.optString("title", fallback?.title.orEmpty())
         val descVal = obj.optString("description", fallback?.description.orEmpty())
+        val shorturlVal = obj.optString("shorturl", fallback?.shorturl.orEmpty()).trim()
+        val createdVal = obj.optString("created", fallback?.created.orEmpty()).trim()
+        val updatedVal = obj.optString("updated", fallback?.updated.orEmpty()).trim()
         val privateVal = if (obj.has("private")) {
             obj.optBoolean("private", fallback?.isPrivate ?: false)
         } else {
@@ -520,7 +523,11 @@ class ShaarliRestApiV1(
             title = titleVal,
             description = descVal,
             tags = parsedTags,
-            isPrivate = privateVal
+            isPrivate = privateVal,
+            instanceUrl = fallback?.instanceUrl.orEmpty(),
+            shorturl = shorturlVal,
+            created = createdVal,
+            updated = updatedVal
         )
     }
 
