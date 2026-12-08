@@ -1,7 +1,11 @@
 package com.straangli.shaarli
 
+import android.app.LocaleManager
+import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -10,11 +14,36 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.straangli.shaarli.data.ConfigRepository
 import com.straangli.shaarli.ui.ShaarliApp
+import java.util.Locale
 
 data class SharedPayload(
     val url: String,
     val title: String
 )
+
+fun applyAppLanguage(context: Context, languageTag: String) {
+    val cleanTag = languageTag.trim()
+    val localeList = if (cleanTag.isEmpty() || cleanTag.equals("system", ignoreCase = true)) {
+        LocaleList.getEmptyLocaleList()
+    } else {
+        LocaleList(Locale.forLanguageTag(cleanTag))
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.getSystemService(LocaleManager::class.java)?.applicationLocales = localeList
+    } else {
+        val targetLocale = if (localeList.isEmpty) {
+            Locale.getDefault()
+        } else {
+            localeList[0]
+        }
+        Locale.setDefault(targetLocale)
+        val config = context.resources.configuration
+        config.setLocale(targetLocale)
+        @Suppress("DEPRECATION")
+        context.resources.updateConfiguration(config, context.resources.displayMetrics)
+    }
+}
 
 class MainActivity : ComponentActivity() {
     private var sharedState by mutableStateOf<SharedPayload?>(null)
@@ -24,6 +53,7 @@ class MainActivity : ComponentActivity() {
         ShaarliDiagLog.init(this)
         sharedState = extractSharedPayload(intent)
         val configRepo = ConfigRepository(applicationContext)
+        applyAppLanguage(this, configRepo.loadConfig().appLanguage)
 
         setContent {
             MaterialTheme {
