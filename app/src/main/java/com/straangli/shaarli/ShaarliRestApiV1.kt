@@ -104,6 +104,8 @@ class ShaarliRestApiV1(
                     }
 
                     try {
+                        val reqProps = connection.requestProperties
+
                         if (jsonBody != null) {
                             OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
                                 writer.write(jsonBody)
@@ -111,7 +113,6 @@ class ShaarliRestApiV1(
                             }
                         }
 
-                        val reqProps = connection.requestProperties
                         val code = connection.responseCode
                         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                         val body = stream?.let { input ->
