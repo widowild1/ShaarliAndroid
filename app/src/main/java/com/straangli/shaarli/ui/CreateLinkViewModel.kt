@@ -2,104 +2,170 @@ package com.straangli.shaarli.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.straangli.shaarli.data.NewShaarliLink
+import com.straangli.shaarli.EditableLink
+import com.straangli.shaarli.LinkVisibility
+import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.data.ShaarliApiClient
+import com.straangli.shaarli.data.ShaarliBackup
 import com.straangli.shaarli.data.ShaarliConfig
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.straangli.shaarli.data.ShaarliLink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-data class CreateLinkUiState(
-    val url: String = "",
-    val title: String = "",
-    val description: String = "",
-    val tagsText: String = "",
-    val isPrivate: Boolean = false,
-    val isSubmitting: Boolean = false,
-    val errorMessage: String? = null,
-    val createdSuccess: Boolean = false
-) {
-    val canSubmit: Boolean
-        get() = !isSubmitting && (url.isNotBlank() || description.isNotBlank())
-}
+data class BackupUiState(
+    val isBusy: Boolean = false,
+    val fetchedLinksCount: Int = 0,
+    val currentPage: Int = 0,
+    val totalLinksCount: Int? = null,
+    val statusMessage: String? = null
+)
 
-class CreateLinkViewModel(
+class ShaarliBackupViewModel(
     private val apiClient: ShaarliApiClient = ShaarliApiClient()
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(CreateLinkUiState())
-    val uiState: StateFlow<CreateLinkUiState> = _uiState.asStateFlow()
+    private val _uiState = MutableStateFlow(BackupUiState())
+    val uiState: StateFlow<BackupUiState> = _uiState.asStateFlow()
 
-    fun onUrlChange(value: String) {
-        _uiState.value = _uiState.value.copy(url = value, errorMessage = null)
+    fun clearMessage() {
+        _uiState.value = _uiState.value.copy(statusMessage = null)
     }
 
-    fun onTitleChange(value: String) {
-        _uiState.value = _uiState.value.copy(title = value, errorMessage = null)
+    fun setErrorMessage(message: String) {
+        _uiState.value = _uiState.value.copy(isBusy = false, statusMessage = message)
     }
 
-    fun onDescriptionChange(value: String) {
-        _uiState.value = _uiState.value.copy(description = value, errorMessage = null)
+    fun exportJson(config: ShaarliConfig, onContentReady: (String) -> Unit) {
+        exportLinksViaRestApi(config = config, onContentReady = onContentReady) { links ->
+            ShaarliBackup.exportToJson(links)
+        }
     }
 
-    fun onTagsChange(value: String) {
-        _uiState.value = _uiState.value.copy(tagsText = value)
+    fun exportHtml(config: ShaarliConfig, onContentReady: (String) -> Unit) {
+        exportLinksViaRestApi(config = config, onContentReady = onContentReady) { links ->
+            ShaarliBackup.exportToNetscapeHtml(links)
+        }
     }
 
-    fun onPrivateChange(value: Boolean) {
-        _uiState.value = _uiState.value.copy(isPrivate = value)
-    }
+    private fun EditableLink.toBackupLink(fallbackIndex: Int): ShaarliLink = ShaarliLink(
+        id = id.toInt().takeIf { it != 0 } ?: (fallbackIndex + 1),
+        title = title.ifBlank { url },
+        url = url,
+        description = description,
+        tags = tags,
+        isPrivate = isPrivate,
+        created = created,
+        updated = updated,
+        shorturl = shorturl
+    )
 
-    fun submitLink(config: ShaarliConfig, onCreated: () -> Unit = {}) {
-        val current = _uiState.value
-        val cleanUrl = current.url.trim()
-        val cleanDescription = current.description.trim()
-
-        if (cleanUrl.isEmpty() && cleanDescription.isEmpty()) {
-            _uiState.value = current.copy(
-                errorMessage = "Renseignez au moins une URL ou une description."
+    private fun exportLinksViaRestApi(
+        config: ShaarliConfig,
+        onContentReady: (String) -> Unit,
+        formatter: (List<ShaarliLink>) -> String
+    ) {
+        val cleanBase = config.baseUrl.trim().trimEnd('/')
+        val cleanSecret = config.apiSecret.trim()
+        if (cleanBase.isBlank() || cleanSecret.isBlank()) {
+            _uiState.value = BackupUiState(
+                isBusy = false,
+                statusMessage = "Export impossible : URL ou clé secrète API manquante."
             )
             return
         }
 
-        val parsedTags = current.tagsText
-            .split(',', ' ')
-            .map { it.trim().removePrefix("#") }
-            .filter { it.isNotEmpty() }
-            .distinctBy { it.lowercase() }
-
-        val dateRegex = Regex("""^\d{8}$""")
-        val todayTag = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-        val hasExistingDateTag = parsedTags.any { dateRegex.matches(it) }
-        val finalTags = if (!hasExistingDateTag && parsedTags.none { it.equals(todayTag, ignoreCase = true) }) {
-            parsedTags + todayTag
-        } else {
-            parsedTags
-        }
-
         viewModelScope.launch {
-            _uiState.value = current.copy(isSubmitting = true, errorMessage = null)
-            val newLink = NewShaarliLink(
-                url = cleanUrl,
-                title = current.title.trim(),
-                description = cleanDescription,
-                tags = finalTags,
-                isPrivate = current.isPrivate
+            _uiState.value = BackupUiState(
+                isBusy = true,
+                fetchedLinksCount = 0,
+                currentPage = 0,
+                totalLinksCount = null,
+                statusMessage = null
             )
 
-            apiClient.createLink(config = config, link = newLink)
-                .onSuccess {
-                    _uiState.value = CreateLinkUiState(createdSuccess = true)
-                    onCreated()
+            val restApi = ShaarliRestApiV1(
+                baseUrl = cleanBase,
+                apiSecret = cleanSecret
+            )
+
+            val totalFromInfo = restApi.fetchInfo().getOrNull()?.let { info ->
+                info.globalCounter ?: info.privateCounter
+            }
+
+            restApi.fetchAllLinks(
+                pageSize = 100,
+                visibility = LinkVisibility.ALL,
+                onPageLoaded = { fetchedCount, pageNumber, pageTotal ->
+                    _uiState.value = BackupUiState(
+                        isBusy = true,
+                        fetchedLinksCount = fetchedCount,
+                        currentPage = pageNumber,
+                        totalLinksCount = pageTotal ?: totalFromInfo,
+                        statusMessage = null
+                    )
+                }
+            ).onSuccess { editableItems ->
+                val domainLinks = editableItems.mapIndexed { idx, item ->
+                    item.toBackupLink(idx)
+                }
+                val exportedText = formatter(domainLinks)
+                _uiState.value = BackupUiState(
+                    isBusy = false,
+                    fetchedLinksCount = domainLinks.size,
+                    currentPage = _uiState.value.currentPage,
+                    totalLinksCount = totalFromInfo ?: domainLinks.size,
+                    statusMessage = "${domainLinks.size} lien(s) exporté(s) depuis l'API."
+                )
+                onContentReady(exportedText)
+            }.onFailure { err ->
+                _uiState.value = BackupUiState(
+                    isBusy = false,
+                    fetchedLinksCount = _uiState.value.fetchedLinksCount,
+                    currentPage = _uiState.value.currentPage,
+                    totalLinksCount = totalFromInfo,
+                    statusMessage = "Export échoué : ${err.message ?: "Erreur inconnue"}"
+                )
+            }
+        }
+    }
+
+    fun importJson(config: ShaarliConfig, jsonText: String, onImported: () -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.value = BackupUiState(isBusy = true, statusMessage = null)
+            apiClient.importLinksJson(config, jsonText)
+                .onSuccess { count ->
+                    _uiState.value = BackupUiState(
+                        isBusy = false,
+                        statusMessage = "$count entrée(s) JSON importée(s)."
+                    )
+                    onImported()
                 }
                 .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(
-                        isSubmitting = false,
-                        errorMessage = err.message ?: "Erreur lors de l'enregistrement."
+                    _uiState.value = BackupUiState(
+                        isBusy = false,
+                        statusMessage = "Import JSON échoué : ${err.message}"
+                    )
+                }
+        }
+    }
+
+    fun importHtml(config: ShaarliConfig, htmlText: String, onImported: () -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.value = BackupUiState(isBusy = true, statusMessage = null)
+            apiClient.importLinksHtml(config, htmlText)
+                .onSuccess { count ->
+                    _uiState.value = BackupUiState(
+                        isBusy = false,
+                        statusMessage = "$count entrée(s) HTML importée(s)."
+                    )
+                    onImported()
+                }
+                .onFailure { err ->
+                    _uiState.value = BackupUiState(
+                        isBusy = false,
+                        statusMessage = "Import HTML échoué : ${err.message}"
                     )
                 }
         }
