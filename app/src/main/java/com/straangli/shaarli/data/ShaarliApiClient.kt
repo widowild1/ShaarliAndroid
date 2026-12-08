@@ -19,7 +19,9 @@ data class ShaarliLink(
     val description: String,
     val tags: List<String>,
     val isPrivate: Boolean,
-    val created: String
+    val created: String,
+    val updated: String = "",
+    val shorturl: String = ""
 )
 
 data class NewShaarliLink(
@@ -292,7 +294,9 @@ class ShaarliApiClient {
             description = obj.optString("description", ""),
             tags = tagsList,
             isPrivate = obj.optBoolean("private", false),
-            created = obj.optString("created", "")
+            created = obj.optString("created", ""),
+            updated = obj.optString("updated", ""),
+            shorturl = obj.optString("shorturl", "")
         )
     }
 }
