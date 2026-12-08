@@ -29,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,23 +103,23 @@ fun ShaarliMainScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("ShaarliAndroid") },
+                title = { Text(stringResource(R.string.app_name)) },
                 actions = {
                     TextButton(onClick = { showBackupDialog = true }) {
-                        Text("Sauvegarde")
+                        Text(stringResource(R.string.main_action_backup))
                     }
                     TextButton(onClick = { refreshKey++ }) {
-                        Text("Tags")
+                        Text(stringResource(R.string.links_menu_tags))
                     }
                     TextButton(onClick = { showAboutDialog = true }) {
-                        Text("À propos")
+                        Text(stringResource(R.string.links_menu_about))
                     }
                 }
             )
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { showCreateDialog = true }) {
-                Text("+")
+                Text(stringResource(R.string.main_fab_add))
             }
         }
     ) { innerPadding ->
@@ -141,7 +142,7 @@ fun ShaarliMainScreen(
     if (showCreateDialog) {
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            title = { Text("Nouveau lien ou note") },
+            title = { Text(stringResource(R.string.main_dialog_new_link_or_note)) },
             text = {
                 CreateLinkScreen(
                     config = config,
@@ -155,7 +156,7 @@ fun ShaarliMainScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showCreateDialog = false }) {
-                    Text("Fermer")
+                    Text(stringResource(R.string.action_close))
                 }
             }
         )
@@ -167,7 +168,7 @@ fun ShaarliMainScreen(
                 backupViewModel.clearMessage()
                 showBackupDialog = false
             },
-            title = { Text("Export / Import") },
+            title = { Text(stringResource(R.string.links_menu_backup)) },
             text = {
                 ShaarliBackupSection(
                     config = config,
@@ -182,7 +183,7 @@ fun ShaarliMainScreen(
                         showBackupDialog = false
                     }
                 ) {
-                    Text("Fermer")
+                    Text(stringResource(R.string.action_close))
                 }
             }
         )
@@ -256,7 +257,7 @@ private fun LinkEntryCard(
                 }
             }
             TextButton(onClick = onEditClick) {
-                Text("Éditer")
+                Text(stringResource(R.string.links_action_edit))
             }
         }
     }
