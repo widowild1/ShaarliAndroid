@@ -323,12 +323,17 @@ fun AddLinkDialog(
     onSubmit: (EditableLink) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var url by remember(initialUrl) { mutableStateOf(initialUrl) }
     var title by remember(initialTitle) { mutableStateOf(initialTitle) }
     var description by remember { mutableStateOf("") }
     var tagInput by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf<List<String>>(emptyList()) }
     var isPrivate by remember(defaultPrivate) { mutableStateOf(defaultPrivate) }
+    var isFetchingMeta by remember { mutableStateOf(false) }
+    var isGeneratingAi by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf<String?>(null) }
 
     fun addTagFromInput() {
         val clean = tagInput.trim().removePrefix("#")
@@ -363,6 +368,99 @@ fun AddLinkDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        enabled = !isSubmitting && !isFetchingMeta && url.trim().isNotEmpty(),
+                        onClick = {
+                            isFetchingMeta = true
+                            actionError = null
+                            scope.launch {
+                                fetchLinkPageMeta(url)
+                                    .onSuccess { meta ->
+                                        if (title.isBlank() && meta.title.isNotBlank()) {
+                                            title = meta.title
+                                        }
+                                        if (meta.description.isNotBlank()) {
+                                            description = meta.description
+                                        } else {
+                                            actionError = "Aucune description trouvée sur le site"
+                                        }
+                                    }
+                                    .onFailure { err ->
+                                        actionError = err.message ?: "Impossible de récupérer la description du site"
+                                    }
+                                isFetchingMeta = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isFetchingMeta) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .padding(end = 6.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text("Lecture...", maxLines = 1)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .padding(end = 4.dp)
+                            )
+                            Text("Récupérer site", maxLines = 1)
+                        }
+                    }
+
+                    if (description.isBlank()) {
+                        OutlinedButton(
+                            enabled = !isSubmitting && !isGeneratingAi && url.trim().isNotEmpty(),
+                            onClick = {
+                                isGeneratingAi = true
+                                actionError = null
+                                scope.launch {
+                                    LinkAiSummarizer.summarizeLink(
+                                        context = context,
+                                        url = url.trim(),
+                                        title = title.trim(),
+                                        description = ""
+                                    ).onSuccess { generated ->
+                                        description = generated
+                                    }.onFailure { err ->
+                                        actionError = err.message ?: "Échec du résumé IA"
+                                    }
+                                    isGeneratingAi = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isGeneratingAi) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .padding(end = 6.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text("IA...", maxLines = 1)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .padding(end = 4.dp)
+                                )
+                                Text("Résumé IA", maxLines = 1)
+                            }
+                        }
+                    }
+                }
 
                 DescriptionNoteComposer(
                     instanceUrl = instanceUrl,
@@ -465,9 +563,10 @@ fun AddLinkDialog(
                     )
                 }
 
-                if (!errorMessage.isNullOrBlank()) {
+                val displayedError = actionError ?: errorMessage
+                if (!displayedError.isNullOrBlank()) {
                     Text(
-                        text = errorMessage,
+                        text = displayedError,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
