@@ -69,6 +69,7 @@ fun AddLinkDialog(
     instanceUrl: String,
     initialUrl: String = "",
     initialTitle: String = "",
+    defaultPrivate: Boolean = false,
     availableTags: List<ShaarliTagItem> = emptyList(),
     isSubmitting: Boolean = false,
     errorMessage: String? = null,
@@ -81,7 +82,7 @@ fun AddLinkDialog(
     var description by remember { mutableStateOf("") }
     var tagInput by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf<List<String>>(emptyList()) }
-    var isPrivate by remember { mutableStateOf(false) }
+    var isPrivate by remember(defaultPrivate) { mutableStateOf(defaultPrivate) }
 
     fun addTagFromInput() {
         val clean = tagInput.trim().removePrefix("#")
