@@ -1,5 +1,6 @@
 package com.straangli.shaarli.ui
 
+import android.app.Activity
 import android.content.Intent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,10 +28,12 @@ import com.straangli.shaarli.LinkVisibility
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.ShaarliRestLinkUpdater
 import com.straangli.shaarli.SharedPayload
+import com.straangli.shaarli.applyAppLanguage
 import com.straangli.shaarli.data.ClientBookmarkCache
 import com.straangli.shaarli.data.ConfigRepository
 import com.straangli.shaarli.data.OfflineSyncManager
 import com.straangli.shaarli.data.ShaarliApiClient
+import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.data.ShaarliLink
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -105,6 +108,7 @@ fun ShaarliApp(
     backupViewModel: ShaarliBackupViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val cache = remember(context) { ClientBookmarkCache(context) }
     val legacyApiClient = remember { ShaarliApiClient() }
     val scope = rememberCoroutineScope()
@@ -682,14 +686,22 @@ fun ShaarliApp(
         SettingsDialog(
             currentConfig = config,
             onDismiss = { showSettings = false },
-            onSave = { updated ->
+            onSave = { updated: ShaarliConfig ->
+                val previousLanguage = config.appLanguage
                 val normalized = updated.copy(
                     baseUrl = updated.baseUrl.trim().trimEnd('/'),
-                    apiSecret = updated.apiSecret.trim()
+                    apiSecret = updated.apiSecret.trim(),
+                    appLanguage = updated.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
                 )
                 configRepository.saveConfig(normalized)
                 config = normalized
                 showSettings = false
+
+                val languageChanged = !previousLanguage.equals(normalized.appLanguage, ignoreCase = true)
+                if (languageChanged) {
+                    applyAppLanguage(context, normalized.appLanguage)
+                }
+
                 if (normalized.baseUrl.isNotBlank() && normalized.apiSecret.isNotBlank()) {
                     offset = 0
                     scope.launch {
@@ -698,6 +710,10 @@ fun ShaarliApp(
                         delay(1_500L)
                         triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = true)
                     }
+                }
+
+                if (languageChanged) {
+                    activity?.recreate()
                 }
             }
         )
