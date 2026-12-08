@@ -30,7 +30,9 @@ import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -117,6 +119,7 @@ fun LinksScreen(
     snackbarHostState: SnackbarHostState,
     bearerToken: String? = null,
     pendingOperationsCount: Int = 0,
+    pendingLinkIds: Set<Int> = emptySet(),
     isSyncingQueue: Boolean = false,
     onFlushQueue: suspend () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
@@ -486,6 +489,7 @@ fun LinksScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(links, key = { "${it.id}-${it.url}" }) { item ->
+                        val isUnsynced = item.id <= 0 || item.id in pendingLinkIds
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -517,6 +521,26 @@ fun LinksScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = if (isUnsynced) {
+                                                Icons.Default.Close
+                                            } else {
+                                                Icons.Default.Check
+                                            },
+                                            contentDescription = if (isUnsynced) {
+                                                "Non synchronisé avec le serveur"
+                                            } else {
+                                                "Synchronisé avec le serveur"
+                                            },
+                                            tint = if (isUnsynced) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                            modifier = Modifier
+                                                .padding(start = 6.dp)
+                                                .size(18.dp)
+                                        )
                                         Icon(
                                             imageVector = if (item.isPrivate) {
                                                 Icons.Default.Lock
@@ -663,6 +687,7 @@ fun LinksScreen(
     previewLink?.let { target ->
         LinkPreviewDialog(
             link = target,
+            isUnsynced = target.id <= 0 || target.id in pendingLinkIds,
             globalRefreshTick = globalThumbRefreshTick,
             onDismiss = { previewLink = null },
             onSelectTag = { tag ->
@@ -707,6 +732,7 @@ fun LinksScreen(
 @Composable
 private fun LinkPreviewDialog(
     link: ShaarliLink,
+    isUnsynced: Boolean = false,
     globalRefreshTick: Int = 0,
     onDismiss: () -> Unit,
     onSelectTag: (String) -> Unit,
@@ -798,6 +824,20 @@ private fun LinkPreviewDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Icon(
+                        imageVector = if (isUnsynced) Icons.Default.Close else Icons.Default.Check,
+                        contentDescription = null,
+                        tint = if (isUnsynced) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (isUnsynced) "En attente serveur" else "Synchronisé",
+                        style = MaterialTheme.typography.labelMedium
+                    )
                     Icon(
                         imageVector = if (link.isPrivate) Icons.Default.Lock else Icons.Default.Public,
                         contentDescription = null,
