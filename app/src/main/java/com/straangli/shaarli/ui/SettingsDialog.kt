@@ -2,14 +2,20 @@ package com.straangli.shaarli.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -18,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -27,15 +34,24 @@ import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.R
 import com.straangli.shaarli.data.ShaarliConfig
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsDialog(
     currentConfig: ShaarliConfig,
     onDismiss: () -> Unit,
     onSave: (ShaarliConfig) -> Unit
 ) {
-    var baseUrl by remember { mutableStateOf(currentConfig.baseUrl) }
-    var apiSecret by remember { mutableStateOf(currentConfig.apiSecret) }
+    var baseUrl by remember(currentConfig) { mutableStateOf(currentConfig.baseUrl) }
+    var apiSecret by remember(currentConfig) { mutableStateOf(currentConfig.apiSecret) }
+    var defaultPrivateLinks by remember(currentConfig) { mutableStateOf(currentConfig.defaultPrivateLinks) }
+    var appLanguage by remember(currentConfig) { mutableStateOf(currentConfig.appLanguage) }
     var showSecret by remember { mutableStateOf(false) }
+
+    val languageOptions = listOf(
+        "system" to stringResource(R.string.language_system),
+        "fr" to stringResource(R.string.language_fr),
+        "en" to stringResource(R.string.language_en)
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -78,6 +94,40 @@ fun SettingsDialog(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Checkbox(
+                        checked = defaultPrivateLinks,
+                        onCheckedChange = { defaultPrivateLinks = it }
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_default_private_links),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_language_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        languageOptions.forEach { (tag, label) ->
+                            FilterChip(
+                                selected = appLanguage.equals(tag, ignoreCase = true),
+                                onClick = { appLanguage = tag },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -86,7 +136,9 @@ fun SettingsDialog(
                     onSave(
                         ShaarliConfig(
                             baseUrl = baseUrl.trim(),
-                            apiSecret = apiSecret.trim()
+                            apiSecret = apiSecret.trim(),
+                            defaultPrivateLinks = defaultPrivateLinks,
+                            appLanguage = appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
                         )
                     )
                 }
