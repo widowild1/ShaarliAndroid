@@ -38,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.AppBrandLogo
 import com.straangli.shaarli.R
 import com.straangli.shaarli.ShaarliActionItem
 import com.straangli.shaarli.ShaarliRestApiV1
@@ -118,10 +119,16 @@ fun ActivityScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = stringResource(R.string.activity_screen_title),
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AppBrandLogo(size = 28.dp)
+                        Text(
+                            text = stringResource(R.string.activity_screen_title),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
