@@ -32,7 +32,6 @@ import com.straangli.shaarli.data.ConfigRepository
 import com.straangli.shaarli.data.OfflineSyncManager
 import com.straangli.shaarli.data.ShaarliApiClient
 import com.straangli.shaarli.data.ShaarliLink
-import com.straangli.shaarli.data.toNewShaarliLink
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -220,6 +219,7 @@ fun ShaarliApp(
 
     val syncedOfflineLinks by offlineSyncManager.cachedLinks.collectAsState()
     val pendingOperations by offlineSyncManager.pendingOperations.collectAsState()
+    val isSyncingQueue by offlineSyncManager.isSyncing.collectAsState()
 
     DisposableEffect(offlineSyncManager) {
         onDispose {
@@ -507,6 +507,16 @@ fun ShaarliApp(
                 errorMessage = errorMessage,
                 snackbarHostState = snackbarHostState,
                 bearerToken = cleanSecret.takeIf { it.isNotBlank() },
+                pendingOperationsCount = pendingOperations.size,
+                isSyncingQueue = isSyncingQueue,
+                onFlushQueue = {
+                    offlineSyncManager.flushQueueAndRefresh(refreshRemote = true)
+                        .onSuccess { refreshed ->
+                            if (refreshed.isNotEmpty()) {
+                                cache.saveLinks(refreshed)
+                            }
+                        }
+                },
                 onSearchQueryChange = { newQuery ->
                     searchQuery = newQuery
                     offset = 0
