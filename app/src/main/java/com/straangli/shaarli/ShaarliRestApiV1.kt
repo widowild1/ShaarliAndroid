@@ -8,6 +8,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -187,9 +188,11 @@ class ShaarliRestApiV1(
     suspend fun fetchAllLinks(
         pageSize: Int = 100,
         visibility: LinkVisibility = LinkVisibility.ALL,
+        pageSpacingMs: Long = 450L,
         onPageLoaded: (fetchedCount: Int, pageNumber: Int, totalCount: Int?) -> Unit = { _, _, _ -> }
     ): Result<List<EditableLink>> {
         val safePageSize = pageSize.coerceIn(1, 500)
+        val safeSpacingMs = pageSpacingMs.coerceAtLeast(0L)
         val all = mutableListOf<EditableLink>()
         val seenIds = HashSet<Long>()
         val seenFallbackKeys = HashSet<String>()
@@ -197,11 +200,30 @@ class ShaarliRestApiV1(
         var pageNumber = 0
 
         while (pageNumber < 500) {
-            val pageResult = fetchLinks(
+            if (pageNumber > 0 && safeSpacingMs > 0L) {
+                delay(safeSpacingMs)
+            }
+
+            var pageResult = fetchLinks(
                 offset = currentOffset,
                 limit = safePageSize,
                 visibility = visibility
             )
+
+            if (pageResult.isFailure) {
+                val firstErr = pageResult.exceptionOrNull()
+                val (code, _) = firstErr?.let(::extractHttpErrorCodeAndBody) ?: (null to "")
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == 429 || code == HttpURLConnection.HTTP_UNAVAILABLE) {
+                    ShaarliDiagLog.diag("PAGE_FETCH_RETRY offset=$currentOffset code=$code delayMs=1300")
+                    delay(1_300L)
+                    pageResult = fetchLinks(
+                        offset = currentOffset,
+                        limit = safePageSize,
+                        visibility = visibility
+                    )
+                }
+            }
+
             if (pageResult.isFailure) {
                 return Result.failure(pageResult.exceptionOrNull() ?: IllegalStateException("Erreur de pagination"))
             }
