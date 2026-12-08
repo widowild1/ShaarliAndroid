@@ -1,5 +1,6 @@
 package com.straangli.shaarli
 
+import android.text.Html
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -9,18 +10,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,8 +41,113 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.ui.LinkAiSummarizer
+import java.io.BufferedReader
 import java.io.IOException
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class LinkPageMeta(
+    val title: String = "",
+    val description: String = ""
+)
+
+suspend fun fetchLinkPageMeta(rawUrl: String): Result<LinkPageMeta> = withContext(Dispatchers.IO) {
+    runCatching {
+        val trimmed = rawUrl.trim()
+        require(trimmed.isNotEmpty()) { "URL vide" }
+        val normalized = if (
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+
+        val conn = (URL(normalized).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            connectTimeout = 10_000
+            readTimeout = 12_000
+            setRequestProperty("User-Agent", "Mozilla/5.0 ShaarliAndroid")
+            setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*")
+        }
+
+        val html = try {
+            val code = conn.responseCode
+            require(code in 200..299) { "HTTP $code lors de la lecture de la page" }
+            val stream = conn.inputStream ?: error("Flux HTML vide")
+            BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use { reader ->
+                val sb = StringBuilder()
+                val buf = CharArray(4096)
+                var total = 0
+                while (total < 262_144) {
+                    val read = reader.read(buf, 0, minOf(buf.size, 262_144 - total))
+                    if (read <= 0) break
+                    sb.append(buf, 0, read)
+                    total += read
+                }
+                sb.toString()
+            }
+        } finally {
+            conn.disconnect()
+        }
+
+        fun cleanHtmlText(raw: String): String = Html.fromHtml(raw, Html.FROM_HTML_MODE_LEGACY)
+            .toString()
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+        val metaPatterns = listOf(
+            Regex("""<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["'][^>]*>""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]+content=["']([^"']*)["'][^>]+name=["']description["'][^>]*>""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']*)["'][^>]*>""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]+content=["']([^"']*)["'][^>]+property=["']og:description["'][^>]*>""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]+name=["']twitter:description["'][^>]+content=["']([^"']*)["'][^>]*>""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]+content=["']([^"']*)["'][^>]+name=["']twitter:description["'][^>]*>""", RegexOption.IGNORE_CASE)
+        )
+
+        var extractedDesc = ""
+        for (regex in metaPatterns) {
+            val match = regex.find(html)?.groupValues?.getOrNull(1).orEmpty()
+            val cleaned = cleanHtmlText(match)
+            if (cleaned.length >= 15) {
+                extractedDesc = cleaned
+                break
+            }
+        }
+
+        if (extractedDesc.isBlank()) {
+            val pMatch = Regex("""<p[^>]*>(.*?)</p>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                .findAll(html)
+                .map { cleanHtmlText(it.groupValues.getOrNull(1).orEmpty()) }
+                .firstOrNull { it.length >= 25 }
+            extractedDesc = pMatch.orEmpty()
+        }
+
+        val titleMatch = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(html)
+            ?.groupValues
+            ?.getOrNull(1)
+            .orEmpty()
+        val extractedTitle = cleanHtmlText(titleMatch)
+
+        require(extractedDesc.isNotBlank() || extractedTitle.isNotBlank()) {
+            "Aucune description trouvée sur la page"
+        }
+
+        LinkPageMeta(
+            title = extractedTitle,
+            description = extractedDesc
+        )
+    }
+}
 
 private fun isLikelyNetworkError(throwable: Throwable?): Boolean {
     var current: Throwable? = throwable
@@ -288,6 +399,8 @@ fun EditLinkDialog(
     var tags by remember(link.id) { mutableStateOf(link.tags) }
     var isPrivate by remember(link.id) { mutableStateOf(link.isPrivate) }
     var isSaving by remember { mutableStateOf(false) }
+    var isFetchingMeta by remember { mutableStateOf(false) }
+    var isGeneratingAi by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
 
     val effectiveInstanceUrl = remember(instanceUrl, link.instanceUrl) {
@@ -327,6 +440,99 @@ fun EditLinkDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        enabled = !isSaving && !isFetchingMeta && url.trim().isNotEmpty(),
+                        onClick = {
+                            isFetchingMeta = true
+                            saveError = null
+                            scope.launch {
+                                fetchLinkPageMeta(url)
+                                    .onSuccess { meta ->
+                                        if (title.isBlank() && meta.title.isNotBlank()) {
+                                            title = meta.title
+                                        }
+                                        if (meta.description.isNotBlank()) {
+                                            description = meta.description
+                                        } else {
+                                            saveError = "Aucune description trouvée sur le site"
+                                        }
+                                    }
+                                    .onFailure { err ->
+                                        saveError = err.message ?: "Impossible de récupérer la description du site"
+                                    }
+                                isFetchingMeta = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isFetchingMeta) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .padding(end = 6.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text("Lecture...", maxLines = 1)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .padding(end = 4.dp)
+                            )
+                            Text("Récupérer site", maxLines = 1)
+                        }
+                    }
+
+                    if (description.isBlank()) {
+                        OutlinedButton(
+                            enabled = !isSaving && !isGeneratingAi && url.trim().isNotEmpty(),
+                            onClick = {
+                                isGeneratingAi = true
+                                saveError = null
+                                scope.launch {
+                                    LinkAiSummarizer.summarizeLink(
+                                        context = context,
+                                        url = url.trim(),
+                                        title = title.trim(),
+                                        description = ""
+                                    ).onSuccess { generated ->
+                                        description = generated
+                                    }.onFailure { err ->
+                                        saveError = err.message ?: "Échec du résumé IA"
+                                    }
+                                    isGeneratingAi = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isGeneratingAi) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .padding(end = 6.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text("IA...", maxLines = 1)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .padding(end = 4.dp)
+                                )
+                                Text("Résumé IA", maxLines = 1)
+                            }
+                        }
+                    }
+                }
 
                 DescriptionNoteComposer(
                     instanceUrl = effectiveInstanceUrl,
