@@ -40,7 +40,7 @@ fun SettingsDialog(
     var baseUrl by remember(currentConfig) { mutableStateOf(currentConfig.baseUrl) }
     var apiSecret by remember(currentConfig) { mutableStateOf(currentConfig.apiSecret) }
     var defaultPrivateLinks by remember(currentConfig) {
-        mutableStateOf(currentConfig.defaultPrivateLinks)
+        mutableStateOf<Boolean>(currentConfig.defaultPrivateLinks)
     }
     var showSecret by remember { mutableStateOf(false) }
 
