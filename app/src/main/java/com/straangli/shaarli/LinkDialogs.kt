@@ -48,6 +48,7 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.text.Normalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,6 +57,140 @@ data class LinkPageMeta(
     val title: String = "",
     val description: String = ""
 )
+
+private fun normalizeForTagMatch(raw: String): String {
+    val decomposed = Normalizer.normalize(raw.lowercase(), Normalizer.Form.NFD)
+    return decomposed.replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+}
+
+private fun extractLinkKeywords(
+    url: String,
+    title: String,
+    description: String,
+    selectedTags: List<String>,
+    tagInput: String
+): Set<String> {
+    val tokens = mutableSetOf<String>()
+
+    fun addWordsFrom(source: String) {
+        if (source.isBlank()) return
+        val clean = normalizeForTagMatch(source)
+        Regex("""[a-z0-9_-]{2,}""").findAll(clean).forEach { match ->
+            val word = match.value.trim('-', '_')
+            if (word.length >= 2) {
+                tokens.add(word)
+            }
+        }
+    }
+
+    val trimmedUrl = url.trim()
+    if (trimmedUrl.isNotEmpty()) {
+        val normalizedUrl = if (
+            trimmedUrl.startsWith("http://", ignoreCase = true) ||
+            trimmedUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmedUrl
+        } else {
+            "https://$trimmedUrl"
+        }
+        runCatching {
+            val parsed = URL(normalizedUrl)
+            val host = normalizeForTagMatch(parsed.host.orEmpty()).removePrefix("www.")
+            if (host.isNotBlank()) {
+                tokens.add(host)
+                host.split('.').filter { it.length >= 2 }.forEach { part ->
+                    tokens.add(part)
+                }
+            }
+            addWordsFrom(parsed.path.orEmpty())
+            addWordsFrom(parsed.query.orEmpty())
+        }.onFailure {
+            addWordsFrom(trimmedUrl)
+        }
+    }
+
+    addWordsFrom(title)
+    addWordsFrom(description)
+    selectedTags.forEach { addWordsFrom(it.removePrefix("#")) }
+    addWordsFrom(tagInput.removePrefix("#"))
+
+    return tokens
+}
+
+private fun suggestTagsForLink(
+    availableTags: List<ShaarliTagItem>,
+    selectedTags: List<String>,
+    url: String,
+    title: String,
+    description: String,
+    tagInput: String,
+    maxSuggestions: Int = 8
+): List<ShaarliTagItem> {
+    val selectedSet = selectedTags.map { normalizeForTagMatch(it.trim().removePrefix("#")) }.toSet()
+    val candidates = availableTags
+        .map { it.copy(name = it.name.trim().removePrefix("#")) }
+        .filter { it.name.isNotEmpty() && normalizeForTagMatch(it.name) !in selectedSet }
+
+    if (candidates.isEmpty()) return emptyList()
+
+    val keywords = extractLinkKeywords(
+        url = url,
+        title = title,
+        description = description,
+        selectedTags = selectedTags,
+        tagInput = tagInput
+    )
+    val typedQuery = normalizeForTagMatch(tagInput.trim().removePrefix("#"))
+
+    data class ScoredTag(val item: ShaarliTagItem, val score: Int)
+
+    val scored = candidates.map { item ->
+        val normName = normalizeForTagMatch(item.name)
+        var score = 0
+
+        if (typedQuery.isNotEmpty()) {
+            if (normName == typedQuery) score += 200
+            else if (normName.startsWith(typedQuery)) score += 120
+            else if (normName.contains(typedQuery)) score += 70
+        }
+
+        for (kw in keywords) {
+            if (kw.length < 2) continue
+            if (normName == kw) {
+                score += 90
+            } else if (normName.length >= 3 && kw.contains(normName)) {
+                score += 55
+            } else if (kw.length >= 3 && normName.contains(kw)) {
+                score += 40
+            }
+        }
+
+        ScoredTag(item = item, score = score)
+    }
+
+    val matched = scored
+        .filter { it.score > 0 }
+        .sortedWith(
+            compareByDescending<ScoredTag> { it.score }
+                .thenByDescending { it.item.count }
+                .thenBy { it.item.name.lowercase() }
+        )
+        .map { it.item }
+
+    if (matched.size >= maxSuggestions) {
+        return matched.take(maxSuggestions)
+    }
+
+    val matchedNames = matched.map { normalizeForTagMatch(it.name) }.toSet()
+    val fallback = candidates
+        .filter { normalizeForTagMatch(it.name) !in matchedNames }
+        .sortedWith(
+            compareByDescending<ShaarliTagItem> { it.count }
+                .thenBy { it.name.lowercase() }
+        )
+
+    return (matched + fallback).take(maxSuggestions)
+}
 
 suspend fun fetchLinkPageMeta(rawUrl: String): Result<LinkPageMeta> = withContext(Dispatchers.IO) {
     runCatching {
@@ -284,10 +419,16 @@ fun AddLinkDialog(
                 }
 
                 if (availableTags.isNotEmpty()) {
-                    val suggestions = remember(availableTags, tags) {
-                        availableTags
-                            .filter { item -> tags.none { it.equals(item.name, ignoreCase = true) } }
-                            .take(6)
+                    val suggestions = remember(availableTags, tags, url, title, description, tagInput) {
+                        suggestTagsForLink(
+                            availableTags = availableTags,
+                            selectedTags = tags,
+                            url = url,
+                            title = title,
+                            description = description,
+                            tagInput = tagInput,
+                            maxSuggestions = 8
+                        )
                     }
                     if (suggestions.isNotEmpty()) {
                         Text(
@@ -590,10 +731,16 @@ fun EditLinkDialog(
                 }
 
                 if (availableTags.isNotEmpty()) {
-                    val suggestions = remember(availableTags, tags) {
-                        availableTags
-                            .filter { item -> tags.none { it.equals(item.name, ignoreCase = true) } }
-                            .take(6)
+                    val suggestions = remember(availableTags, tags, url, title, description, tagInput) {
+                        suggestTagsForLink(
+                            availableTags = availableTags,
+                            selectedTags = tags,
+                            url = url,
+                            title = title,
+                            description = description,
+                            tagInput = tagInput,
+                            maxSuggestions = 8
+                        )
                     }
                     if (suggestions.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(2.dp))
