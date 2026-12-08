@@ -28,4 +28,22 @@
     <string name="settings_default_private_links">Private links by default</string>
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>
+    <string name="dialog_new_link_title">New link</string>
+    <string name="dialog_edit_link_title">Edit link</string>
+    <string name="field_url_label">URL *</string>
+    <string name="field_url_placeholder">https://example.org/article</string>
+    <string name="field_title_label">Title</string>
+    <string name="field_description_label">Description</string>
+    <string name="field_add_tag_label">Add a tag</string>
+    <string name="field_remove_tag_cd">Remove tag %1$s</string>
+    <string name="field_private_link">Private link</string>
+    <string name="action_fetch_description">Fetch description</string>
+    <string name="action_fetching_description">Fetching description...</string>
+    <string name="action_save">Save</string>
+    <string name="action_saving">Saving...</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="error_url_required">URL is required.</string>
+    <string name="error_no_description_found">No description found on the page.</string>
+    <string name="error_fetch_metadata">Unable to fetch page metadata.</string>
+    <string name="error_update_link">Error while updating link.</string>
 </resources>
