@@ -13,6 +13,7 @@ class ClientBookmarkCache(context: Context) {
         const val MAX_CACHE_BYTES: Long = 16L * 1024L * 1024L
     }
 
+    private val lock = Any()
     private val cacheDir = File(context.cacheDir, "shaarli_client_cache").apply { mkdirs() }
     private val linksFile = File(cacheDir, "links_cache.json")
     private val tagsFile = File(cacheDir, "tags_cache.json")
@@ -27,7 +28,19 @@ class ClientBookmarkCache(context: Context) {
     @Volatile
     private var memoryInfo: ShaarliInstanceInfo? = null
 
-    fun loadLinks(): List<ShaarliLink> {
+    private fun writeAtomicallyIfWithinLimit(targetFile: File, encoded: String) {
+        val bytes = encoded.toByteArray(Charsets.UTF_8)
+        if (bytes.size.toLong() > MAX_CACHE_BYTES) return
+        cacheDir.mkdirs()
+        val tempFile = File(cacheDir, "${targetFile.name}.tmp")
+        tempFile.writeText(encoded, Charsets.UTF_8)
+        if (!tempFile.renameTo(targetFile)) {
+            targetFile.writeText(encoded, Charsets.UTF_8)
+            tempFile.delete()
+        }
+    }
+
+    fun loadLinks(): List<ShaarliLink> = synchronized(lock) {
         memoryLinks?.let { return it }
         if (!linksFile.exists() || linksFile.length() > MAX_CACHE_BYTES) return emptyList()
         return runCatching {
@@ -42,6 +55,11 @@ class ClientBookmarkCache(context: Context) {
                             if (tag.isNotEmpty()) add(tag)
                         }
                     }
+                    val privateFlag = if (obj.has("isPrivate")) {
+                        obj.optBoolean("isPrivate", false)
+                    } else {
+                        obj.optBoolean("private", false)
+                    }
                     add(
                         ShaarliLink(
                             id = obj.optInt("id", i + 1),
@@ -49,7 +67,7 @@ class ClientBookmarkCache(context: Context) {
                             title = obj.optString("title", ""),
                             description = obj.optString("description", ""),
                             tags = parsedTags,
-                            isPrivate = obj.optBoolean("isPrivate", false),
+                            isPrivate = privateFlag,
                             created = obj.optString("created", "")
                         )
                     )
@@ -58,7 +76,7 @@ class ClientBookmarkCache(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun saveLinks(items: List<ShaarliLink>) {
+    fun saveLinks(items: List<ShaarliLink>) = synchronized(lock) {
         memoryLinks = items
         runCatching {
             val array = JSONArray()
@@ -74,14 +92,11 @@ class ClientBookmarkCache(context: Context) {
                         .put("created", link.created)
                 )
             }
-            val encoded = array.toString()
-            if (encoded.toByteArray(Charsets.UTF_8).size <= MAX_CACHE_BYTES) {
-                linksFile.writeText(encoded, Charsets.UTF_8)
-            }
+            writeAtomicallyIfWithinLimit(linksFile, array.toString())
         }
     }
 
-    fun upsertLink(link: ShaarliLink) {
+    fun upsertLink(link: ShaarliLink) = synchronized(lock) {
         val current = loadLinks()
         val updated = if (current.any { it.id == link.id && link.id != 0 }) {
             current.map { if (it.id == link.id) link else it }
@@ -91,12 +106,12 @@ class ClientBookmarkCache(context: Context) {
         saveLinks(updated)
     }
 
-    fun removeLink(linkId: Int) {
+    fun removeLink(linkId: Int) = synchronized(lock) {
         val current = loadLinks()
         saveLinks(current.filterNot { it.id == linkId })
     }
 
-    fun loadTags(): List<ShaarliTagItem> {
+    fun loadTags(): List<ShaarliTagItem> = synchronized(lock) {
         memoryTags?.let { return it }
         if (!tagsFile.exists() || tagsFile.length() > MAX_CACHE_BYTES) return emptyList()
         return runCatching {
@@ -118,7 +133,7 @@ class ClientBookmarkCache(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun saveTags(items: List<ShaarliTagItem>) {
+    fun saveTags(items: List<ShaarliTagItem>) = synchronized(lock) {
         memoryTags = items
         runCatching {
             val array = JSONArray()
@@ -129,14 +144,11 @@ class ClientBookmarkCache(context: Context) {
                         .put("count", tag.count)
                 )
             }
-            val encoded = array.toString()
-            if (encoded.toByteArray(Charsets.UTF_8).size <= MAX_CACHE_BYTES) {
-                tagsFile.writeText(encoded, Charsets.UTF_8)
-            }
+            writeAtomicallyIfWithinLimit(tagsFile, array.toString())
         }
     }
 
-    fun loadInstanceInfo(): ShaarliInstanceInfo? {
+    fun loadInstanceInfo(): ShaarliInstanceInfo? = synchronized(lock) {
         memoryInfo?.let { return it }
         if (!infoFile.exists() || infoFile.length() > MAX_CACHE_BYTES) return null
         return runCatching {
@@ -159,7 +171,7 @@ class ClientBookmarkCache(context: Context) {
         }.getOrNull()
     }
 
-    fun saveInstanceInfo(info: ShaarliInstanceInfo) {
+    fun saveInstanceInfo(info: ShaarliInstanceInfo) = synchronized(lock) {
         memoryInfo = info
         runCatching {
             val obj = JSONObject()
@@ -168,10 +180,16 @@ class ClientBookmarkCache(context: Context) {
                 .put("globalCounter", info.globalCounter ?: JSONObject.NULL)
                 .put("privateCounter", info.privateCounter ?: JSONObject.NULL)
                 .put("timezone", info.timezone ?: JSONObject.NULL)
-            val encoded = obj.toString()
-            if (encoded.toByteArray(Charsets.UTF_8).size <= MAX_CACHE_BYTES) {
-                infoFile.writeText(encoded, Charsets.UTF_8)
-            }
+            writeAtomicallyIfWithinLimit(infoFile, obj.toString())
         }
+    }
+
+    fun clearAll() = synchronized(lock) {
+        memoryLinks = null
+        memoryTags = null
+        memoryInfo = null
+        runCatching { linksFile.delete() }
+        runCatching { tagsFile.delete() }
+        runCatching { infoFile.delete() }
     }
 }
