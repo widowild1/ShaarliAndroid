@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -22,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,7 +49,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private data class FetchedPageMeta(
+internal data class LinkPageMeta(
     val title: String = "",
     val description: String = ""
 )
@@ -109,7 +112,10 @@ private fun extractMetaContent(html: String, attrName: String, attrValue: String
 
 private fun extractFirstParagraph(html: String): String? {
     val cleanedHtml = html
-        .replace(Regex("""<(script|style|nav|header|footer|aside)\b[^>]*>.*?</\1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+        .replace(
+            Regex("""<(script|style|nav|header|footer|aside)\b[^>]*>.*?</\1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+            " "
+        )
     val pMatches = Regex("""<p\b[^>]*>(.*?)</p>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         .findAll(cleanedHtml)
     for (m in pMatches) {
@@ -121,13 +127,13 @@ private fun extractFirstParagraph(html: String): String? {
     return null
 }
 
-private suspend fun fetchPageMetadata(rawUrl: String): FetchedPageMeta = withContext(Dispatchers.IO) {
+private suspend fun fetchLinkPageMeta(rawUrl: String): LinkPageMeta = withContext(Dispatchers.IO) {
     val trimmed = rawUrl.trim()
     val normalized = when {
         trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true) -> trimmed
         trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
-        else -> return@withContext FetchedPageMeta()
+        else -> return@withContext LinkPageMeta()
     }
 
     runCatching {
@@ -141,7 +147,7 @@ private suspend fun fetchPageMetadata(rawUrl: String): FetchedPageMeta = withCon
         }
         try {
             val code = conn.responseCode
-            if (code !in 200..299) return@withContext FetchedPageMeta()
+            if (code !in 200..299) return@withContext LinkPageMeta()
             val html = BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8)).use { reader ->
                 val sb = StringBuilder()
                 val buf = CharArray(2048)
@@ -169,14 +175,14 @@ private suspend fun fetchPageMetadata(rawUrl: String): FetchedPageMeta = withCon
                 ?: extractFirstParagraph(html)
                 ?: ""
 
-            FetchedPageMeta(
+            LinkPageMeta(
                 title = rawTitle.trim(),
                 description = rawDesc.trim()
             )
         } finally {
             conn.disconnect()
         }
-    }.getOrDefault(FetchedPageMeta())
+    }.getOrDefault(LinkPageMeta())
 }
 
 private fun buildFallbackDescription(
@@ -225,7 +231,7 @@ fun AddLinkDialog(
         }
         delay(650L)
         isFetchingMeta = true
-        val meta = fetchPageMetadata(candidateUrl)
+        val meta = fetchLinkPageMeta(candidateUrl)
         isFetchingMeta = false
 
         val resolvedTitle = if (!userEditedTitle && title.isBlank() && meta.title.isNotBlank()) {
@@ -468,6 +474,7 @@ fun EditLinkDialog(
     var tags by remember(link.id) { mutableStateOf(link.tags) }
     var isPrivate by remember(link.id) { mutableStateOf(link.isPrivate) }
     var isSaving by remember { mutableStateOf(false) }
+    var isFetchingDescription by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
 
     val effectiveInstanceUrl = remember(instanceUrl, link.instanceUrl) {
@@ -507,6 +514,52 @@ fun EditLinkDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                OutlinedButton(
+                    enabled = !isSaving && !isFetchingDescription && url.trim().isNotEmpty(),
+                    onClick = {
+                        isFetchingDescription = true
+                        saveError = null
+                        scope.launch {
+                            val meta = fetchLinkPageMeta(url.trim())
+                            val resolvedTitle = title.trim().ifBlank { meta.title }
+                            if (title.isBlank() && meta.title.isNotBlank()) {
+                                title = meta.title
+                            }
+                            val resolvedDesc = buildFallbackDescription(
+                                fetchedDescription = meta.description,
+                                title = resolvedTitle,
+                                url = url.trim()
+                            )
+                            if (resolvedDesc.isNotBlank()) {
+                                description = resolvedDesc
+                            } else {
+                                saveError = "Aucune description trouvée sur la page."
+                            }
+                            isFetchingDescription = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isFetchingDescription) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(end = 6.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text("Récupération description...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(end = 6.dp)
+                        )
+                        Text("Récupérer description")
+                    }
+                }
 
                 DescriptionNoteComposer(
                     instanceUrl = effectiveInstanceUrl,
@@ -613,7 +666,7 @@ fun EditLinkDialog(
         },
         confirmButton = {
             Button(
-                enabled = !isSaving && url.trim().isNotEmpty(),
+                enabled = !isSaving && !isFetchingDescription && url.trim().isNotEmpty(),
                 onClick = {
                     val pendingTag = tagInput.trim().removePrefix("#")
                     val finalTags = if (
@@ -655,7 +708,7 @@ fun EditLinkDialog(
         },
         dismissButton = {
             TextButton(
-                enabled = !isSaving,
+                enabled = !isSaving && !isFetchingDescription,
                 onClick = onDismiss
             ) {
                 Text("Annuler")
