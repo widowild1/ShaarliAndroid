@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -25,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,8 +35,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.io.BufferedReader
 import java.io.IOException
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class FetchedPageMeta(
+    val title: String = "",
+    val description: String = ""
+)
 
 private fun isLikelyNetworkError(throwable: Throwable?): Boolean {
     var current: Throwable? = throwable
@@ -61,6 +76,124 @@ private fun isLikelyNetworkError(throwable: Throwable?): Boolean {
     return false
 }
 
+private fun decodeBasicHtmlEntities(raw: String): String {
+    return raw
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#039;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace(Regex("""&#(\d+);""")) { match ->
+            val code = match.groupValues[1].toIntOrNull()
+            if (code != null && code in 32..0x10FFFF) code.toChar().toString() else match.value
+        }
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+}
+
+private fun extractMetaContent(html: String, attrName: String, attrValue: String): String? {
+    val pattern1 = Regex(
+        """<meta\b[^>]*\b$attrName\s*=\s*["']${Regex.escape(attrValue)}["'][^>]*\bcontent\s*=\s*["']([^"']*)["'][^>]*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    val pattern2 = Regex(
+        """<meta\b[^>]*\bcontent\s*=\s*["']([^"']*)["'][^>]*\b$attrName\s*=\s*["']${Regex.escape(attrValue)}["'][^>]*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    val match = pattern1.find(html) ?: pattern2.find(html) ?: return null
+    val decoded = decodeBasicHtmlEntities(match.groupValues[1])
+    return decoded.takeIf { it.isNotEmpty() }
+}
+
+private fun extractFirstParagraph(html: String): String? {
+    val cleanedHtml = html
+        .replace(Regex("""<(script|style|nav|header|footer|aside)\b[^>]*>.*?</\1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+    val pMatches = Regex("""<p\b[^>]*>(.*?)</p>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        .findAll(cleanedHtml)
+    for (m in pMatches) {
+        val plain = decodeBasicHtmlEntities(m.groupValues[1].replace(Regex("""<[^>]+>"""), " "))
+        if (plain.length >= 40) {
+            return plain.take(280)
+        }
+    }
+    return null
+}
+
+private suspend fun fetchPageMetadata(rawUrl: String): FetchedPageMeta = withContext(Dispatchers.IO) {
+    val trimmed = rawUrl.trim()
+    val normalized = when {
+        trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+        trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
+        else -> return@withContext FetchedPageMeta()
+    }
+
+    runCatching {
+        val conn = (URL(normalized).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 6_000
+            readTimeout = 6_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile; ShaarliAndroid)")
+            setRequestProperty("Accept", "text/html,application/xhtml+xml")
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) return@withContext FetchedPageMeta()
+            val html = BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8)).use { reader ->
+                val sb = StringBuilder()
+                val buf = CharArray(2048)
+                var total = 0
+                while (total < 120_000) {
+                    val read = reader.read(buf)
+                    if (read <= 0) break
+                    sb.append(buf, 0, read)
+                    total += read
+                }
+                sb.toString()
+            }
+
+            val rawTitle = extractMetaContent(html, "property", "og:title")
+                ?: Regex("""<title\b[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                    .find(html)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.let { decodeBasicHtmlEntities(it.replace(Regex("""<[^>]+>"""), " ")) }
+                ?: ""
+
+            val rawDesc = extractMetaContent(html, "name", "description")
+                ?: extractMetaContent(html, "property", "og:description")
+                ?: extractMetaContent(html, "name", "twitter:description")
+                ?: extractFirstParagraph(html)
+                ?: ""
+
+            FetchedPageMeta(
+                title = rawTitle.trim(),
+                description = rawDesc.trim()
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrDefault(FetchedPageMeta())
+}
+
+private fun buildFallbackDescription(
+    fetchedDescription: String,
+    title: String,
+    url: String
+): String {
+    val cleanDesc = fetchedDescription.trim()
+    if (cleanDesc.isNotEmpty()) return cleanDesc
+
+    val cleanTitle = title.trim()
+    if (cleanTitle.isNotEmpty() && !cleanTitle.equals(url.trim(), ignoreCase = true)) {
+        return cleanTitle
+    }
+    return ""
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddLinkDialog(
@@ -79,6 +212,53 @@ fun AddLinkDialog(
     var tagInput by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf<List<String>>(emptyList()) }
     var isPrivate by remember { mutableStateOf(false) }
+
+    var userEditedTitle by remember(initialTitle) { mutableStateOf(initialTitle.isNotBlank()) }
+    var userEditedDescription by remember { mutableStateOf(false) }
+    var isFetchingMeta by remember { mutableStateOf(false) }
+
+    LaunchedEffect(url) {
+        val candidateUrl = url.trim()
+        if (candidateUrl.length < 4 || !candidateUrl.contains(".")) {
+            isFetchingMeta = false
+            return@LaunchedEffect
+        }
+        delay(650L)
+        isFetchingMeta = true
+        val meta = fetchPageMetadata(candidateUrl)
+        isFetchingMeta = false
+
+        val resolvedTitle = if (!userEditedTitle && title.isBlank() && meta.title.isNotBlank()) {
+            title = meta.title
+            meta.title
+        } else {
+            title
+        }
+
+        if (!userEditedDescription && description.isBlank()) {
+            val fallback = buildFallbackDescription(
+                fetchedDescription = meta.description,
+                title = resolvedTitle,
+                url = candidateUrl
+            )
+            if (fallback.isNotEmpty()) {
+                description = fallback
+            }
+        }
+    }
+
+    LaunchedEffect(title) {
+        if (!userEditedDescription && description.isBlank() && !isFetchingMeta) {
+            val fallback = buildFallbackDescription(
+                fetchedDescription = "",
+                title = title,
+                url = url
+            )
+            if (fallback.isNotEmpty()) {
+                description = fallback
+            }
+        }
+    }
 
     fun addTagFromInput() {
         val clean = tagInput.trim().removePrefix("#")
@@ -108,16 +288,30 @@ fun AddLinkDialog(
 
                 OutlinedTextField(
                     value = title,
-                    onValueChange = { title = it },
+                    onValueChange = {
+                        title = it
+                        userEditedTitle = true
+                    },
                     label = { Text("Titre") },
                     singleLine = true,
+                    trailingIcon = {
+                        if (isFetchingMeta) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.padding(end = 4.dp),
+                                strokeWidth = 2.dp
+                            )
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 DescriptionNoteComposer(
                     instanceUrl = instanceUrl,
                     description = description,
-                    onDescriptionChange = { description = it },
+                    onDescriptionChange = {
+                        description = it
+                        userEditedDescription = true
+                    },
                     currentUrl = url,
                     onUrlChange = { url = it }
                 )
