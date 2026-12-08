@@ -35,18 +35,21 @@ class ShaarliApiClient {
     suspend fun fetchLinks(
         config: ShaarliConfig,
         query: String = "",
-        limit: Int = 40
+        limit: Int = 40,
+        offset: Int = 0
     ): Result<List<ShaarliLink>> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanBase = config.baseUrl.trim().trimEnd('/')
+            val safeOffset = offset.coerceAtLeast(0)
+            val safeLimit = limit.coerceAtLeast(1)
             require(cleanBase.isNotEmpty()) { "URL Shaarli manquante." }
             require(config.apiSecret.isNotEmpty()) { "Clé secrète API manquante." }
 
             val encodedSearch = URLEncoder.encode(query.trim(), "UTF-8")
             val endpoint = if (query.isBlank()) {
-                "$cleanBase/api/v1/links?limit=$limit"
+                "$cleanBase/api/v1/links?offset=$safeOffset&limit=$safeLimit"
             } else {
-                "$cleanBase/api/v1/links?limit=$limit&searchterm=$encodedSearch"
+                "$cleanBase/api/v1/links?offset=$safeOffset&limit=$safeLimit&searchterm=$encodedSearch"
             }
 
             ShaarliJwtGate.runWithSingle401Retry(
@@ -72,6 +75,45 @@ class ShaarliApiClient {
                 },
                 onSuccessBody = { body -> parseLinks(body) }
             )
+        }
+    }
+
+    suspend fun fetchAllLinks(
+        config: ShaarliConfig,
+        pageSize: Int = 100
+    ): Result<List<ShaarliLink>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val safePageSize = pageSize.coerceIn(1, 500)
+            val all = mutableListOf<ShaarliLink>()
+            val seenKeys = HashSet<String>()
+            var currentOffset = 0
+            var safetyPages = 0
+
+            while (safetyPages < 200) {
+                safetyPages++
+                val page = fetchLinks(
+                    config = config,
+                    query = "",
+                    limit = safePageSize,
+                    offset = currentOffset
+                ).getOrThrow()
+
+                if (page.isEmpty()) break
+
+                var newItemsInPage = 0
+                for (item in page) {
+                    val key = if (item.id != 0) "id:${item.id}" else "url:${item.url.trim()}|created:${item.created}"
+                    if (seenKeys.add(key)) {
+                        all.add(item)
+                        newItemsInPage++
+                    }
+                }
+
+                if (newItemsInPage == 0) break
+                currentOffset += page.size
+            }
+
+            all
         }
     }
 
@@ -152,18 +194,18 @@ class ShaarliApiClient {
 
     suspend fun exportLinksJson(
         config: ShaarliConfig,
-        limit: Int = 500
+        pageSize: Int = 100
     ): Result<String> {
-        return fetchLinks(config = config, query = "", limit = limit).map { links ->
+        return fetchAllLinks(config = config, pageSize = pageSize).map { links ->
             ShaarliBackup.exportToJson(links)
         }
     }
 
     suspend fun exportLinksHtml(
         config: ShaarliConfig,
-        limit: Int = 500
+        pageSize: Int = 100
     ): Result<String> {
-        return fetchLinks(config = config, query = "", limit = limit).map { links ->
+        return fetchAllLinks(config = config, pageSize = pageSize).map { links ->
             ShaarliBackup.exportToNetscapeHtml(links)
         }
     }
@@ -195,7 +237,7 @@ class ShaarliApiClient {
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val existingKeys: MutableSet<String> = if (skipExistingSameUrlAndDescription) {
-                fetchLinks(config = config, query = "", limit = 500)
+                fetchAllLinks(config = config)
                     .getOrDefault(emptyList())
                     .map { "${it.url.trim()}|${it.description.trim()}" }
                     .toHashSet()
