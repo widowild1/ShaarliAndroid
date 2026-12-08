@@ -7,9 +7,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -41,7 +44,9 @@ fun ShaarliBackupSection(
         val content = pendingExportContent
         pendingExportContent = null
         if (uri != null && content != null) {
-            writeTextToUri(context, uri, content)
+            if (!writeTextToUri(context, uri, content)) {
+                viewModel.setErrorMessage("Impossible d'écrire le fichier d'export.")
+            }
         }
     }
 
@@ -51,7 +56,9 @@ fun ShaarliBackupSection(
         val content = pendingExportContent
         pendingExportContent = null
         if (uri != null && content != null) {
-            writeTextToUri(context, uri, content)
+            if (!writeTextToUri(context, uri, content)) {
+                viewModel.setErrorMessage("Impossible d'écrire le fichier d'export.")
+            }
         }
     }
 
@@ -124,7 +131,21 @@ fun ShaarliBackupSection(
         }
 
         if (state.isBusy) {
-            CircularProgressIndicator()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                CircularProgressIndicator()
+                Text(
+                    text = if (state.fetchedLinksCount > 0) {
+                        "Récupération : ${state.fetchedLinksCount} lien(s) (page ${state.currentPage})..."
+                    } else {
+                        "Récupération des liens..."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
         }
 
         state.statusMessage?.let { msg ->
@@ -133,11 +154,14 @@ fun ShaarliBackupSection(
     }
 }
 
-private fun writeTextToUri(context: Context, uri: Uri, content: String) {
-    context.contentResolver.openOutputStream(uri)?.use { out ->
-        out.write(content.toByteArray(Charsets.UTF_8))
-        out.flush()
-    }
+private fun writeTextToUri(context: Context, uri: Uri, content: String): Boolean {
+    return runCatching {
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(content.toByteArray(Charsets.UTF_8))
+            out.flush()
+            true
+        } ?: false
+    }.getOrDefault(false)
 }
 
 private fun readTextFromUri(context: Context, uri: Uri): String {
