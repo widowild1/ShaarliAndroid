@@ -38,11 +38,11 @@ fun AboutDialog(
             return@LaunchedEffect
         }
         val infoClient = ShaarliInfoApiClient(baseUrl = baseUrl, apiSecret = apiSecret)
-        infoClient.fetchInstanceInfo()
-            .onSuccess { info ->
-                versionText = info.version.takeIf { it.isNotBlank() }
+        infoClient.fetchShaarliVersion()
+            .onSuccess { fetchedVersion: String ->
+                versionText = fetchedVersion.takeIf { it.isNotBlank() }
             }
-            .onFailure {
+            .onFailure { _: Throwable ->
                 versionText = null
             }
         isLoadingVersion = false
