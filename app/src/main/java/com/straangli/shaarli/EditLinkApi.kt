@@ -260,12 +260,12 @@ class ShaarliInfoApiClient(
                     }
 
                     try {
+                        val reqProps = connection.requestProperties
                         val code = connection.responseCode
                         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                         val body = stream?.let { input ->
                             BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
                         }.orEmpty()
-                        val reqProps = connection.requestProperties
                         ShaarliDiagLog.http(
                             "GET ${connection.url} reqProps=$reqProps -> code=$code body=$body"
                         )
