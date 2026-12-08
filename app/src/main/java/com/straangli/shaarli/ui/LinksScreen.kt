@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -107,6 +109,8 @@ fun LinksScreen(
     instanceLabel: String,
     links: List<ShaarliLink>,
     availableTags: List<ShaarliTagItem> = emptyList(),
+    pendingSyncIds: Set<Int> = emptySet(),
+    pendingSyncUrls: Set<String> = emptySet(),
     searchQuery: String,
     selectedVisibility: LinkVisibility = LinkVisibility.ALL,
     selectedTags: List<String> = emptyList(),
@@ -443,6 +447,7 @@ fun LinksScreen(
             } else {
                 val privateLabel = stringResource(R.string.links_visibility_private)
                 val publicLabel = stringResource(R.string.links_visibility_public)
+                val pendingSyncLabel = stringResource(R.string.links_badge_pending_sync)
 
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -450,6 +455,10 @@ fun LinksScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(links, key = { "${it.id}-${it.url}" }) { item ->
+                        val isPendingSync = item.id <= 0 ||
+                            item.id in pendingSyncIds ||
+                            (item.url.isNotBlank() && item.url.trim() in pendingSyncUrls)
+
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -482,13 +491,35 @@ fun LinksScreen(
                                     )
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
+                                            imageVector = if (isPendingSync) {
+                                                Icons.Default.Sync
+                                            } else {
+                                                Icons.Default.CloudDone
+                                            },
+                                            contentDescription = if (isPendingSync) {
+                                                pendingSyncLabel
+                                            } else {
+                                                publicLabel
+                                            },
+                                            tint = if (isPendingSync) {
+                                                MaterialTheme.colorScheme.tertiary
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                            modifier = Modifier
+                                                .padding(start = 6.dp)
+                                                .size(20.dp)
+                                        )
+                                        Icon(
                                             imageVector = if (item.isPrivate) {
                                                 Icons.Default.Lock
                                             } else {
                                                 Icons.Default.Public
                                             },
                                             contentDescription = if (item.isPrivate) privateLabel else publicLabel,
-                                            modifier = Modifier.padding(start = 6.dp)
+                                            modifier = Modifier
+                                                .padding(start = 6.dp)
+                                                .size(20.dp)
                                         )
                                         IconButton(
                                             onClick = {
