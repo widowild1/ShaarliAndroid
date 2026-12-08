@@ -16,4 +16,16 @@
     <string name="language_system">System</string>
     <string name="language_fr">Français</string>
     <string name="language_en">English</string>
+    <string name="settings_dialog_title">Shaarli Configuration</string>
+    <string name="settings_instance_url_label">Instance URL</string>
+    <string name="settings_instance_url_placeholder">https://shaarli.example.org</string>
+    <string name="settings_api_secret_label">API Secret Key</string>
+    <string name="settings_toggle_secret_cd">Show or hide API key</string>
+    <string name="settings_language_label">App language</string>
+    <string name="language_system">System</string>
+    <string name="language_fr">Français</string>
+    <string name="language_en">English</string>
+    <string name="settings_default_private_links">Private links by default</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
 </resources>
