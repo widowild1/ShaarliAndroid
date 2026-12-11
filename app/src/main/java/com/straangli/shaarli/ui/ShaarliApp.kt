@@ -80,6 +80,13 @@ private fun EditableLink.toDomainLink(
     created = createdLabel
 )
 
+private fun normalizeComparableUrl(rawUrl: String): String =
+    rawUrl.trim()
+        .removePrefix("https://")
+        .removePrefix("http://")
+        .trimEnd('/')
+        .lowercase()
+
 private fun filterCachedLinks(
     source: List<ShaarliLink>,
     query: String,
@@ -177,6 +184,8 @@ fun ShaarliApp(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isInstanceViable by remember { mutableStateOf<Boolean?>(null) }
+    var isCheckingViability by remember { mutableStateOf(false) }
+    var isShowingCachedFallback by remember { mutableStateOf(initialCachedLinks.isNotEmpty()) }
 
     var showSettings by remember { mutableStateOf(config.apiSecret.isBlank()) }
     var showBackupDialog by remember { mutableStateOf(false) }
@@ -184,6 +193,7 @@ fun ShaarliApp(
     var showAddDialog by remember { mutableStateOf(false) }
     var isCreatingLink by remember { mutableStateOf(false) }
     var addLinkError by remember { mutableStateOf<String?>(null) }
+    var lastWarnedDuplicateUrl by remember { mutableStateOf<String?>(null) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var editingLink by remember { mutableStateOf<EditableLink?>(null) }
     var deletingLink by remember { mutableStateOf<ShaarliLink?>(null) }
@@ -203,6 +213,7 @@ fun ShaarliApp(
     val linkUpdatedOfflineMsg = stringResource(R.string.app_link_updated_offline)
     val linkDeletedOnlineMsg = stringResource(R.string.app_link_deleted_online)
     val linkDeletedOfflineMsg = stringResource(R.string.app_link_deleted_offline)
+    val duplicateUrlWarningMsg = stringResource(R.string.links_duplicate_url_warning)
 
     val cleanBaseUrl = config.baseUrl.trim().trimEnd('/')
     val cleanSecret = config.apiSecret.trim()
@@ -306,13 +317,16 @@ fun ShaarliApp(
 
     LaunchedEffect(cleanBaseUrl, cleanSecret) {
         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
+            isCheckingViability = true
             checkAutotagDatePluginEnabled(cleanBaseUrl, cleanSecret)?.let { enabled ->
                 autotagDateEnabled = enabled
                 isInstanceViable = true
             }
+            isCheckingViability = false
         } else {
             autotagDateEnabled = false
             isInstanceViable = null
+            isCheckingViability = false
         }
     }
 
@@ -338,6 +352,7 @@ fun ShaarliApp(
         )
         totalCount = filtered.size
         links = filtered.drop(pageOffset).take(limit)
+        isShowingCachedFallback = true
         return true
     }
 
@@ -421,6 +436,7 @@ fun ShaarliApp(
                     totalCount = page.totalCount
                     errorMessage = null
                     isInstanceViable = true
+                    isShowingCachedFallback = false
 
                     if (pageOffset == 0 && query.isBlank() && tags.isEmpty() && visibility == LinkVisibility.ALL && mapped.isNotEmpty()) {
                         val merged = (mapped + cache.loadLinks().filterNot { existing ->
@@ -454,6 +470,7 @@ fun ShaarliApp(
                         totalCount = filtered.size
                         links = filtered.drop(pageOffset).take(limit)
                         errorMessage = null
+                        isShowingCachedFallback = false
                         if (cleanBaseUrl.isNotBlank()) {
                             isInstanceViable = true
                         }
@@ -535,6 +552,7 @@ fun ShaarliApp(
             draftUrl = incomingShare.url
             draftTitle = incomingShare.title
             addLinkError = null
+            lastWarnedDuplicateUrl = null
             if (availableTags.isEmpty()) {
                 triggerTagsRefresh(delayMs = 200L)
             }
@@ -590,6 +608,8 @@ fun ShaarliApp(
             LinksScreen(
                 instanceLabel = cleanBaseUrl,
                 isInstanceViable = isInstanceViable,
+                isCheckingViability = isCheckingViability,
+                isShowingCachedFallback = isShowingCachedFallback,
                 links = links,
                 availableTags = availableTags,
                 pendingSyncIds = pendingSyncIds,
@@ -675,14 +695,18 @@ fun ShaarliApp(
                 onCheckViability = {
                     scope.launch {
                         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
+                            isCheckingViability = true
                             isInstanceViable = null
-                            checkAutotagDatePluginEnabled(cleanBaseUrl, cleanSecret)?.let { enabled ->
-                                autotagDateEnabled = enabled
+                            val pluginResult = checkAutotagDatePluginEnabled(cleanBaseUrl, cleanSecret)
+                            if (pluginResult != null) {
+                                autotagDateEnabled = pluginResult
                                 isInstanceViable = true
                             }
                             triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                             linksJob?.join()
                             triggerTagsRefresh(delayMs = 0L)
+                            tagsJob?.join()
+                            isCheckingViability = false
                         }
                     }
                 },
@@ -696,6 +720,7 @@ fun ShaarliApp(
                     draftUrl = ""
                     draftTitle = ""
                     addLinkError = null
+                    lastWarnedDuplicateUrl = null
                     if (availableTags.isEmpty()) {
                         triggerTagsRefresh(delayMs = 0L)
                     }
@@ -823,13 +848,26 @@ fun ShaarliApp(
             onDismiss = {
                 if (!isCreatingLink) {
                     addLinkError = null
+                    lastWarnedDuplicateUrl = null
                     showAddDialog = false
                 }
             },
             onSubmit = { newEditableLink ->
+                val normalizedCandidate = normalizeComparableUrl(newEditableLink.url)
+                val knownUrls = (links + cache.loadLinks() + syncedOfflineLinks)
+                    .mapNotNull { item -> normalizeComparableUrl(item.url).takeIf { it.isNotEmpty() } }
+                    .toSet()
+
+                if (normalizedCandidate.isNotEmpty() && normalizedCandidate in knownUrls && lastWarnedDuplicateUrl != normalizedCandidate) {
+                    lastWarnedDuplicateUrl = normalizedCandidate
+                    addLinkError = duplicateUrlWarningMsg
+                    return@AddLinkDialog
+                }
+
                 scope.launch {
                     isCreatingLink = true
                     addLinkError = null
+                    lastWarnedDuplicateUrl = null
                     val linkWithInstance = newEditableLink.copy(
                         instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(cleanBaseUrl)
                     )
