@@ -185,7 +185,9 @@ fun ShaarliApp(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isInstanceViable by remember { mutableStateOf<Boolean?>(null) }
     var isCheckingViability by remember { mutableStateOf(false) }
-    var isShowingCachedFallback by remember { mutableStateOf(initialCachedLinks.isNotEmpty()) }
+    var isShowingCachedFallback by remember {
+        mutableStateOf(initialCachedLinks.isNotEmpty() || config.cacheAllMode)
+    }
 
     var showSettings by remember { mutableStateOf(config.apiSecret.isBlank()) }
     var showBackupDialog by remember { mutableStateOf(false) }
@@ -217,6 +219,7 @@ fun ShaarliApp(
 
     val cleanBaseUrl = config.baseUrl.trim().trimEnd('/')
     val cleanSecret = config.apiSecret.trim()
+    val useCacheEverything = config.cacheAllMode
 
     val todayTag = remember {
         SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
@@ -343,7 +346,10 @@ fun ShaarliApp(
         } else {
             diskLinks
         }
-        if (combined.isEmpty()) return false
+        if (combined.isEmpty()) {
+            isShowingCachedFallback = useCacheEverything
+            return false
+        }
         val filtered = filterCachedLinks(
             source = combined,
             query = query,
@@ -362,9 +368,15 @@ fun ShaarliApp(
     ) {
         if (cleanBaseUrl.isBlank() || cleanSecret.isBlank()) {
             tagsJob?.cancel()
-            availableTags = emptyList()
+            availableTags = if (useCacheEverything) cache.loadTags() else emptyList()
             isInstanceViable = null
             return
+        }
+        if (useCacheEverything) {
+            val cachedTags = cache.loadTags()
+            if (cachedTags.isNotEmpty()) {
+                availableTags = cachedTags
+            }
         }
         tagsJob?.cancel()
         tagsJob = scope.launch {
@@ -405,7 +417,7 @@ fun ShaarliApp(
     ) {
         linksJob?.cancel()
         linksJob = scope.launch {
-            val hasCache = if (preferCacheFirst) {
+            val hasCache = if (preferCacheFirst || useCacheEverything) {
                 applyLocalCacheFallback(
                     query = query,
                     visibility = visibility,
@@ -416,7 +428,7 @@ fun ShaarliApp(
                 false
             }
 
-            isLoading = !hasCache
+            isLoading = !hasCache && !useCacheEverything
             errorMessage = null
 
             if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
@@ -432,18 +444,26 @@ fun ShaarliApp(
                             originalId = editable.id.toInt().takeIf { it != 0 } ?: (pageOffset + idx + 1)
                         )
                     }
-                    links = mapped
-                    totalCount = page.totalCount
-                    errorMessage = null
-                    isInstanceViable = true
-                    isShowingCachedFallback = false
-
                     if (pageOffset == 0 && query.isBlank() && tags.isEmpty() && visibility == LinkVisibility.ALL && mapped.isNotEmpty()) {
                         val merged = (mapped + cache.loadLinks().filterNot { existing ->
                             mapped.any { it.id == existing.id }
                         }).distinctBy { it.id }
                         cache.saveLinks(merged)
                     }
+                    if (!useCacheEverything) {
+                        links = mapped
+                        totalCount = page.totalCount
+                        isShowingCachedFallback = false
+                    } else {
+                        applyLocalCacheFallback(
+                            query = query,
+                            visibility = visibility,
+                            tags = tags,
+                            pageOffset = pageOffset
+                        )
+                    }
+                    errorMessage = null
+                    isInstanceViable = true
                 }.onFailure { err ->
                     isInstanceViable = false
                     val errMsg = err.message ?: "Erreur réseau"
@@ -453,7 +473,7 @@ fun ShaarliApp(
                         tags = tags,
                         pageOffset = pageOffset
                     )
-                    if (errMsg.contains("401", ignoreCase = true) || (!restored && links.isEmpty() && offlineSyncManager.checkCurrentConnectivity())) {
+                    if (!useCacheEverything && (errMsg.contains("401", ignoreCase = true) || (!restored && links.isEmpty() && offlineSyncManager.checkCurrentConnectivity()))) {
                         errorMessage = errMsg
                     }
                 }
@@ -470,7 +490,7 @@ fun ShaarliApp(
                         totalCount = filtered.size
                         links = filtered.drop(pageOffset).take(limit)
                         errorMessage = null
-                        isShowingCachedFallback = false
+                        isShowingCachedFallback = useCacheEverything
                         if (cleanBaseUrl.isNotBlank()) {
                             isInstanceViable = true
                         }
@@ -485,7 +505,7 @@ fun ShaarliApp(
                             tags = tags,
                             pageOffset = pageOffset
                         )
-                        if (!restored && links.isEmpty() && offlineSyncManager.checkCurrentConnectivity()) {
+                        if (!useCacheEverything && !restored && links.isEmpty() && offlineSyncManager.checkCurrentConnectivity()) {
                             errorMessage = err.message ?: "Erreur réseau"
                         }
                     }
@@ -515,8 +535,8 @@ fun ShaarliApp(
         }
     }
 
-    LaunchedEffect(syncedOfflineLinks, pendingOperations) {
-        if (syncedOfflineLinks.isNotEmpty() && !isLoading) {
+    LaunchedEffect(syncedOfflineLinks, pendingOperations, useCacheEverything) {
+        if ((syncedOfflineLinks.isNotEmpty() || useCacheEverything) && !isLoading) {
             applyLocalCacheFallback(
                 query = searchQuery,
                 visibility = selectedVisibility,
@@ -526,7 +546,7 @@ fun ShaarliApp(
         }
     }
 
-    LaunchedEffect(cleanBaseUrl, cleanSecret) {
+    LaunchedEffect(cleanBaseUrl, cleanSecret, useCacheEverything) {
         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
             isInstanceViable = null
             offset = 0
@@ -539,9 +559,9 @@ fun ShaarliApp(
             )
             linksJob?.join()
             delay(1_500L)
-            triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = true)
+            triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = !useCacheEverything)
         } else {
-            availableTags = emptyList()
+            availableTags = if (useCacheEverything) cache.loadTags() else emptyList()
             isInstanceViable = null
         }
     }
@@ -701,6 +721,9 @@ fun ShaarliApp(
                             if (pluginResult != null) {
                                 autotagDateEnabled = pluginResult
                                 isInstanceViable = true
+                                if (offlineSyncManager.checkCurrentConnectivity()) {
+                                    offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                                }
                             }
                             triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                             linksJob?.join()
@@ -811,6 +834,7 @@ fun ShaarliApp(
                     baseUrl = updated.baseUrl.trim().trimEnd('/'),
                     apiSecret = updated.apiSecret.trim(),
                     defaultPrivateLinks = updated.defaultPrivateLinks,
+                    cacheAllMode = updated.cacheAllMode,
                     appLanguage = updated.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
                 )
                 configRepository.saveConfig(normalized)
@@ -825,10 +849,10 @@ fun ShaarliApp(
                 if (normalized.baseUrl.isNotBlank() && normalized.apiSecret.isNotBlank()) {
                     offset = 0
                     scope.launch {
-                        triggerLinksLoad(pageOffset = 0, preferCacheFirst = false)
+                        triggerLinksLoad(pageOffset = 0, preferCacheFirst = normalized.cacheAllMode)
                         linksJob?.join()
                         delay(1_500L)
-                        triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = true)
+                        triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = !normalized.cacheAllMode)
                     }
                 }
             }
