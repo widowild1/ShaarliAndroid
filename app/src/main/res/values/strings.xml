@@ -243,5 +243,6 @@
     <string name="menu_activity_instance">Activité &amp; instance</string>
     <string name="menu_ai_summary_api">Résumé IA (API)</string>
     <string name="menu_debug_logs">Debug logs</string>
+    <string name="links_full_cache_synced">Cache complet synchronisé (%1$d liens).</string>
 
 </resources>
