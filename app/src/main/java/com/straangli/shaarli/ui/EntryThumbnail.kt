@@ -60,12 +60,18 @@ object EntryThumbnailResolver {
     private const val MAX_HTML_READ_CHARS = 80_000
     private const val MAX_PICTURE_WALL_CHARS = 400_000
     private const val PICTURE_WALL_CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val PAGE_META_CACHE_TTL_MS = 15 * 60 * 1000L
     private const val THUMB_DIR_NAME = "shaarli_thumbs"
     private const val MAX_THUMB_CACHE_BYTES = 50L * 1024L * 1024L
     private const val MAX_THUMB_AGE_MS = 30L * 24L * 60L * 60L * 1000L
 
+    private data class PageMetaCacheEntry(
+        val imageUrl: String,
+        val cachedAtMs: Long
+    )
+
     private val bitmapCache = object : LruCache<String, ImageBitmap>(64) {}
-    private val resolvedPageMetaCache = object : LruCache<String, String>(128) {}
+    private val resolvedPageMetaCache = object : LruCache<String, PageMetaCacheEntry>(128) {}
     private val pictureWallMutex = Mutex()
 
     @Volatile
@@ -117,6 +123,25 @@ object EntryThumbnailResolver {
     private fun isSvgImageUrl(url: String): Boolean {
         val clean = url.trim().substringBefore('#').substringBefore('?')
         return clean.endsWith(".svg", ignoreCase = true)
+    }
+
+    private fun putPageMetaCache(pageUrl: String, imageUrl: String) {
+        resolvedPageMetaCache.put(
+            pageUrl,
+            PageMetaCacheEntry(
+                imageUrl = imageUrl,
+                cachedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    private fun getValidPageMetaEntry(pageUrl: String): PageMetaCacheEntry? {
+        val entry = resolvedPageMetaCache.get(pageUrl) ?: return null
+        if ((System.currentTimeMillis() - entry.cachedAtMs) > PAGE_META_CACHE_TTL_MS) {
+            resolvedPageMetaCache.remove(pageUrl)
+            return null
+        }
+        return entry
     }
 
     fun configureInstanceBaseUrl(baseUrl: String?) {
@@ -280,8 +305,14 @@ object EntryThumbnailResolver {
 
     fun getCachedMetaThumbnail(linkUrl: String): String? {
         val normalizedPage = normalizeHttpUrl(linkUrl) ?: return null
-        val cached = resolvedPageMetaCache.get(normalizedPage) ?: return null
-        return cached.ifBlank { null }
+        val cached = getValidPageMetaEntry(normalizedPage) ?: return null
+        return cached.imageUrl.ifBlank { null }
+    }
+
+    fun isKnownWithoutThumbnail(linkUrl: String): Boolean {
+        val normalizedPage = normalizeHttpUrl(linkUrl) ?: return false
+        val entry = getValidPageMetaEntry(normalizedPage) ?: return false
+        return entry.imageUrl.isBlank()
     }
 
     private fun canonicalLookupKeys(rawUrl: String): List<String> {
@@ -426,14 +457,14 @@ object EntryThumbnailResolver {
 
         val normalizedPage = normalizeHttpUrl(linkUrl) ?: return null
         if (!forceRefreshPictureWall) {
-            resolvedPageMetaCache.get(normalizedPage)?.let { cached ->
-                ShaarliDiagLog.diag("THUMB_META_CACHE_HIT hasImg=${cached.isNotBlank()} url=$normalizedPage")
-                return cached.ifBlank { null }
+            getValidPageMetaEntry(normalizedPage)?.let { cached ->
+                ShaarliDiagLog.diag("THUMB_META_CACHE_HIT hasImg=${cached.imageUrl.isNotBlank()} url=$normalizedPage")
+                return cached.imageUrl.ifBlank { null }
             }
         }
 
         findPictureWallThumbnail(normalizedPage, forceRefresh = forceRefreshPictureWall)?.let { pwThumb ->
-            resolvedPageMetaCache.put(normalizedPage, pwThumb)
+            putPageMetaCache(normalizedPage, pwThumb)
             return pwThumb
         }
 
@@ -453,7 +484,7 @@ object EntryThumbnailResolver {
                 val code = connection.responseCode
                 val elapsedMs = System.currentTimeMillis() - startMs
                 if (code !in 200..299) {
-                    resolvedPageMetaCache.put(normalizedPage, "")
+                    putPageMetaCache(normalizedPage, "")
                     ShaarliDiagLog.diag("THUMB_META_ERR status=$code elapsedMs=${elapsedMs}ms url=$normalizedPage")
                     return@withContext null
                 }
@@ -472,7 +503,7 @@ object EntryThumbnailResolver {
                 }
 
                 val extracted = extractSocialImageUrl(basePageUrl = normalizedPage, rawHtml = html).orEmpty()
-                resolvedPageMetaCache.put(normalizedPage, extracted)
+                putPageMetaCache(normalizedPage, extracted)
                 ShaarliDiagLog.diag(
                     "THUMB_META_OK status=$code elapsedMs=${elapsedMs}ms found=${extracted.isNotBlank()} url=$normalizedPage"
                 )
@@ -480,7 +511,7 @@ object EntryThumbnailResolver {
             } catch (e: Exception) {
                 val elapsedMs = System.currentTimeMillis() - startMs
                 val errType = e.javaClass.simpleName
-                resolvedPageMetaCache.put(normalizedPage, "")
+                putPageMetaCache(normalizedPage, "")
                 ShaarliDiagLog.diag("THUMB_META_EX elapsedMs=${elapsedMs}ms err=$errType url=$normalizedPage")
                 null
             } finally {
@@ -510,6 +541,9 @@ object EntryThumbnailResolver {
         ) ?: return null
 
         if (isSvgImageUrl(candidateUrl)) {
+            if (normalizedPage != null) {
+                putPageMetaCache(normalizedPage, "")
+            }
             ShaarliDiagLog.diag("THUMB_SKIP_SVG url=$candidateUrl")
             return null
         }
@@ -519,6 +553,9 @@ object EntryThumbnailResolver {
             removeDiskFile(candidateUrl)
         }
         val loaded = loadBitmap(candidateUrl)
+        if (loaded == null && normalizedPage != null) {
+            putPageMetaCache(normalizedPage, "")
+        }
         return if (loaded != null) candidateUrl else null
     }
 
@@ -724,7 +761,10 @@ fun EntryThumbnail(
         )
     }
     var isLoading by remember(linkUrl, description, refreshKey) {
-        mutableStateOf(refreshKey > 0 || (directOrKnownUrl == null && resolvedUrl == null))
+        mutableStateOf(
+            refreshKey > 0 ||
+                (directOrKnownUrl == null && resolvedUrl == null && !EntryThumbnailResolver.isKnownWithoutThumbnail(linkUrl))
+        )
     }
 
     LaunchedEffect(linkUrl, description, refreshKey) {
@@ -742,6 +782,10 @@ fun EntryThumbnail(
         }
 
         val candidateUrl = resolvedUrl ?: run {
+            if (EntryThumbnailResolver.isKnownWithoutThumbnail(linkUrl)) {
+                isLoading = false
+                return@LaunchedEffect
+            }
             isLoading = true
             EntryThumbnailResolver.resolveOrFetchThumbnailUrl(linkUrl, description)
         }
