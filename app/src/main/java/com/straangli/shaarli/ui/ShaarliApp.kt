@@ -182,6 +182,7 @@ fun ShaarliApp(
     }
 
     var isLoading by remember { mutableStateOf(false) }
+    var isFullSyncing by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isInstanceViable by remember { mutableStateOf<Boolean?>(null) }
     var isCheckingViability by remember { mutableStateOf(false) }
@@ -205,6 +206,7 @@ fun ShaarliApp(
 
     var linksJob by remember { mutableStateOf<Job?>(null) }
     var tagsJob by remember { mutableStateOf<Job?>(null) }
+    var fullSyncJob by remember { mutableStateOf<Job?>(null) }
     var searchDebounceJob by remember { mutableStateOf<Job?>(null) }
 
     val shareChooserTitle = stringResource(R.string.app_share_link_chooser)
@@ -298,7 +300,7 @@ fun ShaarliApp(
     val syncedOfflineLinks by offlineSyncManager.cachedLinks.collectAsState()
     val pendingOperations by offlineSyncManager.pendingOperations.collectAsState()
 
-    val cachedLinksCount by remember(syncedOfflineLinks, pendingOperations, links, isShowingCachedFallback) {
+    val cachedLinksCount by remember(syncedOfflineLinks, pendingOperations, links, isShowingCachedFallback, isFullSyncing) {
         mutableStateOf(
             if (isShowingCachedFallback) {
                 val diskLinks = cache.loadLinks()
@@ -377,6 +379,68 @@ fun ShaarliApp(
         links = filtered.drop(pageOffset).take(limit)
         isShowingCachedFallback = true
         return true
+    }
+
+    fun triggerFullLinksCacheSync(notifyOnCompletion: Boolean = true) {
+        if (cleanBaseUrl.isBlank() || cleanSecret.isBlank() || isFullSyncing) return
+        fullSyncJob?.cancel()
+        fullSyncJob = scope.launch {
+            if (!offlineSyncManager.checkCurrentConnectivity()) return@launch
+            isFullSyncing = true
+            try {
+                val pageSize = 100
+                var currentOffset = 0
+                val collected = mutableListOf<ShaarliLink>()
+                var expectedTotal: Int? = null
+
+                while (true) {
+                    val pageResult = restApi.fetchLinks(
+                        offset = currentOffset,
+                        limit = pageSize,
+                        searchTerm = "",
+                        searchTags = emptyList(),
+                        visibility = LinkVisibility.ALL
+                    )
+                    val page = pageResult.getOrNull() ?: break
+                    expectedTotal = page.totalCount
+                    if (page.items.isEmpty()) break
+
+                    val mapped = page.items.mapIndexed { idx, editable ->
+                        editable.toDomainLink(
+                            originalId = editable.id.toInt().takeIf { it != 0 } ?: (currentOffset + idx + 1)
+                        )
+                    }
+                    collected.addAll(mapped)
+                    currentOffset += page.items.size
+
+                    val total = expectedTotal
+                    if (total != null && currentOffset >= total) break
+                    if (page.items.size < pageSize) break
+                }
+
+                if (collected.isNotEmpty()) {
+                    val existing = cache.loadLinks()
+                    val merged = (collected + existing.filterNot { old ->
+                        collected.any { it.id == old.id }
+                    }).distinctBy { it.id }
+                    cache.saveLinks(merged)
+                    isInstanceViable = true
+                    applyLocalCacheFallback(
+                        query = searchQuery,
+                        visibility = selectedVisibility,
+                        tags = selectedTags,
+                        pageOffset = offset
+                    )
+                    if (notifyOnCompletion) {
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.links_full_cache_synced, merged.size)
+                        )
+                    }
+                }
+            } finally {
+                isFullSyncing = false
+            }
+        }
     }
 
     fun triggerTagsRefresh(
@@ -577,6 +641,9 @@ fun ShaarliApp(
             linksJob?.join()
             delay(1_500L)
             triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = !useCacheEverything)
+            if (useCacheEverything && cache.loadLinks().size < 200) {
+                triggerFullLinksCacheSync(notifyOnCompletion = false)
+            }
         } else {
             availableTags = if (useCacheEverything) cache.loadTags() else emptyList()
             isInstanceViable = null
@@ -724,7 +791,11 @@ fun ShaarliApp(
                         if (offlineSyncManager.checkCurrentConnectivity()) {
                             offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
                         }
-                        triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
+                        if (useCacheEverything) {
+                            triggerFullLinksCacheSync(notifyOnCompletion = true)
+                        } else {
+                            triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
+                        }
                         linksJob?.join()
                         delay(1_200L)
                         triggerTagsRefresh(delayMs = 0L)
@@ -743,7 +814,11 @@ fun ShaarliApp(
                                     offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
                                 }
                             }
-                            triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
+                            if (useCacheEverything) {
+                                triggerFullLinksCacheSync(notifyOnCompletion = true)
+                            } else {
+                                triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
+                            }
                             linksJob?.join()
                             triggerTagsRefresh(delayMs = 0L)
                             tagsJob?.join()
@@ -871,6 +946,9 @@ fun ShaarliApp(
                         linksJob?.join()
                         delay(1_500L)
                         triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = !normalized.cacheAllMode)
+                        if (normalized.cacheAllMode) {
+                            triggerFullLinksCacheSync(notifyOnCompletion = true)
+                        }
                     }
                 }
             }
