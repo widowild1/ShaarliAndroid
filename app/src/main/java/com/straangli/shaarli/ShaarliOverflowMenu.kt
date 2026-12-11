@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -39,6 +40,7 @@ fun ShaarliOverflowMenu(
     onOpenImportExport: () -> Unit,
     onOpenAiConfig: () -> Unit = {},
     onSyncThumbnails: (() -> Unit)? = null,
+    onForceFullSync: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -69,6 +71,22 @@ fun ShaarliOverflowMenu(
                     onClick = {
                         expanded = false
                         onSyncThumbnails()
+                    }
+                )
+            }
+
+            if (onForceFullSync != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.menu_force_full_sync)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Sync,
+                            contentDescription = null
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onForceFullSync()
                     }
                 )
             }
