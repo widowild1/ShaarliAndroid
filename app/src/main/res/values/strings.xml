@@ -87,6 +87,11 @@
     <string name="links_preview_title">Aperçu du lien</string>
     <string name="links_close">Fermer</string>
     <string name="links_syncing_thumbnails_subtitle">%1$s • Vignettes %2$s</string>
+    <string name="links_thumbnails_synced">Vignettes synchronisées.</string>
+    <string name="links_ai_summary_failed">Échec du résumé IA</string>
+    <string name="links_error_empty_url">URL du lien vide.</string>
+    <string name="links_error_unsupported_scheme">Schéma d\'URL non pris en charge.</string>
+    <string name="links_error_no_browser">Aucun navigateur disponible pour ouvrir ce lien.</string>
     <string name="links_manage_tags_cd">Gérer les tags</string>
     <string name="links_search_placeholder_short">Rechercher un lien...</string>
     <string name="links_clear_cd">Effacer</string>
