@@ -253,6 +253,111 @@ private fun SyncAnimationBanner(
 }
 
 @Composable
+private fun SyncActionsDialog(
+    visibleLinksCount: Int,
+    isSyncingThumbnails: Boolean,
+    isFullSyncing: Boolean,
+    onDismiss: () -> Unit,
+    onSyncThumbnails: () -> Unit,
+    onForceFullSync: () -> Unit
+) {
+    val busy = isSyncingThumbnails || isFullSyncing
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.links_sync_dialog_title)) },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.links_sync_dialog_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedButton(
+                    enabled = !busy && visibleLinksCount > 0,
+                    onClick = {
+                        onDismiss()
+                        onSyncThumbnails()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Image,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.menu_sync_thumbnails),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.links_sync_thumbnails_desc, visibleLinksCount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        onDismiss()
+                        onForceFullSync()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Sync,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.menu_force_full_sync),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.links_force_full_sync_desc),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_close))
+            }
+        }
+    )
+}
+
+@Composable
 private fun viabilityStatusLabel(isViable: Boolean?, isChecking: Boolean): String = when {
     isChecking -> stringResource(R.string.viability_status_checking)
     isViable == true -> stringResource(R.string.viability_status_online)
@@ -375,11 +480,34 @@ fun LinksScreen(
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     var previewLink by remember { mutableStateOf<ShaarliLink?>(null) }
+    var showSyncDialog by remember { mutableStateOf(false) }
 
     var isSyncingThumbnails by remember { mutableStateOf(false) }
     var syncProgressText by remember { mutableStateOf<String?>(null) }
     var localThumbRefreshTick by remember { mutableIntStateOf(0) }
     val effectiveThumbRefreshTick = externalThumbRefreshTick + localThumbRefreshTick
+
+    val triggerVisibleThumbnailsSync: () -> Unit = {
+        if (!isSyncingThumbnails && links.isNotEmpty()) {
+            scope.launch {
+                isSyncingThumbnails = true
+                syncProgressText = "0/${links.size}"
+                try {
+                    EntryThumbnailResolver.syncThumbnailsForLinks(
+                        items = links.map { it.url to it.description },
+                        concurrency = 3
+                    ) { done, total ->
+                        syncProgressText = "$done/$total"
+                    }
+                    localThumbRefreshTick += 1
+                    snackbarHostState.showSnackbar("Vignettes synchronisées.")
+                } finally {
+                    isSyncingThumbnails = false
+                    syncProgressText = null
+                }
+            }
+        }
+    }
 
     val urlCopiedMsg = stringResource(R.string.links_url_copied)
     val statusMsg = viabilityStatusLabel(
@@ -506,28 +634,7 @@ fun LinksScreen(
                         onOpenAbout = onOpenAboutDialog,
                         onOpenImportExport = onOpenBackupDialog,
                         onOpenAiConfig = onOpenAiConfigDialog,
-                        onSyncThumbnails = {
-                            if (!isSyncingThumbnails && links.isNotEmpty()) {
-                                scope.launch {
-                                    isSyncingThumbnails = true
-                                    syncProgressText = "0/${links.size}"
-                                    try {
-                                        EntryThumbnailResolver.syncThumbnailsForLinks(
-                                            items = links.map { it.url to it.description },
-                                            concurrency = 3
-                                        ) { done, total ->
-                                            syncProgressText = "$done/$total"
-                                        }
-                                        localThumbRefreshTick += 1
-                                        snackbarHostState.showSnackbar("Vignettes synchronisées.")
-                                    } finally {
-                                        isSyncingThumbnails = false
-                                        syncProgressText = null
-                                    }
-                                }
-                            }
-                        },
-                        onForceFullSync = onForceFullSync
+                        onOpenSyncDialog = { showSyncDialog = true }
                     )
                 }
             )
@@ -985,6 +1092,17 @@ fun LinksScreen(
                 }
             }
         }
+    }
+
+    if (showSyncDialog) {
+        SyncActionsDialog(
+            visibleLinksCount = links.size,
+            isSyncingThumbnails = isSyncingThumbnails,
+            isFullSyncing = isFullSyncing,
+            onDismiss = { showSyncDialog = false },
+            onSyncThumbnails = triggerVisibleThumbnailsSync,
+            onForceFullSync = onForceFullSync
+        )
     }
 
     previewLink?.let { target ->
