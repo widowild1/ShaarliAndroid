@@ -298,6 +298,23 @@ fun ShaarliApp(
     val syncedOfflineLinks by offlineSyncManager.cachedLinks.collectAsState()
     val pendingOperations by offlineSyncManager.pendingOperations.collectAsState()
 
+    val cachedLinksCount by remember(syncedOfflineLinks, pendingOperations, links, isShowingCachedFallback) {
+        mutableStateOf(
+            if (isShowingCachedFallback) {
+                val diskLinks = cache.loadLinks()
+                val combined = if (syncedOfflineLinks.isNotEmpty()) {
+                    (syncedOfflineLinks + diskLinks.filterNot { d -> syncedOfflineLinks.any { it.id == d.id } })
+                        .distinctBy { it.id }
+                } else {
+                    diskLinks
+                }
+                combined.size
+            } else {
+                0
+            }
+        )
+    }
+
     val pendingSyncIds = remember(pendingOperations) {
         pendingOperations.map { it.link.id }.filter { it != 0 }.toSet()
     }
@@ -630,6 +647,7 @@ fun ShaarliApp(
                 isInstanceViable = isInstanceViable,
                 isCheckingViability = isCheckingViability,
                 isShowingCachedFallback = isShowingCachedFallback,
+                cachedLinksCount = cachedLinksCount,
                 links = links,
                 availableTags = availableTags,
                 pendingSyncIds = pendingSyncIds,
