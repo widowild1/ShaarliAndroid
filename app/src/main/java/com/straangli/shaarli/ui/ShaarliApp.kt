@@ -395,7 +395,9 @@ fun ShaarliApp(
                 val retryDelays = listOf(500L, 1_200L, 2_500L)
 
                 while (true) {
-                    var page: ShaarliRestApiV1.LinksPage? = null
+                    var pageLoaded = false
+                    var reachedEnd = false
+
                     for (attempt in 0..retryDelays.size) {
                         val res = restApi.fetchLinks(
                             offset = currentOffset,
@@ -405,7 +407,24 @@ fun ShaarliApp(
                             visibility = LinkVisibility.ALL
                         )
                         if (res.isSuccess) {
-                            page = res.getOrNull()
+                            val pageData = res.getOrNull()
+                            if (pageData == null || pageData.items.isEmpty()) {
+                                reachedEnd = true
+                                break
+                            }
+                            expectedTotal = pageData.totalCount
+                            val mapped = pageData.items.mapIndexed { idx, editable ->
+                                editable.toDomainLink(
+                                    originalId = editable.id.toInt().takeIf { it != 0 } ?: (currentOffset + idx + 1)
+                                )
+                            }
+                            collected.addAll(mapped)
+                            currentOffset += pageData.items.size
+                            val total = expectedTotal
+                            if ((total != null && currentOffset >= total) || pageData.items.size < pageSize) {
+                                reachedEnd = true
+                            }
+                            pageLoaded = true
                             break
                         }
                         if (attempt < retryDelays.size) {
@@ -413,27 +432,13 @@ fun ShaarliApp(
                         }
                     }
 
-                    if (page == null) {
+                    if (reachedEnd) break
+                    if (!pageLoaded) {
                         currentOffset += pageSize
                         if (expectedTotal != null && currentOffset >= expectedTotal) break
                         if (currentOffset > 20_000) break
                         continue
                     }
-
-                    expectedTotal = page.totalCount
-                    if (page.items.isEmpty()) break
-
-                    val mapped = page.items.mapIndexed { idx, editable ->
-                        editable.toDomainLink(
-                            originalId = editable.id.toInt().takeIf { it != 0 } ?: (currentOffset + idx + 1)
-                        )
-                    }
-                    collected.addAll(mapped)
-                    currentOffset += page.items.size
-
-                    val total = expectedTotal
-                    if (total != null && currentOffset >= total) break
-                    if (page.items.size < pageSize) break
 
                     delay(150L)
                 }
@@ -872,7 +877,7 @@ fun ShaarliApp(
                     editingLink = link.toEditableLink(instanceUrl = cleanBaseUrl)
                 },
                 onShareLink = { link ->
-                    val shareText = if (link.title.isNotBlank()) "${link.title} - ${link.url}" else link.url
+                    val shareText = if (link.title.isNotBlank()) "${link.title} -${link.url}" else link.url
                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         if (link.title.isNotBlank()) {
@@ -948,182 +953,4 @@ fun ShaarliApp(
                     apiSecret = updated.apiSecret.trim(),
                     defaultPrivateLinks = updated.defaultPrivateLinks,
                     cacheAllMode = updated.cacheAllMode,
-                    appLanguage = updated.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
-                )
-                configRepository.saveConfig(normalized)
-                config = normalized
-                showSettings = false
-
-                if (!previousLanguage.equals(normalized.appLanguage, ignoreCase = true)) {
-                    applyAppLanguage(context, normalized.appLanguage)
-                    (context as? Activity)?.recreate()
-                }
-
-                if (normalized.baseUrl.isNotBlank() && normalized.apiSecret.isNotBlank()) {
-                    offset = 0
-                    scope.launch {
-                        triggerLinksLoad(pageOffset = 0, preferCacheFirst = normalized.cacheAllMode)
-                        linksJob?.join()
-                        delay(1_500L)
-                        triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = !normalized.cacheAllMode)
-                        if (normalized.cacheAllMode) {
-                            triggerFullLinksCacheSync(notifyOnCompletion = true)
-                        }
-                    }
-                }
-            }
-        )
-    }
-
-    if (showAddDialog) {
-        AddLinkDialog(
-            instanceUrl = cleanBaseUrl,
-            initialUrl = draftUrl,
-            initialTitle = draftTitle,
-            defaultPrivate = config.defaultPrivateLinks,
-            availableTags = availableTags,
-            pluginAlreadyHandlesDate = pluginAlreadyHandlesDate,
-            isSubmitting = isCreatingLink,
-            errorMessage = addLinkError,
-            onDismiss = {
-                if (!isCreatingLink) {
-                    addLinkError = null
-                    lastWarnedDuplicateUrl = null
-                    showAddDialog = false
-                }
-            },
-            onSubmit = { newEditableLink ->
-                val normalizedCandidate = normalizeComparableUrl(newEditableLink.url)
-                val knownUrls = (links + cache.loadLinks() + syncedOfflineLinks)
-                    .mapNotNull { item -> normalizeComparableUrl(item.url).takeIf { it.isNotEmpty() } }
-                    .toSet()
-
-                if (normalizedCandidate.isNotEmpty() && normalizedCandidate in knownUrls && lastWarnedDuplicateUrl != normalizedCandidate) {
-                    lastWarnedDuplicateUrl = normalizedCandidate
-                    addLinkError = duplicateUrlWarningMsg
-                    return@AddLinkDialog
-                }
-
-                scope.launch {
-                    isCreatingLink = true
-                    addLinkError = null
-                    lastWarnedDuplicateUrl = null
-                    val linkWithInstance = newEditableLink.copy(
-                        instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(cleanBaseUrl)
-                    )
-                    val draftDomain = linkWithInstance.toDomainLink(
-                        originalId = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1))
-                    )
-                    val savedDomain = offlineSyncManager.createLinkOfflineFirst(draftDomain)
-                    cache.upsertLink(savedDomain)
-                    links = listOf(savedDomain) + links.filterNot { it.id == savedDomain.id }
-                    totalCount = (totalCount ?: links.size) + 1
-                    errorMessage = null
-                    showAddDialog = false
-                    if (offlineSyncManager.checkCurrentConnectivity()) {
-                        triggerTagsRefresh(delayMs = 1_200L)
-                        snackbarHostState.showSnackbar(linkAddedOnlineMsg)
-                    } else {
-                        snackbarHostState.showSnackbar(linkSavedOfflineMsg)
-                    }
-                    isCreatingLink = false
-                }
-            }
-        )
-    }
-
-    editingLink?.let { targetLink ->
-        EditLinkDialog(
-            link = targetLink,
-            updater = linkUpdater,
-            instanceUrl = cleanBaseUrl,
-            availableTags = availableTags,
-            pluginAlreadyHandlesDate = pluginAlreadyHandlesDate,
-            onDismiss = { editingLink = null },
-            onSaved = { savedLink ->
-                val existingMatch = links.firstOrNull { it.id.toLong() == savedLink.id }
-                val updatedDomain = existingMatch?.let { savedLink.toShaarliLink(it) }
-                    ?: savedLink.toDomainLink()
-                scope.launch {
-                    val syncedDomain = offlineSyncManager.updateLinkOfflineFirst(updatedDomain)
-                    links = links.map { existing ->
-                        if (existing.id == syncedDomain.id || existing.id.toLong() == savedLink.id) {
-                            syncedDomain
-                        } else {
-                            existing
-                        }
-                    }
-                    cache.upsertLink(syncedDomain)
-                    errorMessage = null
-                    editingLink = null
-                    if (offlineSyncManager.checkCurrentConnectivity()) {
-                        triggerTagsRefresh(delayMs = 1_200L)
-                        snackbarHostState.showSnackbar(linkUpdatedOnlineMsg)
-                    } else {
-                        snackbarHostState.showSnackbar(linkUpdatedOfflineMsg)
-                    }
-                }
-            }
-        )
-    }
-
-    deletingLink?.let { target ->
-        AlertDialog(
-            onDismissRequest = { if (!isDeleting) deletingLink = null },
-            title = { Text(stringResource(R.string.app_delete_entry_title)) },
-            text = {
-                Text(
-                    context.getString(
-                        R.string.app_delete_entry_confirm,
-                        target.title.ifBlank { target.url }
-                    )
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isDeleting,
-                    onClick = {
-                        isDeleting = true
-                        scope.launch {
-                            offlineSyncManager.deleteLinkOfflineFirst(target)
-                            links = links.filterNot { it.id == target.id && it.url == target.url }
-                            cache.removeLink(target.id)
-                            errorMessage = null
-                            deletingLink = null
-                            if (offlineSyncManager.checkCurrentConnectivity()) {
-                                snackbarHostState.showSnackbar(linkDeletedOnlineMsg)
-                            } else {
-                                snackbarHostState.showSnackbar(linkDeletedOfflineMsg)
-                            }
-                            isDeleting = false
-                        }
-                    }
-                ) {
-                    Text(
-                        if (isDeleting) {
-                            stringResource(R.string.action_deleting)
-                        } else {
-                            stringResource(R.string.action_delete)
-                        }
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !isDeleting,
-                    onClick = { deletingLink = null }
-                ) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    if (showAboutDialog) {
-        AboutDialog(
-            baseUrl = cleanBaseUrl,
-            apiSecret = cleanSecret,
-            onDismiss = { showAboutDialog = false }
-        )
-    }
-}
+                    appLanguage = updated.appLanguage.trim().
