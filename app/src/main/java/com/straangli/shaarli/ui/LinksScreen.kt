@@ -81,6 +81,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -103,24 +105,41 @@ import kotlinx.coroutines.launch
 
 private val ViableGreen = Color(0xFF2E7D32)
 
+private fun viabilityStatusLabel(isViable: Boolean?): String = when (isViable) {
+    true -> "Instance joignable (API OK)"
+    false -> "Instance injoignable ou erreur"
+    null -> "Vérification de l'instance..."
+}
+
 @Composable
 private fun InstanceViabilityBadge(
     isViable: Boolean?,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 8.dp
+    size: Dp = 9.dp
 ) {
     val dotColor = when (isViable) {
         true -> ViableGreen
         false -> MaterialTheme.colorScheme.error
         null -> MaterialTheme.colorScheme.outline
     }
+    val statusText = viabilityStatusLabel(isViable)
 
     Box(
         modifier = modifier
-            .size(size)
+            .size(size + 8.dp)
             .clip(CircleShape)
-            .background(dotColor)
-    )
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = statusText },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+    }
 }
 
 private fun prependSummaryToDescription(summary: String, existingDescription: String): String {
@@ -166,6 +185,7 @@ fun LinksScreen(
     onPreviousPage: () -> Unit = {},
     onNextPage: () -> Unit = {},
     onRefresh: () -> Unit,
+    onCheckViability: () -> Unit = onRefresh,
     onOpenTagsScreen: () -> Unit = {},
     onOpenActivityScreen: () -> Unit = {},
     onOpenBackupDialog: () -> Unit = {},
@@ -187,6 +207,15 @@ fun LinksScreen(
     var globalThumbRefreshTick by remember { mutableIntStateOf(0) }
 
     val urlCopiedMsg = stringResource(R.string.links_url_copied)
+
+    val handleViabilityClick: () -> Unit = {
+        val statusMsg = viabilityStatusLabel(isInstanceViable)
+        ShaarliDiagLog.diag("VIABILITY_CHECK_CLICK viable=$isInstanceViable url=$instanceLabel")
+        onCheckViability()
+        scope.launch {
+            snackbarHostState.showSnackbar("$statusMsg — $instanceLabel")
+        }
+    }
 
     LaunchedEffect(bearerToken) {
         EntryThumbnailResolver.configureBearerTokenProvider { bearerToken }
@@ -236,9 +265,13 @@ fun LinksScreen(
                             Text(stringResource(R.string.links_app_title), fontWeight = FontWeight.SemiBold)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.clickable(onClick = handleViabilityClick)
                             ) {
-                                InstanceViabilityBadge(isViable = isInstanceViable)
+                                InstanceViabilityBadge(
+                                    isViable = isInstanceViable,
+                                    onClick = handleViabilityClick
+                                )
                                 Text(
                                     text = if (isSyncingThumbnails && syncProgressText != null) {
                                         context.getString(
