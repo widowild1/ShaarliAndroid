@@ -29,6 +29,7 @@ fun CreateLinkScreen(
     onLinkCreated: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
+    val availableTags = rememberShaarliTags(config)
 
     Column(
         modifier = Modifier
@@ -73,11 +74,11 @@ fun CreateLinkScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        OutlinedTextField(
-            value = state.tagsText,
-            onValueChange = viewModel::onTagsChange,
-            label = { Text(stringResource(R.string.create_link_tags_label)) },
-            singleLine = true,
+        TagPredictionField(
+            tagsText = state.tagsText,
+            onTagsTextChange = viewModel::onTagsChange,
+            availableTags = availableTags,
+            labelText = stringResource(R.string.create_link_tags_label),
             modifier = Modifier.fillMaxWidth()
         )
 
