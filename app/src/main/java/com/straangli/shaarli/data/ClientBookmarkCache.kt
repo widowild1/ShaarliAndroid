@@ -28,6 +28,33 @@ class ClientBookmarkCache(context: Context) {
     @Volatile
     private var memoryInfo: ShaarliInstanceInfo? = null
 
+    private fun normalizeTagName(raw: String): String =
+        raw.trim().removePrefix("#").trim()
+
+    private fun normalizeAndSortTags(items: List<ShaarliTagItem>): List<ShaarliTagItem> {
+        val merged = linkedMapOf<String, ShaarliTagItem>()
+        for (item in items) {
+            val cleanName = normalizeTagName(item.name)
+            if (cleanName.isEmpty()) continue
+            val key = cleanName.lowercase()
+            val existing = merged[key]
+            if (existing == null) {
+                merged[key] = ShaarliTagItem(
+                    name = cleanName,
+                    count = item.count.coerceAtLeast(0)
+                )
+            } else {
+                merged[key] = ShaarliTagItem(
+                    name = existing.name,
+                    count = maxOf(existing.count, item.count.coerceAtLeast(0))
+                )
+            }
+        }
+        return merged.values.sortedWith(
+            compareByDescending<ShaarliTagItem> { it.count }.thenBy { it.name.lowercase() }
+        )
+    }
+
     private fun writeAtomicallyIfWithinLimit(targetFile: File, encoded: String) {
         val bytes = encoded.toByteArray(Charsets.UTF_8)
         if (bytes.size.toLong() > MAX_CACHE_BYTES) return
@@ -51,7 +78,7 @@ class ClientBookmarkCache(context: Context) {
                     val tagsArray = obj.optJSONArray("tags") ?: JSONArray()
                     val parsedTags = buildList(tagsArray.length()) {
                         for (t in 0 until tagsArray.length()) {
-                            val tag = tagsArray.optString(t).trim()
+                            val tag = normalizeTagName(tagsArray.optString(t))
                             if (tag.isNotEmpty()) add(tag)
                         }
                     }
@@ -77,10 +104,23 @@ class ClientBookmarkCache(context: Context) {
     }
 
     fun saveLinks(items: List<ShaarliLink>) = synchronized(lock) {
-        memoryLinks = items
+        val deduped = linkedMapOf<String, ShaarliLink>()
+        for (link in items) {
+            val cleanUrl = link.url.trim()
+            val key = when {
+                link.id != 0 -> "id:${link.id}"
+                cleanUrl.isNotEmpty() -> "url:${cleanUrl.lowercase()}"
+                else -> "idx:${deduped.size}"
+            }
+            if (key !in deduped) {
+                deduped[key] = link
+            }
+        }
+        val normalizedList = deduped.values.toList()
+        memoryLinks = normalizedList
         runCatching {
             val array = JSONArray()
-            items.forEach { link ->
+            normalizedList.forEach { link ->
                 array.put(
                     JSONObject()
                         .put("id", link.id)
@@ -116,10 +156,10 @@ class ClientBookmarkCache(context: Context) {
         if (!tagsFile.exists() || tagsFile.length() > MAX_CACHE_BYTES) return emptyList()
         return runCatching {
             val array = JSONArray(tagsFile.readText(Charsets.UTF_8))
-            buildList(array.length()) {
+            val parsed = buildList(array.length()) {
                 for (i in 0 until array.length()) {
                     val obj = array.optJSONObject(i) ?: continue
-                    val name = obj.optString("name", "").trim()
+                    val name = normalizeTagName(obj.optString("name", ""))
                     if (name.isNotEmpty()) {
                         add(
                             ShaarliTagItem(
@@ -129,15 +169,17 @@ class ClientBookmarkCache(context: Context) {
                         )
                     }
                 }
-            }.also { memoryTags = it }
+            }
+            normalizeAndSortTags(parsed).also { memoryTags = it }
         }.getOrDefault(emptyList())
     }
 
     fun saveTags(items: List<ShaarliTagItem>) = synchronized(lock) {
-        memoryTags = items
+        val sortedTags = normalizeAndSortTags(items)
+        memoryTags = sortedTags
         runCatching {
             val array = JSONArray()
-            items.forEach { tag ->
+            sortedTags.forEach { tag ->
                 array.put(
                     JSONObject()
                         .put("name", tag.name)
