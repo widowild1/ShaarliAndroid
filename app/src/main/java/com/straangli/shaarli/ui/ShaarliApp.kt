@@ -389,11 +389,28 @@ fun ShaarliApp(
         retrying: Boolean = false
     ): String {
         val base = if (expectedTotal != null && expectedTotal > 0) {
-            "$collectedCount / $expectedTotal liens (offset $currentOffset)"
+            val pct = ((collectedCount.toFloat() / expectedTotal.toFloat()) * 100f)
+                .toInt()
+                .coerceIn(0, 100)
+            context.getString(
+                R.string.links_full_sync_progress_known,
+                collectedCount,
+                expectedTotal,
+                pct,
+                currentOffset
+            )
         } else {
-            "$collectedCount liens (offset $currentOffset)"
+            context.getString(
+                R.string.links_full_sync_progress_unknown,
+                collectedCount,
+                currentOffset
+            )
         }
-        return if (retrying) "$base • réessai 401…" else base
+        return if (retrying) {
+            context.getString(R.string.links_full_sync_retry_401, base)
+        } else {
+            base
+        }
     }
 
     fun triggerFullLinksCacheSync(notifyOnCompletion: Boolean = true) {
@@ -417,6 +434,7 @@ fun ShaarliApp(
                 while (true) {
                     var pageLoaded = false
                     var reachedEnd = false
+                    var hadRetryOnPage = false
 
                     fullSyncProgressText = formatFullSyncProgress(
                         collectedCount = collected.size,
@@ -427,6 +445,7 @@ fun ShaarliApp(
 
                     for (attempt in 0..retryDelays.size) {
                         if (attempt > 0) {
+                            hadRetryOnPage = true
                             fullSyncProgressText = formatFullSyncProgress(
                                 collectedCount = collected.size,
                                 currentOffset = currentOffset,
@@ -481,7 +500,7 @@ fun ShaarliApp(
                         continue
                     }
 
-                    delay(300L)
+                    delay(if (hadRetryOnPage) 800L else 300L)
                 }
 
                 if (collected.isNotEmpty()) {
