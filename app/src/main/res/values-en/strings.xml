@@ -87,6 +87,11 @@
     <string name="links_preview_title">Link preview</string>
     <string name="links_close">Close</string>
     <string name="links_syncing_thumbnails_subtitle">%1$s • Thumbnails %2$s</string>
+    <string name="links_thumbnails_synced">Thumbnails synced.</string>
+    <string name="links_ai_summary_failed">Failed to generate AI summary</string>
+    <string name="links_error_empty_url">Link URL is empty.</string>
+    <string name="links_error_unsupported_scheme">Unsupported URL scheme.</string>
+    <string name="links_error_no_browser">No browser available to open this link.</string>
     <string name="links_manage_tags_cd">Manage tags</string>
     <string name="links_search_placeholder_short">Search a link...</string>
     <string name="links_clear_cd">Clear</string>
