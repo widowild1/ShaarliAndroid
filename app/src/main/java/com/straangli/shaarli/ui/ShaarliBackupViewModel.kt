@@ -49,6 +49,18 @@ class ShaarliBackupViewModel(
         }
     }
 
+    fun exportRss(config: ShaarliConfig, onContentReady: (String) -> Unit) {
+        val cleanBase = config.baseUrl.trim().trimEnd('/')
+        exportLinksViaRestApi(config = config, onContentReady = onContentReady) { links ->
+            ShaarliBackup.exportToRss(
+                links = links,
+                channelTitle = "Shaarli Bookmarks",
+                channelLink = cleanBase,
+                channelDescription = "Export RSS sans doublon depuis $cleanBase"
+            )
+        }
+    }
+
     private fun EditableLink.toBackupLink(fallbackIndex: Int): ShaarliLink = ShaarliLink(
         id = id.toInt().takeIf { it != 0 } ?: (fallbackIndex + 1),
         title = title.ifBlank { url },
@@ -56,7 +68,9 @@ class ShaarliBackupViewModel(
         description = description,
         tags = tags,
         isPrivate = isPrivate,
-        created = ""
+        created = created,
+        updated = updated,
+        shorturl = shorturl
     )
 
     private fun exportLinksViaRestApi(
