@@ -432,14 +432,15 @@ fun ShaarliApp(
 
     fun triggerFullLinksCacheSync(
         notifyOnCompletion: Boolean = true,
-        incremental: Boolean = true
+        incremental: Boolean = true,
+        forceFullScan: Boolean = false
     ) {
         if (cleanBaseUrl.isBlank() || cleanSecret.isBlank() || isFullSyncing) return
         fullSyncJob?.cancel()
         fullSyncJob = scope.launch {
             if (!offlineSyncManager.checkCurrentConnectivity()) return@launch
             val existingBeforeSync = cache.loadLinks()
-            val canDoIncremental = incremental && existingBeforeSync.size >= 200
+            val canDoIncremental = !forceFullScan && incremental && existingBeforeSync.size >= 200
             val existingById = existingBeforeSync.associateBy { it.id }
 
             isFullSyncing = true
@@ -778,7 +779,7 @@ fun ShaarliApp(
             delay(1_500L)
             triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = !useCacheEverything)
             if (useCacheEverything && cache.loadLinks().size < 200) {
-                triggerFullLinksCacheSync(notifyOnCompletion = false, incremental = false)
+                triggerFullLinksCacheSync(notifyOnCompletion = false, incremental = false, forceFullScan = true)
             }
         } else {
             availableTags = if (useCacheEverything) cache.loadTags() else emptyList()
@@ -932,7 +933,11 @@ fun ShaarliApp(
                             offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
                         }
                         if (useCacheEverything) {
-                            triggerFullLinksCacheSync(notifyOnCompletion = true, incremental = true)
+                            triggerFullLinksCacheSync(
+                                notifyOnCompletion = true,
+                                incremental = true,
+                                forceFullScan = false
+                            )
                         } else {
                             triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                         }
@@ -955,7 +960,11 @@ fun ShaarliApp(
                                 }
                             }
                             if (useCacheEverything) {
-                                triggerFullLinksCacheSync(notifyOnCompletion = true, incremental = true)
+                                triggerFullLinksCacheSync(
+                                    notifyOnCompletion = true,
+                                    incremental = false,
+                                    forceFullScan = true
+                                )
                             } else {
                                 triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                             }
@@ -1087,7 +1096,11 @@ fun ShaarliApp(
                         delay(1_500L)
                         triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = !normalized.cacheAllMode)
                         if (normalized.cacheAllMode) {
-                            triggerFullLinksCacheSync(notifyOnCompletion = true, incremental = true)
+                            triggerFullLinksCacheSync(
+                                notifyOnCompletion = true,
+                                incremental = true,
+                                forceFullScan = false
+                            )
                         }
                     }
                 }
