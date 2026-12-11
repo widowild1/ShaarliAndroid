@@ -47,11 +47,12 @@ import java.util.concurrent.atomic.AtomicInteger
 
 object EntryThumbnailResolver {
     private const val DEFAULT_SHAARLI_BASE = "https://shaarli.mojo.ovh"
-    private const val PICTURE_WALL_URL = "$DEFAULT_SHAARLI_BASE/picture-wall"
     private const val MAX_HTML_READ_CHARS = 80_000
     private const val MAX_PICTURE_WALL_CHARS = 400_000
     private const val PICTURE_WALL_CACHE_TTL_MS = 5 * 60 * 1000L
     private const val THUMB_DIR_NAME = "shaarli_thumbs"
+    private const val MAX_THUMB_CACHE_BYTES = 50L * 1024L * 1024L
+    private const val MAX_THUMB_AGE_MS = 30L * 24L * 60L * 60L * 1000L
 
     private val bitmapCache = object : LruCache<String, ImageBitmap>(64) {}
     private val resolvedPageMetaCache = object : LruCache<String, String>(128) {}
@@ -62,6 +63,9 @@ object EntryThumbnailResolver {
 
     @Volatile
     private var thumbCacheDir: File? = null
+
+    @Volatile
+    private var instanceBaseUrl: String = DEFAULT_SHAARLI_BASE
 
     @Volatile
     private var bearerTokenProvider: (() -> String?)? = null
@@ -95,11 +99,27 @@ object EntryThumbnailResolver {
         RegexOption.IGNORE_CASE
     )
 
+    private fun activeBaseUrl(): String =
+        instanceBaseUrl.trim().trimEnd('/').ifEmpty { DEFAULT_SHAARLI_BASE }
+
+    private fun activePictureWallUrl(): String = "${activeBaseUrl()}/picture-wall"
+
+    fun configureInstanceBaseUrl(baseUrl: String?) {
+        val cleaned = baseUrl?.trim()?.trimEnd('/').orEmpty()
+        val nextBase = cleaned.ifEmpty { DEFAULT_SHAARLI_BASE }
+        if (!nextBase.equals(instanceBaseUrl, ignoreCase = true)) {
+            instanceBaseUrl = nextBase
+            cachedPictureWallMap = null
+            pictureWallFetchedAtMs = 0L
+        }
+    }
+
     fun configureDiskCache(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
         val dir = File(ctx.cacheDir, THUMB_DIR_NAME).apply { mkdirs() }
         thumbCacheDir = dir
+        pruneDiskCacheIfNeeded(dir)
     }
 
     fun configureBearerTokenProvider(provider: (() -> String?)?) {
@@ -118,10 +138,46 @@ object EntryThumbnailResolver {
         return File(dir, "${sha256Hex(imageUrl)}.img")
     }
 
+    private fun pruneDiskCacheIfNeeded(dir: File) {
+        if (!dir.exists() || !dir.isDirectory) return
+        val files = dir.listFiles { f -> f.isFile }?.toMutableList() ?: return
+        val now = System.currentTimeMillis()
+        var removedCount = 0
+
+        val iterator = files.iterator()
+        while (iterator.hasNext()) {
+            val file = iterator.next()
+            if ((now - file.lastModified()) > MAX_THUMB_AGE_MS) {
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    removedCount += 1
+                    iterator.remove()
+                }
+            }
+        }
+
+        var totalBytes = files.sumOf { it.length() }
+        if (totalBytes > MAX_THUMB_CACHE_BYTES) {
+            files.sortBy { it.lastModified() }
+            for (file in files) {
+                if (totalBytes <= MAX_THUMB_CACHE_BYTES) break
+                val size = file.length()
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    totalBytes -= size
+                    removedCount += 1
+                }
+            }
+        }
+
+        if (removedCount > 0) {
+            ShaarliDiagLog.diag("THUMB_CACHE_PRUNED removed=$removedCount remainingBytes=$totalBytes")
+        }
+    }
+
     private fun readDiskBitmap(imageUrl: String): ImageBitmap? {
         val file = diskFileForUrl(imageUrl) ?: return null
         if (!file.exists() || !file.isFile || file.length() == 0L) return null
         return try {
+            runCatching { file.setLastModified(System.currentTimeMillis()) }
             val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
             bitmap.asImageBitmap().also {
                 bitmapCache.put(imageUrl, it)
@@ -140,6 +196,7 @@ object EntryThumbnailResolver {
                 out.write(bytes)
                 out.flush()
             }
+            file.parentFile?.let { pruneDiskCacheIfNeeded(it) }
         } catch (_: Exception) {
             // Ignore disk write failure
         }
@@ -155,7 +212,9 @@ object EntryThumbnailResolver {
 
     private fun applyShaarliAuthIfNeeded(connection: HttpURLConnection, targetUrl: String): String {
         val token = bearerTokenProvider?.invoke()?.trim().orEmpty()
-        val isShaarliHost = targetUrl.startsWith(DEFAULT_SHAARLI_BASE, ignoreCase = true)
+        val currentBase = activeBaseUrl()
+        val isShaarliHost = targetUrl.startsWith(currentBase, ignoreCase = true) ||
+            targetUrl.startsWith(DEFAULT_SHAARLI_BASE, ignoreCase = true)
         return if (isShaarliHost && token.isNotEmpty()) {
             connection.setRequestProperty("Authorization", "Bearer $token")
             "bearer"
@@ -237,13 +296,14 @@ object EntryThumbnailResolver {
 
     private fun parsePictureWallThumbnails(rawHtml: String): Map<String, String> {
         val map = linkedMapOf<String, String>()
+        val base = activeBaseUrl()
 
         anchorBlockRegex.findAll(rawHtml).forEach { match ->
             val href = decodeEntities(match.groupValues.getOrNull(1).orEmpty().trim())
             val innerHtml = match.groupValues.getOrNull(2).orEmpty()
             val thumbPath = thumbSrcRegex.find(innerHtml)?.value ?: return@forEach
-            val fullThumbUrl = resolveAgainstBase(DEFAULT_SHAARLI_BASE, thumbPath) ?: return@forEach
-            val resolvedHref = resolveAgainstBase(DEFAULT_SHAARLI_BASE, href) ?: href
+            val fullThumbUrl = resolveAgainstBase(base, thumbPath) ?: return@forEach
+            val resolvedHref = resolveAgainstBase(base, href) ?: href
 
             canonicalLookupKeys(resolvedHref).forEach { key ->
                 if (key !in map) {
@@ -270,11 +330,12 @@ object EntryThumbnailResolver {
                     return@withLock currentMap
                 }
 
+                val targetUrl = activePictureWallUrl()
                 val startMs = System.currentTimeMillis()
                 var connection: HttpURLConnection? = null
                 var authMode = "none"
                 try {
-                    connection = (URL(PICTURE_WALL_URL).openConnection() as HttpURLConnection).apply {
+                    connection = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
                         connectTimeout = 4_000
                         readTimeout = 7_000
@@ -282,12 +343,12 @@ object EntryThumbnailResolver {
                         setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
                         setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.5")
                     }
-                    authMode = applyShaarliAuthIfNeeded(connection, PICTURE_WALL_URL)
+                    authMode = applyShaarliAuthIfNeeded(connection, targetUrl)
 
                     val code = connection.responseCode
                     val elapsedMs = System.currentTimeMillis() - startMs
                     if (code !in 200..299) {
-                        ShaarliDiagLog.diag("THUMB_PW_ERR status=$code auth=$authMode elapsedMs=${elapsedMs}ms url=$PICTURE_WALL_URL")
+                        ShaarliDiagLog.diag("THUMB_PW_ERR status=$code auth=$authMode elapsedMs=${elapsedMs}ms url=$targetUrl")
                         val fallback = currentMap ?: emptyMap()
                         cachedPictureWallMap = fallback
                         pictureWallFetchedAtMs = System.currentTimeMillis()
@@ -475,6 +536,7 @@ object EntryThumbnailResolver {
             }.awaitAll()
         }
 
+        thumbCacheDir?.let { pruneDiskCacheIfNeeded(it) }
         val elapsedMs = System.currentTimeMillis() - startMs
         ShaarliDiagLog.diag("THUMB_SYNC_DONE total=$total elapsedMs=${elapsedMs}ms")
     }
