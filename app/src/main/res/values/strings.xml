@@ -124,6 +124,11 @@
     <string name="links_duplicate_url_warning">Cette URL est déjà présente dans vos liens.</string>
     <string name="links_clear_cache_action">Vider le cache local</string>
     <string name="links_cache_cleared">Cache local vidé.</string>
+    <string name="links_full_sync_banner">Synchro cache complet : %1$s</string>
+    <string name="links_full_sync_in_progress">Synchro cache complet en cours...</string>
+    <string name="links_full_sync_progress_known">%1$d / %2$d (%3$d %%) • offset %4$d</string>
+    <string name="links_full_sync_progress_unknown">%1$d liens • offset %2$d</string>
+    <string name="links_full_sync_retry_401">%1$s • réessai 401...</string>
 
     <!-- À propos -->
     <string name="about_dialog_title">À propos de ShaarliAndroid</string>
