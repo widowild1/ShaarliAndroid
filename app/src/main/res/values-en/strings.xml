@@ -213,6 +213,7 @@
 
     <!-- Thumbnails -->
     <string name="thumbnail_preview_cd">Entry preview</string>
+    <string name="thumbnail_unavailable">No thumbnail available</string>
 
     <!-- ShaarliApp -->
     <string name="app_share_link_chooser">Share link</string>
