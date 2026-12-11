@@ -212,8 +212,6 @@ fun LinksScreen(
     var syncProgressText by remember { mutableStateOf<String?>(null) }
     var globalThumbRefreshTick by remember { mutableIntStateOf(0) }
 
-    val urlCopiedMsg = stringResource(R.string.links_url_copied)
-
     val handleViabilityClick: () -> Unit = {
         val statusMsg = viabilityStatusLabel(isInstanceViable)
         ShaarliDiagLog.diag("VIABILITY_CHECK_CLICK viable=$isInstanceViable url=$instanceLabel")
@@ -562,14 +560,17 @@ fun LinksScreen(
                                 .fillMaxWidth()
                                 .combinedClickable(
                                     onClick = {
-                                        ShaarliDiagLog.diag("PREVIEW_OPEN id=${item.id} tags=${item.tags.size} url=${item.url}")
-                                        previewLink = item
+                                        ShaarliDiagLog.diag("OPEN_LINK id=${item.id} url=${item.url}")
+                                        openLinkInBrowser(
+                                            context = context,
+                                            rawUrl = item.url,
+                                            scope = scope,
+                                            snackbarHostState = snackbarHostState
+                                        )
                                     },
                                     onLongClick = {
-                                        clipboardManager.setText(AnnotatedString(item.url))
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(urlCopiedMsg)
-                                        }
+                                        ShaarliDiagLog.diag("PREVIEW_OPEN id=${item.id} tags=${item.tags.size} url=${item.url}")
+                                        previewLink = item
                                     }
                                 )
                         ) {
