@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -130,6 +131,7 @@ private fun parseSyncRatio(progressText: String?): Float? {
 @Composable
 private fun SyncAnimationBanner(
     progressText: String?,
+    isThumbnailStage: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -153,16 +155,16 @@ private fun SyncAnimationBanner(
         label = "sync_dot_alpha"
     )
 
-    val isRetrying401 = progressText?.contains("401", ignoreCase = true) == true
-    val targetContainerColor = if (isRetrying401) {
-        MaterialTheme.colorScheme.tertiaryContainer
-    } else {
-        MaterialTheme.colorScheme.secondaryContainer
+    val isRetrying401 = !isThumbnailStage && progressText?.contains("401", ignoreCase = true) == true
+    val targetContainerColor = when {
+        isRetrying401 -> MaterialTheme.colorScheme.tertiaryContainer
+        isThumbnailStage -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.secondaryContainer
     }
-    val targetContentColor = if (isRetrying401) {
-        MaterialTheme.colorScheme.onTertiaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSecondaryContainer
+    val targetContentColor = when {
+        isRetrying401 -> MaterialTheme.colorScheme.onTertiaryContainer
+        isThumbnailStage -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSecondaryContainer
     }
 
     val containerColor by animateColorAsState(
@@ -183,9 +185,14 @@ private fun SyncAnimationBanner(
         label = "sync_progress_ratio"
     )
 
-    val labelText = progressText?.let {
-        context.getString(R.string.links_full_sync_banner, it)
-    } ?: stringResource(R.string.links_full_sync_in_progress)
+    val labelText = when {
+        isThumbnailStage && progressText != null ->
+            context.getString(R.string.links_full_sync_thumbnails_banner, progressText)
+        progressText != null ->
+            context.getString(R.string.links_full_sync_banner, progressText)
+        else ->
+            stringResource(R.string.links_full_sync_in_progress)
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = containerColor),
@@ -203,12 +210,14 @@ private fun SyncAnimationBanner(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(
-                    imageVector = Icons.Default.Sync,
+                    imageVector = if (isThumbnailStage) Icons.Default.Image else Icons.Default.Sync,
                     contentDescription = null,
                     tint = contentColor,
                     modifier = Modifier
                         .size(16.dp)
-                        .rotate(iconRotation)
+                        .then(
+                            if (!isThumbnailStage) Modifier.rotate(iconRotation) else Modifier
+                        )
                 )
                 Text(
                     text = labelText,
@@ -321,7 +330,9 @@ fun LinksScreen(
     isShowingCachedFallback: Boolean = false,
     cachedLinksCount: Int = 0,
     isFullSyncing: Boolean = false,
+    isSyncingSyncThumbnails: Boolean = false,
     fullSyncProgressText: String? = null,
+    externalThumbRefreshTick: Int = 0,
     links: List<ShaarliLink>,
     availableTags: List<ShaarliTagItem> = emptyList(),
     pendingSyncIds: Set<Int> = emptySet(),
@@ -366,7 +377,8 @@ fun LinksScreen(
 
     var isSyncingThumbnails by remember { mutableStateOf(false) }
     var syncProgressText by remember { mutableStateOf<String?>(null) }
-    var globalThumbRefreshTick by remember { mutableIntStateOf(0) }
+    var localThumbRefreshTick by remember { mutableIntStateOf(0) }
+    val effectiveThumbRefreshTick = externalThumbRefreshTick + localThumbRefreshTick
 
     val urlCopiedMsg = stringResource(R.string.links_url_copied)
     val statusMsg = viabilityStatusLabel(
@@ -505,7 +517,7 @@ fun LinksScreen(
                                         ) { done, total ->
                                             syncProgressText = "$done/$total"
                                         }
-                                        globalThumbRefreshTick += 1
+                                        localThumbRefreshTick += 1
                                         snackbarHostState.showSnackbar("Vignettes synchronisées.")
                                     } finally {
                                         isSyncingThumbnails = false
@@ -583,7 +595,10 @@ fun LinksScreen(
             }
 
             if (isFullSyncing) {
-                SyncAnimationBanner(progressText = fullSyncProgressText)
+                SyncAnimationBanner(
+                    progressText = fullSyncProgressText,
+                    isThumbnailStage = isSyncingSyncThumbnails
+                )
             }
 
             if (isShowingCachedFallback) {
@@ -904,7 +919,7 @@ fun LinksScreen(
                                     linkUrl = item.url,
                                     description = item.description,
                                     height = 140.dp,
-                                    refreshKey = globalThumbRefreshTick,
+                                    refreshKey = effectiveThumbRefreshTick,
                                     modifier = Modifier.padding(top = 6.dp)
                                 )
                                 if (item.description.isNotBlank()) {
@@ -973,7 +988,7 @@ fun LinksScreen(
     previewLink?.let { target ->
         LinkPreviewDialog(
             link = target,
-            globalRefreshTick = globalThumbRefreshTick,
+            globalRefreshTick = effectiveThumbRefreshTick,
             onDismiss = { previewLink = null },
             onSelectTag = { tag ->
                 ShaarliDiagLog.diag("TAG_FILTER_SELECT source=preview id=${target.id} tag=$tag")
