@@ -125,6 +125,11 @@
     <string name="links_clear_cache_action">Clear local cache</string>
     <string name="links_cache_cleared">Local cache cleared.</string>
     <string name="links_full_cache_synced">Full cache synced (%1$d links).</string>
+    <string name="links_full_sync_banner">Full cache sync: %1$s</string>
+    <string name="links_full_sync_in_progress">Full cache sync in progress...</string>
+    <string name="links_full_sync_progress_known">%1$d / %2$d (%3$d %%) • offset %4$d</string>
+    <string name="links_full_sync_progress_unknown">%1$d links • offset %2$d</string>
+    <string name="links_full_sync_retry_401">%1$s • retrying 401...</string>
 
     <!-- About -->
     <string name="about_dialog_title">About ShaarliAndroid</string>
