@@ -26,6 +26,8 @@
     <string name="language_fr">Français</string>
     <string name="language_en">English</string>
     <string name="settings_default_private_links">Nouveaux liens privés par défaut</string>
+    <string name="settings_cache_all_mode">Tout utiliser depuis le cache local</string>
+    <string name="settings_cache_all_mode_desc">Lit depuis le cache local en priorité et synchronise dès que l\'instance est disponible.</string>
 
     <!-- Dialogues d'ajout / édition de lien -->
     <string name="dialog_new_link_title">Nouveau lien</string>
@@ -189,6 +191,12 @@
     <string name="ai_config_test_button">Tester la connexion IA</string>
     <string name="ai_config_testing">Test en cours...</string>
     <string name="ai_config_test_success">Test réussi</string>
+    <string name="ai_config_title">Configuration des moteurs IA</string>
+    <string name="ai_endpoint_label">Endpoint API</string>
+    <string name="ai_endpoint_placeholder">https://generativelanguage.googleapis.com/v1beta/openai/chat/completions</string>
+    <string name="ai_model_label">Modèle</string>
+    <string name="ai_model_placeholder">gemini-2.5-flash</string>
+    <string name="ai_api_key_label">Clé API</string>
 
     <!-- Vignettes -->
     <string name="thumbnail_preview_cd">Aperçu de l\'entrée</string>
@@ -234,11 +242,5 @@
     <string name="menu_activity_instance">Activité &amp; instance</string>
     <string name="menu_ai_summary_api">Résumé IA (API)</string>
     <string name="menu_debug_logs">Debug logs</string>
-    <string name="ai_config_title">Configuration des moteurs IA</string>
-    <string name="ai_endpoint_label">Endpoint API</string>
-    <string name="ai_endpoint_placeholder">https://generativelanguage.googleapis.com/v1beta/openai/chat/completions</string>
-    <string name="ai_model_label">Modèle</string>
-    <string name="ai_model_placeholder">gemini-2.5-flash</string>
-    <string name="ai_api_key_label">Clé API</string>
 
 </resources>
