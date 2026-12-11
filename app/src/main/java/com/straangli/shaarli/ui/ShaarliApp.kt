@@ -946,6 +946,21 @@ fun ShaarliApp(
                         triggerTagsRefresh(delayMs = 0L)
                     }
                 },
+                onForceFullSync = {
+                    scope.launch {
+                        if (offlineSyncManager.checkCurrentConnectivity()) {
+                            offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                        }
+                        triggerFullLinksCacheSync(
+                            notifyOnCompletion = true,
+                            incremental = false,
+                            forceFullScan = true
+                        )
+                        fullSyncJob?.join()
+                        delay(1_200L)
+                        triggerTagsRefresh(delayMs = 0L)
+                    }
+                },
                 onCheckViability = {
                     scope.launch {
                         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
