@@ -711,7 +711,7 @@ fun ShaarliApp(
                 ShaarliBackupSection(
                     config = config.copy(baseUrl = cleanBaseUrl, apiSecret = cleanSecret),
                     viewModel = backupViewModel,
-                    onRefreshLinks = {
+                    onRefreshAfterImport = {
                         scope.launch {
                             triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                             linksJob?.join()
