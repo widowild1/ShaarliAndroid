@@ -392,7 +392,7 @@ fun ShaarliApp(
                 var currentOffset = 0
                 val collected = mutableListOf<ShaarliLink>()
                 var expectedTotal: Int? = null
-                val retryDelays = listOf(500L, 1_200L, 2_500L)
+                val retryDelays = listOf(1_500L, 3_500L, 7_000L)
 
                 while (true) {
                     var pageLoaded = false
@@ -440,7 +440,7 @@ fun ShaarliApp(
                         continue
                     }
 
-                    delay(150L)
+                    delay(300L)
                 }
 
                 if (collected.isNotEmpty()) {
