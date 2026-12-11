@@ -455,7 +455,8 @@ fun ShaarliApp(
                 var currentOffset = 0
                 val collected = mutableListOf<ShaarliLink>()
                 var expectedTotal: Int? = null
-                val retryDelays = listOf(1_500L, 3_500L, 7_000L)
+                var consecutiveFailedPages = 0
+                val retryDelays = listOf(1_200L, 2_500L)
 
                 while (true) {
                     var pageLoaded = false
@@ -492,6 +493,7 @@ fun ShaarliApp(
                                 reachedEnd = true
                                 break
                             }
+                            consecutiveFailedPages = 0
                             expectedTotal = pageData.totalCount
                             val mapped = pageData.items.mapIndexed { idx, editable ->
                                 editable.toDomainLink(
@@ -528,13 +530,15 @@ fun ShaarliApp(
 
                     if (reachedEnd) break
                     if (!pageLoaded) {
+                        consecutiveFailedPages += 1
+                        if (consecutiveFailedPages >= 6 && collected.isNotEmpty()) break
                         currentOffset += pageSize
                         if (expectedTotal != null && currentOffset >= expectedTotal) break
                         if (currentOffset > 20_000) break
                         continue
                     }
 
-                    delay(if (hadRetryOnPage) 800L else 300L)
+                    delay(if (hadRetryOnPage) 600L else 250L)
                 }
 
                 if (collected.isNotEmpty()) {
