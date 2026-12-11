@@ -132,6 +132,7 @@ private fun SyncAnimationBanner(
     progressText: String?,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val infiniteTransition = rememberInfiniteTransition(label = "full_sync_transition")
     val iconRotation by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -142,14 +143,14 @@ private fun SyncAnimationBanner(
         ),
         label = "sync_icon_rotation"
     )
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.72f,
+    val dotAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.35f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "sync_pulse_alpha"
+        label = "sync_dot_alpha"
     )
 
     val isRetrying401 = progressText?.contains("401", ignoreCase = true) == true
@@ -182,12 +183,15 @@ private fun SyncAnimationBanner(
         label = "sync_progress_ratio"
     )
 
+    val labelText = progressText?.let {
+        context.getString(R.string.links_full_sync_banner, it)
+    } ?: stringResource(R.string.links_full_sync_in_progress)
+
     Card(
         colors = CardDefaults.cardColors(containerColor = containerColor),
         modifier = modifier
             .fillMaxWidth()
             .padding(top = 6.dp)
-            .alpha(pulseAlpha)
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -207,13 +211,19 @@ private fun SyncAnimationBanner(
                         .rotate(iconRotation)
                 )
                 Text(
-                    text = progressText?.let {
-                        "Synchro cache complet : $it"
-                    } ?: "Synchro cache complet en cours…",
+                    text = labelText,
                     style = MaterialTheme.typography.labelMedium,
                     color = contentColor,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .alpha(dotAlpha)
+                        .background(contentColor)
                 )
             }
 
