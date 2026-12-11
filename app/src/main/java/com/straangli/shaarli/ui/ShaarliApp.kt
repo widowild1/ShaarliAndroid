@@ -183,7 +183,9 @@ fun ShaarliApp(
 
     var isLoading by remember { mutableStateOf(false) }
     var isFullSyncing by remember { mutableStateOf(false) }
+    var isSyncingSyncThumbnails by remember { mutableStateOf(false) }
     var fullSyncProgressText by remember { mutableStateOf<String?>(null) }
+    var globalThumbRefreshTick by remember { mutableIntStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isInstanceViable by remember { mutableStateOf<Boolean?>(null) }
     var isCheckingViability by remember { mutableStateOf(false) }
@@ -413,12 +415,27 @@ fun ShaarliApp(
         }
     }
 
+    fun formatThumbnailSyncProgress(done: Int, total: Int): String {
+        val pct = if (total > 0) {
+            ((done.toFloat() / total.toFloat()) * 100f).toInt().coerceIn(0, 100)
+        } else {
+            100
+        }
+        return context.getString(
+            R.string.links_full_sync_thumbnails_progress,
+            done,
+            total,
+            pct
+        )
+    }
+
     fun triggerFullLinksCacheSync(notifyOnCompletion: Boolean = true) {
         if (cleanBaseUrl.isBlank() || cleanSecret.isBlank() || isFullSyncing) return
         fullSyncJob?.cancel()
         fullSyncJob = scope.launch {
             if (!offlineSyncManager.checkCurrentConnectivity()) return@launch
             isFullSyncing = true
+            isSyncingSyncThumbnails = false
             fullSyncProgressText = formatFullSyncProgress(
                 collectedCount = 0,
                 currentOffset = 0,
@@ -516,6 +533,23 @@ fun ShaarliApp(
                         tags = selectedTags,
                         pageOffset = offset
                     )
+
+                    val visibleSnapshot = links
+                    if (visibleSnapshot.isNotEmpty() && offlineSyncManager.checkCurrentConnectivity()) {
+                        isSyncingSyncThumbnails = true
+                        fullSyncProgressText = formatThumbnailSyncProgress(
+                            done = 0,
+                            total = visibleSnapshot.size
+                        )
+                        EntryThumbnailResolver.syncThumbnailsForLinks(
+                            items = visibleSnapshot.map { it.url to it.description },
+                            concurrency = 3
+                        ) { done, total ->
+                            fullSyncProgressText = formatThumbnailSyncProgress(done = done, total = total)
+                        }
+                        globalThumbRefreshTick += 1
+                    }
+
                     if (notifyOnCompletion) {
                         snackbarHostState.showSnackbar(
                             context.getString(R.string.links_full_cache_synced, merged.size)
@@ -523,6 +557,7 @@ fun ShaarliApp(
                     }
                 }
             } finally {
+                isSyncingSyncThumbnails = false
                 isFullSyncing = false
                 fullSyncProgressText = null
             }
@@ -802,7 +837,9 @@ fun ShaarliApp(
                 isShowingCachedFallback = isShowingCachedFallback,
                 cachedLinksCount = cachedLinksCount,
                 isFullSyncing = isFullSyncing,
+                isSyncingSyncThumbnails = isSyncingSyncThumbnails,
                 fullSyncProgressText = fullSyncProgressText,
+                externalThumbRefreshTick = globalThumbRefreshTick,
                 links = links,
                 availableTags = availableTags,
                 pendingSyncIds = pendingSyncIds,
