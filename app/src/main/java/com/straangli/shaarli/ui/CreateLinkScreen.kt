@@ -78,7 +78,6 @@ fun CreateLinkScreen(
             tagsText = state.tagsText,
             onTagsTextChange = viewModel::onTagsChange,
             availableTags = availableTags,
-            labelText = stringResource(R.string.create_link_tags_label),
             modifier = Modifier.fillMaxWidth()
         )
 
