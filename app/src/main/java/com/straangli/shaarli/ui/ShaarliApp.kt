@@ -176,6 +176,7 @@ fun ShaarliApp(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isInstanceViable by remember { mutableStateOf<Boolean?>(null) }
 
     var showSettings by remember { mutableStateOf(config.apiSecret.isBlank()) }
     var showBackupDialog by remember { mutableStateOf(false) }
@@ -307,9 +308,11 @@ fun ShaarliApp(
         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
             checkAutotagDatePluginEnabled(cleanBaseUrl, cleanSecret)?.let { enabled ->
                 autotagDateEnabled = enabled
+                isInstanceViable = true
             }
         } else {
             autotagDateEnabled = false
+            isInstanceViable = null
         }
     }
 
@@ -345,6 +348,7 @@ fun ShaarliApp(
         if (cleanBaseUrl.isBlank() || cleanSecret.isBlank()) {
             tagsJob?.cancel()
             availableTags = emptyList()
+            isInstanceViable = null
             return
         }
         tagsJob?.cancel()
@@ -356,11 +360,13 @@ fun ShaarliApp(
                 .onSuccess { fetchedTags ->
                     availableTags = fetchedTags
                     cache.saveTags(fetchedTags)
+                    isInstanceViable = true
                     if (errorMessage?.contains("401", ignoreCase = true) == true) {
                         errorMessage = null
                     }
                 }
                 .onFailure { err ->
+                    isInstanceViable = false
                     val errMsg = err.message ?: "Erreur réseau"
                     if (errMsg.contains("401", ignoreCase = true)) {
                         errorMessage = errMsg
@@ -414,6 +420,7 @@ fun ShaarliApp(
                     links = mapped
                     totalCount = page.totalCount
                     errorMessage = null
+                    isInstanceViable = true
 
                     if (pageOffset == 0 && query.isBlank() && tags.isEmpty() && visibility == LinkVisibility.ALL && mapped.isNotEmpty()) {
                         val merged = (mapped + cache.loadLinks().filterNot { existing ->
@@ -422,6 +429,7 @@ fun ShaarliApp(
                         cache.saveLinks(merged)
                     }
                 }.onFailure { err ->
+                    isInstanceViable = false
                     val errMsg = err.message ?: "Erreur réseau"
                     val restored = applyLocalCacheFallback(
                         query = query,
@@ -446,8 +454,14 @@ fun ShaarliApp(
                         totalCount = filtered.size
                         links = filtered.drop(pageOffset).take(limit)
                         errorMessage = null
+                        if (cleanBaseUrl.isNotBlank()) {
+                            isInstanceViable = true
+                        }
                     }
                     .onFailure { err ->
+                        if (cleanBaseUrl.isNotBlank()) {
+                            isInstanceViable = false
+                        }
                         val restored = applyLocalCacheFallback(
                             query = query,
                             visibility = visibility,
@@ -497,6 +511,7 @@ fun ShaarliApp(
 
     LaunchedEffect(cleanBaseUrl, cleanSecret) {
         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
+            isInstanceViable = null
             offset = 0
             triggerLinksLoad(
                 query = searchQuery,
@@ -510,6 +525,7 @@ fun ShaarliApp(
             triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = true)
         } else {
             availableTags = emptyList()
+            isInstanceViable = null
         }
     }
 
@@ -573,6 +589,7 @@ fun ShaarliApp(
         else -> {
             LinksScreen(
                 instanceLabel = cleanBaseUrl,
+                isInstanceViable = isInstanceViable,
                 links = links,
                 availableTags = availableTags,
                 pendingSyncIds = pendingSyncIds,
