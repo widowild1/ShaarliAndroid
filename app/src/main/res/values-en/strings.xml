@@ -120,6 +120,7 @@
     <string name="viability_status_offline">Instance unreachable or error</string>
     <string name="viability_status_checking">Checking instance...</string>
     <string name="links_cache_fallback_notice">Showing items from local cache</string>
+    <string name="links_cache_count_badge">%1$d cached</string>
     <string name="links_duplicate_url_warning">This URL is already present in your links.</string>
     <string name="links_clear_cache_action">Clear local cache</string>
     <string name="links_cache_cleared">Local cache cleared.</string>
