@@ -132,6 +132,10 @@
     <string name="links_full_sync_retry_401">%1$s • retrying 401...</string>
     <string name="links_full_sync_thumbnails_banner">Thumbnails: %1$s</string>
     <string name="links_full_sync_thumbnails_progress">%1$d / %2$d (%3$d %%)</string>
+    <string name="links_sync_dialog_title">Synchronization</string>
+    <string name="links_sync_dialog_desc">Choose which synchronization action to run:</string>
+    <string name="links_sync_thumbnails_desc">Refreshes thumbnails for visible links (%1$d links).</string>
+    <string name="links_force_full_sync_desc">Fetches all pages from the instance without stopping at the cache.</string>
 
     <!-- About -->
     <string name="about_dialog_title">About ShaarliAndroid</string>
@@ -247,6 +251,7 @@
     <string name="main_dialog_new_link_or_note">New link or note</string>
 
     <!-- ShaarliOverflowMenu -->
+    <string name="menu_sync_options">Synchronization</string>
     <string name="menu_sync_thumbnails">Sync thumbnails</string>
     <string name="menu_force_full_sync">Full cache scan</string>
     <string name="menu_activity_instance">Activity &amp; instance</string>
