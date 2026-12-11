@@ -164,6 +164,28 @@ private fun suggestTagsForLink(
 
     if (candidates.isEmpty()) return emptyList()
 
+    val typedQuery = normalizeForTagMatch(tagInput.trim().removePrefix("#"))
+
+    if (typedQuery.isNotEmpty()) {
+        val prefixOrContains = candidates
+            .filter { item ->
+                val normName = normalizeForTagMatch(item.name)
+                normName.startsWith(typedQuery) || normName.contains(typedQuery)
+            }
+            .sortedWith(
+                compareBy<ShaarliTagItem>(
+                    { normalizeForTagMatch(it.name) != typedQuery },
+                    { !normalizeForTagMatch(it.name).startsWith(typedQuery) },
+                    { -it.count },
+                    { it.name.lowercase() }
+                )
+            )
+            .take(maxSuggestions)
+        if (prefixOrContains.isNotEmpty()) {
+            return prefixOrContains
+        }
+    }
+
     val keywords = extractLinkKeywords(
         url = url,
         title = title,
@@ -171,19 +193,12 @@ private fun suggestTagsForLink(
         selectedTags = selectedTags,
         tagInput = tagInput
     )
-    val typedQuery = normalizeForTagMatch(tagInput.trim().removePrefix("#"))
 
     data class ScoredTag(val item: ShaarliTagItem, val score: Int)
 
     val scored = candidates.map { item ->
         val normName = normalizeForTagMatch(item.name)
         var score = 0
-
-        if (typedQuery.isNotEmpty()) {
-            if (normName == typedQuery) score += 200
-            else if (normName.startsWith(typedQuery)) score += 120
-            else if (normName.contains(typedQuery)) score += 70
-        }
 
         for (kw in keywords) {
             if (kw.length < 2) continue
@@ -581,7 +596,12 @@ fun AddLinkDialog(
                             suggestions.forEach { item ->
                                 InputChip(
                                     selected = false,
-                                    onClick = { tags = tags + item.name },
+                                    onClick = {
+                                        if (tags.none { it.equals(item.name, ignoreCase = true) }) {
+                                            tags = tags + item.name
+                                        }
+                                        tagInput = ""
+                                    },
                                     label = { Text("#${item.name}") }
                                 )
                             }
@@ -901,7 +921,12 @@ fun EditLinkDialog(
                             suggestions.forEach { item ->
                                 InputChip(
                                     selected = false,
-                                    onClick = { tags = tags + item.name },
+                                    onClick = {
+                                        if (tags.none { it.equals(item.name, ignoreCase = true) }) {
+                                            tags = tags + item.name
+                                        }
+                                        tagInput = ""
+                                    },
                                     label = { Text("#${item.name}") }
                                 )
                             }
