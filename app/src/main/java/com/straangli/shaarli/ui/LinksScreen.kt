@@ -358,6 +358,7 @@ fun LinksScreen(
     onPreviousPage: () -> Unit = {},
     onNextPage: () -> Unit = {},
     onRefresh: () -> Unit,
+    onForceFullSync: () -> Unit = onRefresh,
     onCheckViability: () -> Unit = onRefresh,
     onOpenTagsScreen: () -> Unit = {},
     onOpenActivityScreen: () -> Unit = {},
@@ -525,7 +526,8 @@ fun LinksScreen(
                                     }
                                 }
                             }
-                        }
+                        },
+                        onForceFullSync = onForceFullSync
                     )
                 }
             )
