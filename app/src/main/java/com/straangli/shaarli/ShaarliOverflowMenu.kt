@@ -8,7 +8,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
@@ -39,8 +38,7 @@ fun ShaarliOverflowMenu(
     onOpenAbout: () -> Unit,
     onOpenImportExport: () -> Unit,
     onOpenAiConfig: () -> Unit = {},
-    onSyncThumbnails: (() -> Unit)? = null,
-    onForceFullSync: (() -> Unit)? = null,
+    onOpenSyncDialog: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -59,25 +57,9 @@ fun ShaarliOverflowMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false }
         ) {
-            if (onSyncThumbnails != null) {
+            if (onOpenSyncDialog != null) {
                 DropdownMenuItem(
-                    text = { Text(stringResource(R.string.menu_sync_thumbnails)) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Image,
-                            contentDescription = null
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onSyncThumbnails()
-                    }
-                )
-            }
-
-            if (onForceFullSync != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.menu_force_full_sync)) },
+                    text = { Text(stringResource(R.string.menu_sync_options)) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Filled.Sync,
@@ -86,7 +68,7 @@ fun ShaarliOverflowMenu(
                     },
                     onClick = {
                         expanded = false
-                        onForceFullSync()
+                        onOpenSyncDialog()
                     }
                 )
             }
