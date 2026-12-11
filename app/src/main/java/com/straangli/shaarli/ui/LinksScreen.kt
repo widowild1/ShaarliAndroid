@@ -111,6 +111,12 @@ private fun viabilityStatusLabel(isViable: Boolean?): String = when (isViable) {
     null -> "Vérification de l'instance..."
 }
 
+private fun viabilityCompactBadgeLabel(isViable: Boolean?): String = when (isViable) {
+    true -> "En ligne"
+    false -> "Hors ligne"
+    null -> "Vérif."
+}
+
 @Composable
 private fun InstanceViabilityBadge(
     isViable: Boolean?,
@@ -265,12 +271,24 @@ fun LinksScreen(
                             Text(stringResource(R.string.links_app_title), fontWeight = FontWeight.SemiBold)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier.clickable(onClick = handleViabilityClick)
                             ) {
                                 InstanceViabilityBadge(
                                     isViable = isInstanceViable,
                                     onClick = handleViabilityClick
+                                )
+                                Text(
+                                    text = viabilityCompactBadgeLabel(isInstanceViable),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = when (isInstanceViable) {
+                                        true -> ViableGreen
+                                        false -> MaterialTheme.colorScheme.error
+                                        null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                                 Text(
                                     text = if (isSyncingThumbnails && syncProgressText != null) {
@@ -284,7 +302,8 @@ fun LinksScreen(
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                             }
                         }
