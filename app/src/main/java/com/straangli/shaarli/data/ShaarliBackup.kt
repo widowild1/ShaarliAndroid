@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import kotlin.text.RegexOption
 import org.json.JSONArray
 import org.json.JSONObject
@@ -14,48 +15,52 @@ object ShaarliBackup {
         val seenKeys = HashSet<String>(links.size)
         return links.filter { link ->
             val key = when {
-                link.url.isNotBlank() -> "url:${link.url.trim().lowercase()}"
                 link.id != 0 -> "id:${link.id}"
+                link.shorturl.isNotBlank() -> "shorturl:${link.shorturl.trim()}"
+                link.url.isNotBlank() -> "url:${link.url.trim().lowercase()}"
                 else -> "title:${link.title.trim().lowercase()}|desc:${link.description.trim().lowercase()}"
             }
             seenKeys.add(key)
         }
     }
 
-    fun exportToNetscapeHtml(links: List<ShaarliLink>): String = buildString {
-        appendLine("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
-        appendLine("<!-- This is an automatically generated file.")
-        appendLine("     It will be read and overwritten.")
-        appendLine("     DO NOT EDIT! -->")
-        appendLine("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">")
-        appendLine("<TITLE>Bookmarks</TITLE>")
-        appendLine("<H1>Bookmarks</H1>")
-        appendLine("<DL><p>")
+    fun exportToNetscapeHtml(links: List<ShaarliLink>): String {
+        val uniqueLinks = deduplicateLinks(links)
+        return buildString {
+            appendLine("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
+            appendLine("<!-- This is an automatically generated file.")
+            appendLine("     It will be read and overwritten.")
+            appendLine("     DO NOT EDIT! -->")
+            appendLine("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">")
+            appendLine("<TITLE>Bookmarks</TITLE>")
+            appendLine("<H1>Bookmarks</H1>")
+            appendLine("<DL><p>")
 
-        for (link in links) {
-            val href = escapeHtmlAttr(link.url.trim())
-            val title = escapeHtmlText(link.title.trim().ifEmpty { link.url.trim() })
-            val tagsAttr = escapeHtmlAttr(link.tags.joinToString(","))
-            val privateAttr = if (link.isPrivate) "1" else "0"
-            val addDate = parseCreatedToUnixSeconds(link.created)
+            for (link in uniqueLinks) {
+                val href = escapeHtmlAttr(link.url.trim())
+                val title = escapeHtmlText(link.title.trim().ifEmpty { link.url.trim() })
+                val tagsAttr = escapeHtmlAttr(link.tags.joinToString(","))
+                val privateAttr = if (link.isPrivate) "1" else "0"
+                val addDate = parseCreatedToUnixSeconds(link.created)
 
-            append("    <DT><A HREF=\"$href\"")
-            if (addDate != null) {
-                append(" ADD_DATE=\"$addDate\"")
-            }
-            append(" PRIVATE=\"$privateAttr\"")
-            if (tagsAttr.isNotEmpty()) {
-                append(" TAGS=\"$tagsAttr\"")
-            }
-            appendLine(">$title</A>")
+                append("    <DT><A HREF=\"$href\"")
+                if (addDate != null) {
+                    append(" ADD_DATE=\"$addDate\"")
+                }
+                append(" PRIVATE=\"$privateAttr\"")
+                if (tagsAttr.isNotEmpty()) {
+                    append(" TAGS=\"$tagsAttr\"")
+                }
+                appendLine(">$title</A>")
 
-            val cleanDesc = link.description.trim()
-            if (cleanDesc.isNotEmpty()) {
-                appendLine("    <DD>${escapeHtmlText(cleanDesc)}")
+                val cleanDesc = link.description.trim()
+                if (cleanDesc.isNotEmpty()) {
+                    appendLine("    <DD>${escapeHtmlText(cleanDesc)}")
+                }
             }
+
+            appendLine("</DL><p>")
         }
-
-        appendLine("</DL><p>")
     }
 
     fun parseImportHtml(htmlText: String): List<NewShaarliLink> {
@@ -121,12 +126,13 @@ object ShaarliBackup {
     }
 
     fun exportToJson(links: List<ShaarliLink>): String {
+        val uniqueLinks = deduplicateLinks(links)
         val root = JSONObject().apply {
             put("version", 1)
             put("exportedAtEpochMs", System.currentTimeMillis())
-            put("count", links.size)
+            put("count", uniqueLinks.size)
             val itemsArray = JSONArray()
-            for (link in links) {
+            for (link in uniqueLinks) {
                 itemsArray.put(
                     JSONObject().apply {
                         put("id", link.id)
@@ -148,6 +154,61 @@ object ShaarliBackup {
             put("links", itemsArray)
         }
         return root.toString(2)
+    }
+
+    fun exportToRss(
+        links: List<ShaarliLink>,
+        channelTitle: String = "Shaarli Bookmarks",
+        channelLink: String = "",
+        channelDescription: String = "Export RSS sans doublon"
+    ): String {
+        val uniqueLinks = deduplicateLinks(links)
+        return buildString {
+            appendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+            appendLine("<rss version=\"2.0\">")
+            appendLine("  <channel>")
+            appendLine("    <title>${escapeHtmlText(channelTitle.ifBlank { "Shaarli Bookmarks" })}</title>")
+            if (channelLink.isNotBlank()) {
+                appendLine("    <link>${escapeHtmlAttr(channelLink.trim())}</link>")
+            }
+            appendLine("    <description>${escapeHtmlText(channelDescription.ifBlank { "Export RSS" })}</description>")
+            appendLine("    <lastBuildDate>${DateTimeFormatter.RFC_1123_DATE_TIME.format(OffsetDateTime.now(ZoneOffset.UTC))}</lastBuildDate>")
+
+            for (link in uniqueLinks) {
+                val itemTitle = escapeHtmlText(link.title.trim().ifEmpty { link.url.trim() })
+                val itemLink = escapeHtmlAttr(link.url.trim())
+                val itemDesc = escapeHtmlText(link.description.trim())
+                val guidValue = when {
+                    link.id != 0 -> "shaarli:id:${link.id}"
+                    link.shorturl.isNotBlank() -> "shaarli:short:${link.shorturl.trim()}"
+                    else -> link.url.trim()
+                }
+                val pubDate = parseDateToRfc1123(link.created.ifBlank { link.updated })
+
+                appendLine("    <item>")
+                appendLine("      <title>$itemTitle</title>")
+                if (itemLink.isNotEmpty()) {
+                    appendLine("      <link>$itemLink</link>")
+                }
+                appendLine("      <description>$itemDesc</description>")
+                for (tag in link.tags) {
+                    val cleanTag = tag.trim()
+                    if (cleanTag.isNotEmpty()) {
+                        appendLine("      <category>${escapeHtmlText(cleanTag)}</category>")
+                    }
+                }
+                if (pubDate != null) {
+                    appendLine("      <pubDate>$pubDate</pubDate>")
+                }
+                if (guidValue.isNotEmpty()) {
+                    appendLine("      <guid isPermaLink=\"false\">${escapeHtmlText(guidValue)}</guid>")
+                }
+                appendLine("    </item>")
+            }
+
+            appendLine("  </channel>")
+            appendLine("</rss>")
+        }
     }
 
     fun parseImportJson(jsonText: String): List<NewShaarliLink> {
@@ -217,6 +278,13 @@ object ShaarliBackup {
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
+
+    private fun parseDateToRfc1123(rawDate: String): String? {
+        val epochSec = parseCreatedToUnixSeconds(rawDate) ?: return null
+        return DateTimeFormatter.RFC_1123_DATE_TIME.format(
+            Instant.ofEpochSecond(epochSec).atOffset(ZoneOffset.UTC)
+        )
+    }
 
     private fun parseCreatedToUnixSeconds(created: String): Long? {
         val trimmed = created.trim()
