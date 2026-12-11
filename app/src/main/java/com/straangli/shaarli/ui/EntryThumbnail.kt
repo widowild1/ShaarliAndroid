@@ -104,6 +104,11 @@ object EntryThumbnailResolver {
 
     private fun activePictureWallUrl(): String = "${activeBaseUrl()}/picture-wall"
 
+    private fun isSvgImageUrl(url: String): Boolean {
+        val clean = url.trim().substringBefore('#').substringBefore('?')
+        return clean.endsWith(".svg", ignoreCase = true)
+    }
+
     fun configureInstanceBaseUrl(baseUrl: String?) {
         val cleaned = baseUrl?.trim()?.trimEnd('/').orEmpty()
         val nextBase = cleaned.ifEmpty { DEFAULT_SHAARLI_BASE }
@@ -303,6 +308,7 @@ object EntryThumbnailResolver {
             val innerHtml = match.groupValues.getOrNull(2).orEmpty()
             val thumbPath = thumbSrcRegex.find(innerHtml)?.value ?: return@forEach
             val fullThumbUrl = resolveAgainstBase(base, thumbPath) ?: return@forEach
+            if (isSvgImageUrl(fullThumbUrl)) return@forEach
             val resolvedHref = resolveAgainstBase(base, href) ?: href
 
             canonicalLookupKeys(resolvedHref).forEach { key ->
@@ -493,6 +499,11 @@ object EntryThumbnailResolver {
             forceRefreshPictureWall = forceReload
         ) ?: return null
 
+        if (isSvgImageUrl(candidateUrl)) {
+            ShaarliDiagLog.diag("THUMB_SKIP_SVG url=$candidateUrl")
+            return null
+        }
+
         if (forceReload) {
             bitmapCache.remove(candidateUrl)
             removeDiskFile(candidateUrl)
@@ -551,7 +562,7 @@ object EntryThumbnailResolver {
             val rawContent = contentAttrRegex.find(tag)?.groupValues?.getOrNull(1)?.trim().orEmpty()
             if (rawContent.isNotEmpty()) {
                 val resolved = resolveAgainstBase(basePageUrl = basePageUrl, candidate = decodeEntities(rawContent))
-                if (resolved != null) {
+                if (resolved != null && !isSvgImageUrl(resolved)) {
                     when (key) {
                         "og:image", "og:image:url", "og:image:secure_url" -> {
                             if (ogImage == null) ogImage = resolved
@@ -617,6 +628,11 @@ object EntryThumbnailResolver {
     }
 
     suspend fun loadBitmap(imageUrl: String): ImageBitmap? {
+        if (isSvgImageUrl(imageUrl)) {
+            ShaarliDiagLog.diag("THUMB_SKIP_SVG url=$imageUrl")
+            return null
+        }
+
         bitmapCache.get(imageUrl)?.let { cached ->
             ShaarliDiagLog.diag("THUMB_CACHE_HIT url=$imageUrl")
             return cached
