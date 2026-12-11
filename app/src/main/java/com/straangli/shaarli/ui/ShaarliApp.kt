@@ -392,16 +392,34 @@ fun ShaarliApp(
                 var currentOffset = 0
                 val collected = mutableListOf<ShaarliLink>()
                 var expectedTotal: Int? = null
+                val retryDelays = listOf(500L, 1_200L, 2_500L)
 
                 while (true) {
-                    val pageResult = restApi.fetchLinks(
-                        offset = currentOffset,
-                        limit = pageSize,
-                        searchTerm = "",
-                        searchTags = emptyList(),
-                        visibility = LinkVisibility.ALL
-                    )
-                    val page = pageResult.getOrNull() ?: break
+                    var page: ShaarliRestApiV1.LinksPage? = null
+                    for (attempt in 0..retryDelays.size) {
+                        val res = restApi.fetchLinks(
+                            offset = currentOffset,
+                            limit = pageSize,
+                            searchTerm = "",
+                            searchTags = emptyList(),
+                            visibility = LinkVisibility.ALL
+                        )
+                        if (res.isSuccess) {
+                            page = res.getOrNull()
+                            break
+                        }
+                        if (attempt < retryDelays.size) {
+                            delay(retryDelays[attempt])
+                        }
+                    }
+
+                    if (page == null) {
+                        currentOffset += pageSize
+                        if (expectedTotal != null && currentOffset >= expectedTotal) break
+                        if (currentOffset > 20_000) break
+                        continue
+                    }
+
                     expectedTotal = page.totalCount
                     if (page.items.isEmpty()) break
 
@@ -416,6 +434,8 @@ fun ShaarliApp(
                     val total = expectedTotal
                     if (total != null && currentOffset >= total) break
                     if (page.items.size < pageSize) break
+
+                    delay(150L)
                 }
 
                 if (collected.isNotEmpty()) {
