@@ -672,6 +672,20 @@ fun ShaarliApp(
                         triggerTagsRefresh(delayMs = 0L)
                     }
                 },
+                onCheckViability = {
+                    scope.launch {
+                        if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
+                            isInstanceViable = null
+                            checkAutotagDatePluginEnabled(cleanBaseUrl, cleanSecret)?.let { enabled ->
+                                autotagDateEnabled = enabled
+                                isInstanceViable = true
+                            }
+                            triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
+                            linksJob?.join()
+                            triggerTagsRefresh(delayMs = 0L)
+                        }
+                    }
+                },
                 onOpenTagsScreen = { currentScreen = "tags" },
                 onOpenActivityScreen = { currentScreen = "activity" },
                 onOpenBackupDialog = {
