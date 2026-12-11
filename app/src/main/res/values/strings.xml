@@ -213,6 +213,7 @@
 
     <!-- Vignettes -->
     <string name="thumbnail_preview_cd">Aperçu de l\'entrée</string>
+    <string name="thumbnail_unavailable">Aucune vignette disponible</string>
 
     <!-- ShaarliApp -->
     <string name="app_share_link_chooser">Partager le lien</string>
