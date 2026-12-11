@@ -82,11 +82,11 @@
     <string name="links_action_open_browser">Ouvrir</string>
     <string name="links_page_previous">Précédent</string>
     <string name="links_page_next">Suivant</string>
-    <string name="links_page_info">%1$d - %2$d</string>
-    <string name="links_page_info_total">%1$d - %2$d sur %3$d</string>
+    <string name="links_page_info">%1$d - \%2$d</string>
+    <string name="links_page_info_total">%1$d - %2$d sur \%3$d</string>
     <string name="links_preview_title">Aperçu du lien</string>
     <string name="links_close">Fermer</string>
-    <string name="links_syncing_thumbnails_subtitle">%1$s • Vignettes %2$s</string>
+    <string name="links_syncing_thumbnails_subtitle">%1$s • Vignettes \%2$s</string>
     <string name="links_manage_tags_cd">Gérer les tags</string>
     <string name="links_search_placeholder_short">Rechercher un lien...</string>
     <string name="links_clear_cd">Effacer</string>
@@ -99,7 +99,7 @@
     <string name="links_visibility_private">Privé</string>
     <string name="links_visibility_public">Public</string>
     <string name="links_open_browser_cd">Ouvrir dans le navigateur</string>
-    <string name="links_page_of">Page %1$d / %2$d (%3$d)</string>
+    <string name="links_page_of">Page %1$d / %2$d (\%3$d)</string>
     <string name="links_page_number">Page %1$d</string>
     <string name="links_refreshing_thumbnail">Actualisation vignette...</string>
     <string name="links_refresh_thumbnail">Actualiser la vignette</string>
@@ -127,11 +127,11 @@
     <string name="links_full_cache_synced">Cache complet synchronisé (%1$d liens).</string>
     <string name="links_full_sync_banner">Synchro cache complet : %1$s</string>
     <string name="links_full_sync_in_progress">Synchro cache complet en cours...</string>
-    <string name="links_full_sync_progress_known">%1$d / %2$d (%3$d %%) • offset %4$d</string>
+    <string name="links_full_sync_progress_known">%1$d / \%2$d (%3$d \%\%) • offset \%4$d</string>
     <string name="links_full_sync_progress_unknown">%1$d liens • offset %2$d</string>
     <string name="links_full_sync_retry_401">%1$s • réessai 401...</string>
     <string name="links_full_sync_thumbnails_banner">Vignettes : %1$s</string>
-    <string name="links_full_sync_thumbnails_progress">%1$d / %2$d (%3$d %%)</string>
+    <string name="links_full_sync_thumbnails_progress">%1$d / %2$d (\%3$d %%)</string>
 
     <!-- À propos -->
     <string name="about_dialog_title">À propos de ShaarliAndroid</string>
@@ -192,7 +192,7 @@
     <string name="ai_config_api_key_label">Clé API (optionnelle pour LLM local)</string>
     <string name="ai_config_saved">Configuration IA enregistrée.</string>
     <string name="ai_config_provider_label">Fournisseur ou LLM local (exemples de moteurs) :</string>
-    <string name="ai_config_preset_example">Exemple de moteur (%1$s) : %2$s</string>
+    <string name="ai_config_preset_example">Exemple de moteur (%1$s) : \%2$s</string>
     <string name="ai_config_hide_key_cd">Masquer la clé API</string>
     <string name="ai_config_show_key_cd">Afficher la clé API</string>
     <string name="ai_config_model_placeholder_example">Ex. : %1$s</string>
@@ -248,6 +248,7 @@
 
     <!-- ShaarliOverflowMenu -->
     <string name="menu_sync_thumbnails">Synchroniser les vignettes</string>
+    <string name="menu_force_full_sync">Scan complet du cache</string>
     <string name="menu_activity_instance">Activité &amp; instance</string>
     <string name="menu_ai_summary_api">Résumé IA (API)</string>
     <string name="menu_debug_logs">Debug logs</string>
