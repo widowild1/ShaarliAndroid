@@ -132,6 +132,10 @@
     <string name="links_full_sync_retry_401">%1$s • réessai 401...</string>
     <string name="links_full_sync_thumbnails_banner">Vignettes : %1$s</string>
     <string name="links_full_sync_thumbnails_progress">%1$d / %2$d (%3$d %%)</string>
+    <string name="links_sync_dialog_title">Synchronisation</string>
+    <string name="links_sync_dialog_desc">Choisissez l\'opération de synchronisation à lancer :</string>
+    <string name="links_sync_thumbnails_desc">Actualise les vignettes des liens visibles (%1$d liens).</string>
+    <string name="links_force_full_sync_desc">Relit toutes les pages depuis l\'instance sans s\'arrêter au cache.</string>
 
     <!-- À propos -->
     <string name="about_dialog_title">À propos de ShaarliAndroid</string>
@@ -247,6 +251,7 @@
     <string name="main_dialog_new_link_or_note">Nouveau lien ou note</string>
 
     <!-- ShaarliOverflowMenu -->
+    <string name="menu_sync_options">Synchronisation</string>
     <string name="menu_sync_thumbnails">Synchroniser les vignettes</string>
     <string name="menu_force_full_sync">Scan complet du cache</string>
     <string name="menu_activity_instance">Activité &amp; instance</string>
