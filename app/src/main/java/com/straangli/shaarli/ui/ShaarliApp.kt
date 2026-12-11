@@ -183,6 +183,7 @@ fun ShaarliApp(
 
     var isLoading by remember { mutableStateOf(false) }
     var isFullSyncing by remember { mutableStateOf(false) }
+    var fullSyncProgressText by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isInstanceViable by remember { mutableStateOf<Boolean?>(null) }
     var isCheckingViability by remember { mutableStateOf(false) }
@@ -381,12 +382,31 @@ fun ShaarliApp(
         return true
     }
 
+    fun formatFullSyncProgress(
+        collectedCount: Int,
+        currentOffset: Int,
+        expectedTotal: Int?,
+        retrying: Boolean = false
+    ): String {
+        val base = if (expectedTotal != null && expectedTotal > 0) {
+            "$collectedCount / $expectedTotal liens (offset $currentOffset)"
+        } else {
+            "$collectedCount liens (offset $currentOffset)"
+        }
+        return if (retrying) "$base • réessai 401…" else base
+    }
+
     fun triggerFullLinksCacheSync(notifyOnCompletion: Boolean = true) {
         if (cleanBaseUrl.isBlank() || cleanSecret.isBlank() || isFullSyncing) return
         fullSyncJob?.cancel()
         fullSyncJob = scope.launch {
             if (!offlineSyncManager.checkCurrentConnectivity()) return@launch
             isFullSyncing = true
+            fullSyncProgressText = formatFullSyncProgress(
+                collectedCount = 0,
+                currentOffset = 0,
+                expectedTotal = null
+            )
             try {
                 val pageSize = 100
                 var currentOffset = 0
@@ -398,7 +418,22 @@ fun ShaarliApp(
                     var pageLoaded = false
                     var reachedEnd = false
 
+                    fullSyncProgressText = formatFullSyncProgress(
+                        collectedCount = collected.size,
+                        currentOffset = currentOffset,
+                        expectedTotal = expectedTotal,
+                        retrying = false
+                    )
+
                     for (attempt in 0..retryDelays.size) {
+                        if (attempt > 0) {
+                            fullSyncProgressText = formatFullSyncProgress(
+                                collectedCount = collected.size,
+                                currentOffset = currentOffset,
+                                expectedTotal = expectedTotal,
+                                retrying = true
+                            )
+                        }
                         val res = restApi.fetchLinks(
                             offset = currentOffset,
                             limit = pageSize,
@@ -420,6 +455,12 @@ fun ShaarliApp(
                             }
                             collected.addAll(mapped)
                             currentOffset += pageData.items.size
+                            fullSyncProgressText = formatFullSyncProgress(
+                                collectedCount = collected.size,
+                                currentOffset = currentOffset,
+                                expectedTotal = expectedTotal,
+                                retrying = false
+                            )
                             val total = expectedTotal
                             if ((total != null && currentOffset >= total) || pageData.items.size < pageSize) {
                                 reachedEnd = true
@@ -464,6 +505,7 @@ fun ShaarliApp(
                 }
             } finally {
                 isFullSyncing = false
+                fullSyncProgressText = null
             }
         }
     }
@@ -740,6 +782,8 @@ fun ShaarliApp(
                 isCheckingViability = isCheckingViability,
                 isShowingCachedFallback = isShowingCachedFallback,
                 cachedLinksCount = cachedLinksCount,
+                isFullSyncing = isFullSyncing,
+                fullSyncProgressText = fullSyncProgressText,
                 links = links,
                 availableTags = availableTags,
                 pendingSyncIds = pendingSyncIds,
