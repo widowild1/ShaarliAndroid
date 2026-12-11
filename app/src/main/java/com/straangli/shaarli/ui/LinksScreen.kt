@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
@@ -74,6 +76,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -85,6 +89,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.AppBrandLogo
 import com.straangli.shaarli.LinkVisibility
@@ -95,6 +100,28 @@ import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.data.ShaarliLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+
+private val ViableGreen = Color(0xFF2E7D32)
+
+@Composable
+private fun InstanceViabilityBadge(
+    isViable: Boolean?,
+    modifier: Modifier = Modifier,
+    size: Dp = 8.dp
+) {
+    val dotColor = when (isViable) {
+        true -> ViableGreen
+        false -> MaterialTheme.colorScheme.error
+        null -> MaterialTheme.colorScheme.outline
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(dotColor)
+    )
+}
 
 private fun prependSummaryToDescription(summary: String, existingDescription: String): String {
     val cleanSummary = summary.trim()
@@ -113,6 +140,7 @@ private fun prependSummaryToDescription(summary: String, existingDescription: St
 @Composable
 fun LinksScreen(
     instanceLabel: String,
+    isInstanceViable: Boolean? = null,
     links: List<ShaarliLink>,
     availableTags: List<ShaarliTagItem> = emptyList(),
     pendingSyncIds: Set<Int> = emptySet(),
@@ -206,20 +234,26 @@ fun LinksScreen(
                         AppBrandLogo(size = 30.dp)
                         Column {
                             Text(stringResource(R.string.links_app_title), fontWeight = FontWeight.SemiBold)
-                            Text(
-                                text = if (isSyncingThumbnails && syncProgressText != null) {
-                                    context.getString(
-                                        R.string.links_syncing_thumbnails_subtitle,
-                                        instanceLabel,
-                                        syncProgressText.orEmpty()
-                                    )
-                                } else {
-                                    instanceLabel
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                InstanceViabilityBadge(isViable = isInstanceViable)
+                                Text(
+                                    text = if (isSyncingThumbnails && syncProgressText != null) {
+                                        context.getString(
+                                            R.string.links_syncing_thumbnails_subtitle,
+                                            instanceLabel,
+                                            syncProgressText.orEmpty()
+                                        )
+                                    } else {
+                                        instanceLabel
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 },
@@ -674,509 +708,4 @@ fun LinksScreen(
             globalRefreshTick = globalThumbRefreshTick,
             onDismiss = { previewLink = null },
             onSelectTag = { tag ->
-                ShaarliDiagLog.diag("TAG_FILTER_SELECT source=preview id=${target.id} tag=$tag")
-                previewLink = null
-                onAddTagFilter(tag)
-                onTagFilterInputChange("")
-            },
-            onCopyText = { textToCopy, message ->
-                clipboardManager.setText(AnnotatedString(textToCopy))
-                scope.launch {
-                    snackbarHostState.showSnackbar(message)
-                }
-            },
-            onPrependSummaryToDescription = { summary ->
-                ShaarliDiagLog.diag("AI_SUMMARY_PREPEND id=${target.id} chars=${summary.length}")
-                previewLink = null
-                onEditLink(
-                    target.copy(
-                        description = prependSummaryToDescription(summary, target.description)
-                    )
-                )
-            },
-            onOpenBrowser = {
-                previewLink = null
-                openLinkInBrowser(
-                    context = context,
-                    rawUrl = target.url,
-                    scope = scope,
-                    snackbarHostState = snackbarHostState
-                )
-            },
-            onEdit = {
-                previewLink = null
-                onEditLink(target)
-            }
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LinkPreviewDialog(
-    link: ShaarliLink,
-    globalRefreshTick: Int = 0,
-    onDismiss: () -> Unit,
-    onSelectTag: (String) -> Unit,
-    onCopyText: (String, String) -> Unit,
-    onPrependSummaryToDescription: (String) -> Unit,
-    onOpenBrowser: () -> Unit,
-    onEdit: () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var localThumbRefreshTick by remember(link.id, link.url) { mutableIntStateOf(0) }
-    var isRefreshingThumb by remember(link.id, link.url) { mutableStateOf(false) }
-
-    var summaryText by remember(link.id, link.url) { mutableStateOf<String?>(null) }
-    var summaryError by remember(link.id, link.url) { mutableStateOf<String?>(null) }
-    var isSummarizing by remember(link.id, link.url) { mutableStateOf(false) }
-
-    val summaryCopiedMsg = stringResource(R.string.links_ai_summary_copied)
-    val urlCopiedMsg = stringResource(R.string.links_url_copied)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = link.title.ifBlank { link.url },
-                style = MaterialTheme.typography.titleLarge
-            )
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                Text(
-                    text = link.url,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                EntryThumbnail(
-                    linkUrl = link.url,
-                    description = link.description,
-                    height = 200.dp,
-                    refreshKey = globalRefreshTick + localThumbRefreshTick
-                )
-
-                OutlinedButton(
-                    enabled = !isRefreshingThumb && link.url.isNotBlank(),
-                    onClick = {
-                        ShaarliDiagLog.diag("THUMB_REFRESH_SINGLE id=${link.id} url=${link.url}")
-                        isRefreshingThumb = true
-                        scope.launch {
-                            try {
-                                EntryThumbnailResolver.refreshThumbnailForLink(
-                                    linkUrl = link.url,
-                                    description = link.description,
-                                    forceReload = true
-                                )
-                                localThumbRefreshTick += 1
-                            } finally {
-                                isRefreshingThumb = false
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isRefreshingThumb) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .padding(end = 6.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Text(stringResource(R.string.links_refreshing_thumbnail))
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .padding(end = 6.dp)
-                        )
-                        Text(stringResource(R.string.links_refresh_thumbnail))
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (link.isPrivate) Icons.Default.Lock else Icons.Default.Public,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (link.isPrivate) {
-                            stringResource(R.string.links_visibility_private)
-                        } else {
-                            stringResource(R.string.links_visibility_public)
-                        },
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    if (link.created.isNotBlank()) {
-                        Text(
-                            text = context.getString(R.string.links_created_prefix, link.created),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                if (link.description.isNotBlank()) {
-                    MarkdownDescriptionText(markdown = link.description)
-                } else {
-                    Text(
-                        text = stringResource(R.string.links_no_description),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                OutlinedButton(
-                    enabled = !isSummarizing,
-                    onClick = {
-                        ShaarliDiagLog.diag("AI_SUMMARY_TRIGGER id=${link.id} url=${link.url}")
-                        isSummarizing = true
-                        summaryError = null
-                        scope.launch {
-                            LinkAiSummarizer.summarizeLink(
-                                context = context,
-                                url = link.url,
-                                title = link.title,
-                                description = link.description
-                            ).onSuccess { generated ->
-                                summaryText = generated
-                            }.onFailure { err ->
-                                summaryError = err.message ?: "Échec du résumé IA"
-                            }
-                            isSummarizing = false
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isSummarizing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .padding(end = 6.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Text(stringResource(R.string.links_summarizing_ai))
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .padding(end = 6.dp)
-                        )
-                        Text(stringResource(R.string.links_ai_summary_title))
-                    }
-                }
-
-                if (!summaryError.isNullOrBlank()) {
-                    Text(
-                        text = summaryError.orEmpty(),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-
-                summaryText?.let { summary ->
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(10.dp)
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.links_ai_summary_title),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TextButton(
-                                        onClick = {
-                                            onCopyText(summary, summaryCopiedMsg)
-                                        }
-                                    ) {
-                                        Text(stringResource(R.string.links_copy))
-                                    }
-                                    TextButton(
-                                        onClick = { onPrependSummaryToDescription(summary) }
-                                    ) {
-                                        Text(stringResource(R.string.links_prepend_summary))
-                                    }
-                                }
-                            }
-                            MarkdownDescriptionText(markdown = summary)
-                        }
-                    }
-                }
-
-                if (link.tags.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        link.tags.forEach { tag ->
-                            AssistChip(
-                                onClick = { onSelectTag(tag) },
-                                label = { Text("#$tag") }
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(
-                    onClick = {
-                        onCopyText(link.url, urlCopiedMsg)
-                        onDismiss()
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .padding(end = 4.dp)
-                    )
-                    Text(stringResource(R.string.links_copy_url))
-                }
-                TextButton(onClick = onEdit) {
-                    Text(stringResource(R.string.links_action_edit))
-                }
-                TextButton(onClick = onOpenBrowser) {
-                    Text(stringResource(R.string.links_action_open_browser))
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.links_close))
-            }
-        }
-    )
-}
-
-@Composable
-private fun MarkdownDescriptionText(
-    markdown: String,
-    modifier: Modifier = Modifier,
-    maxLines: Int = Int.MAX_VALUE,
-    overflow: TextOverflow = TextOverflow.Clip
-) {
-    val lines = remember(markdown) {
-        markdown.replace("\r\n", "\n").split("\n")
-    }
-
-    Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = modifier
-    ) {
-        lines.take(if (maxLines == Int.MAX_VALUE) lines.size else maxLines * 2).forEach { rawLine: String ->
-            val trimmed = rawLine.trimEnd()
-            if (trimmed.isBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                return@forEach
-            }
-
-            val headingMatch = Regex("""^(#{1,6})\s+(.*)$""").find(trimmed)
-            val quoteMatch = Regex("""^>\s?(.*)$""").find(trimmed)
-            val bulletMatch = Regex("""^[-*+]\s+(.*)$""").find(trimmed)
-            val orderedMatch = Regex("""^(\d+)\.\s+(.*)$""").find(trimmed)
-
-            val displayText: String
-            val style: TextStyle
-            val isQuote: Boolean
-
-            when {
-                headingMatch != null -> {
-                    val level = headingMatch.groupValues[1].length
-                    displayText = headingMatch.groupValues[2]
-                    style = when (level) {
-                        1 -> MaterialTheme.typography.titleMedium
-                        2 -> MaterialTheme.typography.titleSmall
-                        else -> MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                    }
-                    isQuote = false
-                }
-                quoteMatch != null -> {
-                    displayText = "« ${quoteMatch.groupValues[1]} »"
-                    style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic)
-                    isQuote = true
-                }
-                bulletMatch != null -> {
-                    displayText = "• ${bulletMatch.groupValues[1]}"
-                    style = MaterialTheme.typography.bodyMedium
-                    isQuote = false
-                }
-                orderedMatch != null -> {
-                    displayText = "${orderedMatch.groupValues[1]}. ${orderedMatch.groupValues[2]}"
-                    style = MaterialTheme.typography.bodyMedium
-                    isQuote = false
-                }
-                else -> {
-                    displayText = trimmed
-                    style = MaterialTheme.typography.bodyMedium
-                    isQuote = false
-                }
-            }
-
-            val annotated = remember(displayText) {
-                parseInlineMarkdown(displayText)
-            }
-
-            Text(
-                text = annotated,
-                style = style,
-                color = if (isQuote) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = if (maxLines == Int.MAX_VALUE) Int.MAX_VALUE else 3,
-                overflow = overflow
-            )
-        }
-    }
-}
-
-private fun parseInlineMarkdown(text: String): AnnotatedString {
-    val builder = AnnotatedString.Builder()
-    var i = 0
-    while (i < text.length) {
-        when {
-            text.startsWith("**", i) -> {
-                val end = text.indexOf("**", i + 2)
-                if (end > i + 2) {
-                    val inner = text.substring(i + 2, end)
-                    val startIdx = builder.length
-                    builder.append(inner)
-                    builder.addStyle(
-                        SpanStyle(fontWeight = FontWeight.Bold),
-                        startIdx,
-                        builder.length
-                    )
-                    i = end + 2
-                    continue
-                }
-            }
-            text[i] == '*' || text[i] == '_' -> {
-                val delim = text[i]
-                val end = text.indexOf(delim, i + 1)
-                if (end > i + 1) {
-                    val inner = text.substring(i + 1, end)
-                    val startIdx = builder.length
-                    builder.append(inner)
-                    builder.addStyle(
-                        SpanStyle(fontStyle = FontStyle.Italic),
-                        startIdx,
-                        builder.length
-                    )
-                    i = end + 1
-                    continue
-                }
-            }
-            text[i] == '`' -> {
-                val end = text.indexOf('`', i + 1)
-                if (end > i + 1) {
-                    val inner = text.substring(i + 1, end)
-                    val startIdx = builder.length
-                    builder.append(inner)
-                    builder.addStyle(
-                        SpanStyle(fontFamily = FontFamily.Monospace),
-                        startIdx,
-                        builder.length
-                    )
-                    i = end + 1
-                    continue
-                }
-            }
-            text[i] == '[' -> {
-                val closeBracket = text.indexOf(']', i + 1)
-                if (closeBracket > i + 1 && closeBracket + 1 < text.length && text[closeBracket + 1] == '(') {
-                    val closeParen = text.indexOf(')', closeBracket + 2)
-                    if (closeParen > closeBracket + 2) {
-                        val label = text.substring(i + 1, closeBracket)
-                        val linkUrl = text.substring(closeBracket + 2, closeParen)
-                        val startIdx = builder.length
-                        builder.append("$label ($linkUrl)")
-                        builder.addStyle(
-                            SpanStyle(textDecoration = TextDecoration.Underline),
-                            startIdx,
-                            builder.length
-                        )
-                        i = closeParen + 1
-                        continue
-                    }
-                }
-            }
-        }
-        builder.append(text[i])
-        i += 1
-    }
-    return builder.toAnnotatedString()
-}
-
-private fun openLinkInBrowser(
-    context: Context,
-    rawUrl: String,
-    scope: CoroutineScope,
-    snackbarHostState: SnackbarHostState
-) {
-    val trimmed = rawUrl.trim()
-    if (trimmed.isEmpty()) {
-        scope.launch { snackbarHostState.showSnackbar("URL du lien vide.") }
-        return
-    }
-
-    val normalizedUrl = if (
-        trimmed.startsWith("http://", ignoreCase = true) ||
-        trimmed.startsWith("https://", ignoreCase = true)
-    ) {
-        trimmed
-    } else {
-        "https://$trimmed"
-    }
-
-    val uri = Uri.parse(normalizedUrl)
-    val scheme = uri.scheme?.lowercase()
-    if (scheme != "http" && scheme != "https") {
-        scope.launch { snackbarHostState.showSnackbar("Schéma d'URL non pris en charge.") }
-        return
-    }
-
-    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-
-    try {
-        context.startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        scope.launch {
-            snackbarHostState.showSnackbar("Aucun navigateur disponible pour ouvrir ce lien.")
-        }
-    }
-}
+                ShaarliDiagLog.diag("TAG_FILTER_SELECT
