@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -105,31 +106,37 @@ import kotlinx.coroutines.launch
 
 private val ViableGreen = Color(0xFF2E7D32)
 
-private fun viabilityStatusLabel(isViable: Boolean?): String = when (isViable) {
-    true -> "Instance joignable (API OK)"
-    false -> "Instance injoignable ou erreur"
-    null -> "Vérification de l'instance..."
+@Composable
+private fun viabilityStatusLabel(isViable: Boolean?, isChecking: Boolean): String = when {
+    isChecking -> stringResource(R.string.viability_status_checking)
+    isViable == true -> stringResource(R.string.viability_status_online)
+    isViable == false -> stringResource(R.string.viability_status_offline)
+    else -> stringResource(R.string.viability_status_checking)
 }
 
-private fun viabilityCompactBadgeLabel(isViable: Boolean?): String = when (isViable) {
-    true -> "En ligne"
-    false -> "Hors ligne"
-    null -> "Vérif."
+@Composable
+private fun viabilityCompactBadgeLabel(isViable: Boolean?, isChecking: Boolean): String = when {
+    isChecking -> stringResource(R.string.viability_badge_checking)
+    isViable == true -> stringResource(R.string.viability_badge_online)
+    isViable == false -> stringResource(R.string.viability_badge_offline)
+    else -> stringResource(R.string.viability_badge_checking)
 }
 
 @Composable
 private fun InstanceViabilityBadge(
     isViable: Boolean?,
+    isChecking: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 9.dp
 ) {
-    val dotColor = when (isViable) {
-        true -> ViableGreen
-        false -> MaterialTheme.colorScheme.error
-        null -> MaterialTheme.colorScheme.outline
+    val statusText = viabilityStatusLabel(isViable = isViable, isChecking = isChecking)
+    val dotColor = when {
+        isChecking -> MaterialTheme.colorScheme.outline
+        isViable == true -> ViableGreen
+        isViable == false -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.outline
     }
-    val statusText = viabilityStatusLabel(isViable)
 
     Box(
         modifier = modifier
@@ -139,12 +146,19 @@ private fun InstanceViabilityBadge(
             .semantics { contentDescription = statusText },
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(dotColor)
-        )
+        if (isChecking) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(size + 3.dp),
+                strokeWidth = 1.8.dp
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(size)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+        }
     }
 }
 
@@ -166,6 +180,8 @@ private fun prependSummaryToDescription(summary: String, existingDescription: St
 fun LinksScreen(
     instanceLabel: String,
     isInstanceViable: Boolean? = null,
+    isCheckingViability: Boolean = false,
+    isShowingCachedFallback: Boolean = false,
     links: List<ShaarliLink>,
     availableTags: List<ShaarliTagItem> = emptyList(),
     pendingSyncIds: Set<Int> = emptySet(),
@@ -212,8 +228,17 @@ fun LinksScreen(
     var syncProgressText by remember { mutableStateOf<String?>(null) }
     var globalThumbRefreshTick by remember { mutableIntStateOf(0) }
 
+    val urlCopiedMsg = stringResource(R.string.links_url_copied)
+    val statusMsg = viabilityStatusLabel(
+        isViable = isInstanceViable,
+        isChecking = isCheckingViability
+    )
+    val compactBadgeText = viabilityCompactBadgeLabel(
+        isViable = isInstanceViable,
+        isChecking = isCheckingViability
+    )
+
     val handleViabilityClick: () -> Unit = {
-        val statusMsg = viabilityStatusLabel(isInstanceViable)
         ShaarliDiagLog.diag("VIABILITY_CHECK_CLICK viable=$isInstanceViable url=$instanceLabel")
         onCheckViability()
         scope.launch {
@@ -274,16 +299,18 @@ fun LinksScreen(
                             ) {
                                 InstanceViabilityBadge(
                                     isViable = isInstanceViable,
+                                    isChecking = isCheckingViability,
                                     onClick = handleViabilityClick
                                 )
                                 Text(
-                                    text = viabilityCompactBadgeLabel(isInstanceViable),
+                                    text = compactBadgeText,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Medium,
-                                    color = when (isInstanceViable) {
-                                        true -> ViableGreen
-                                        false -> MaterialTheme.colorScheme.error
-                                        null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = when {
+                                        isCheckingViability -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        isInstanceViable == true -> ViableGreen
+                                        isInstanceViable == false -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     maxLines = 1,
                                     softWrap = false
@@ -413,6 +440,28 @@ fun LinksScreen(
                     onClick = { onVisibilityChange(LinkVisibility.PRIVATE) },
                     label = { Text(stringResource(R.string.links_filter_private)) }
                 )
+            }
+
+            if (isShowingCachedFallback) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CloudOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.links_cache_fallback_notice),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
             }
 
             Row(
@@ -620,6 +669,21 @@ fun LinksScreen(
                                                 .padding(start = 6.dp)
                                                 .size(20.dp)
                                         )
+                                        IconButton(
+                                            onClick = {
+                                                clipboardManager.setText(AnnotatedString(item.url))
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(urlCopiedMsg)
+                                                }
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ContentCopy,
+                                                contentDescription = stringResource(R.string.links_copy_url),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                         IconButton(
                                             onClick = {
                                                 openLinkInBrowser(
