@@ -124,6 +124,7 @@
     <string name="links_duplicate_url_warning">This URL is already present in your links.</string>
     <string name="links_clear_cache_action">Clear local cache</string>
     <string name="links_cache_cleared">Local cache cleared.</string>
+    <string name="links_full_cache_synced">Full cache synced (%1$d links).</string>
 
     <!-- About -->
     <string name="about_dialog_title">About ShaarliAndroid</string>
