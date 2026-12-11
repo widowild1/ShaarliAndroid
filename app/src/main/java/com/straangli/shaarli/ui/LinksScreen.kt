@@ -182,6 +182,7 @@ fun LinksScreen(
     isInstanceViable: Boolean? = null,
     isCheckingViability: Boolean = false,
     isShowingCachedFallback: Boolean = false,
+    cachedLinksCount: Int = 0,
     links: List<ShaarliLink>,
     availableTags: List<ShaarliTagItem> = emptyList(),
     pendingSyncIds: Set<Int> = emptySet(),
@@ -461,6 +462,13 @@ fun LinksScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary
                     )
+                    if (cachedLinksCount > 0) {
+                        Text(
+                            text = "• ${context.getString(R.string.links_cache_count_badge, cachedLinksCount)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                 }
             }
 
