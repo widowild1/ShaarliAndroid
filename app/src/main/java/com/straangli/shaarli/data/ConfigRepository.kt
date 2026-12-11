@@ -8,7 +8,8 @@ data class ShaarliConfig(
     val baseUrl: String = DEFAULT_BASE_URL,
     val apiSecret: String = "",
     val defaultPrivateLinks: Boolean = false,
-    val appLanguage: String = DEFAULT_APP_LANGUAGE
+    val appLanguage: String = DEFAULT_APP_LANGUAGE,
+    val cacheAllMode: Boolean = false
 ) {
     companion object {
         const val DEFAULT_BASE_URL = "https://shaarli.example.org"
@@ -41,11 +42,13 @@ class ConfigRepository(context: Context) {
             ?.trim()
             ?.ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
             ?: ShaarliConfig.DEFAULT_APP_LANGUAGE
+        val cacheAll = prefs.getBoolean(KEY_CACHE_ALL_MODE, false)
         return ShaarliConfig(
             baseUrl = url,
             apiSecret = secret,
             defaultPrivateLinks = defaultPrivate,
-            appLanguage = language
+            appLanguage = language,
+            cacheAllMode = cacheAll
         )
     }
 
@@ -60,6 +63,7 @@ class ConfigRepository(context: Context) {
             .putString(KEY_API_SECRET, config.apiSecret.trim())
             .putBoolean(KEY_DEFAULT_PRIVATE_LINKS, config.defaultPrivateLinks)
             .putString(KEY_APP_LANGUAGE, cleanLanguage)
+            .putBoolean(KEY_CACHE_ALL_MODE, config.cacheAllMode)
             .commit()
     }
 
@@ -68,5 +72,6 @@ class ConfigRepository(context: Context) {
         private const val KEY_API_SECRET = "api_secret"
         private const val KEY_DEFAULT_PRIVATE_LINKS = "default_private_links"
         private const val KEY_APP_LANGUAGE = "app_language"
+        private const val KEY_CACHE_ALL_MODE = "cache_all_mode"
     }
 }
