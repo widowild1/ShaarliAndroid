@@ -172,7 +172,7 @@ fun ShaarliMainScreen(
                 ShaarliBackupSection(
                     config = config,
                     viewModel = backupViewModel,
-                    onRefreshLinks = refreshLinksAndTags
+                    onRefreshAfterImport = refreshLinksAndTags
                 )
             },
             confirmButton = {
