@@ -248,6 +248,7 @@
 
     <!-- ShaarliOverflowMenu -->
     <string name="menu_sync_thumbnails">Sync thumbnails</string>
+    <string name="menu_force_full_sync">Full cache scan</string>
     <string name="menu_activity_instance">Activity &amp; instance</string>
     <string name="menu_ai_summary_api">AI Summary (API)</string>
     <string name="menu_debug_logs">Debug logs</string>
