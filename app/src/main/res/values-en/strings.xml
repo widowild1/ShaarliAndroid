@@ -130,6 +130,8 @@
     <string name="links_full_sync_progress_known">%1$d / %2$d (%3$d %%) • offset %4$d</string>
     <string name="links_full_sync_progress_unknown">%1$d links • offset %2$d</string>
     <string name="links_full_sync_retry_401">%1$s • retrying 401...</string>
+    <string name="links_full_sync_thumbnails_banner">Thumbnails: %1$s</string>
+    <string name="links_full_sync_thumbnails_progress">%1$d / %2$d (%3$d %%)</string>
 
     <!-- About -->
     <string name="about_dialog_title">About ShaarliAndroid</string>
