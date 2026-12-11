@@ -110,6 +110,18 @@
     <string name="links_prepend_summary">En tête</string>
     <string name="links_copy_url">Copier URL</string>
 
+    <!-- Viabilité & cache local -->
+    <string name="viability_badge_online">En ligne</string>
+    <string name="viability_badge_offline">Hors ligne</string>
+    <string name="viability_badge_checking">Vérif.</string>
+    <string name="viability_status_online">Instance joignable (API OK)</string>
+    <string name="viability_status_offline">Instance injoignable ou erreur</string>
+    <string name="viability_status_checking">Vérification de l\'instance...</string>
+    <string name="links_cache_fallback_notice">Affichage depuis le cache local</string>
+    <string name="links_duplicate_url_warning">Cette URL est déjà présente dans vos liens.</string>
+    <string name="links_clear_cache_action">Vider le cache local</string>
+    <string name="links_cache_cleared">Cache local vidé.</string>
+
     <!-- À propos -->
     <string name="about_dialog_title">À propos de ShaarliAndroid</string>
     <string name="about_dialog_title_shaarli">À propos — Shaarli</string>
