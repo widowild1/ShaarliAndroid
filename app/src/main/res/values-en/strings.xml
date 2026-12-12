@@ -261,6 +261,7 @@
 
     <!-- ShaarliOverflowMenu -->
     <string name="menu_sync_options">Synchronization</string>
+    <string name="menu_daily">Daily</string>
     <string name="menu_sync_thumbnails">Sync thumbnails</string>
     <string name="menu_force_full_sync">Full cache scan</string>
     <string name="menu_activity_instance">Activity &amp; instance</string>
