@@ -142,7 +142,9 @@ private suspend fun checkAutotagDatePluginEnabled(
             conn.disconnect()
         }
         val root = JSONObject(body)
-        val settings = root.optJSONObject("settings") ?: return@withContext null
+        val settings = root.optJSONObject("settings")
+            ?: root.optJSONObject("data")?.optJSONObject("settings")
+            ?: return@withContext null
         val plugins = settings.optJSONArray("enabled_plugins") ?: return@withContext false
         for (i in 0 until plugins.length()) {
             if (plugins.optString(i).equals("autotag_date", ignoreCase = true)) {
