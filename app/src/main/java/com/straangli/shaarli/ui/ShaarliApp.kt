@@ -344,9 +344,13 @@ fun ShaarliApp(
     LaunchedEffect(cleanBaseUrl, cleanSecret) {
         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
             isCheckingViability = true
-            checkAutotagDatePluginEnabled(cleanBaseUrl, cleanSecret)?.let { enabled ->
-                autotagDateEnabled = enabled
+            val hasNet = offlineSyncManager.checkCurrentConnectivity()
+            val pluginEnabled = checkAutotagDatePluginEnabled(cleanBaseUrl, cleanSecret)
+            if (pluginEnabled != null) {
+                autotagDateEnabled = pluginEnabled
                 isInstanceViable = true
+            } else {
+                isInstanceViable = if (hasNet) true else false
             }
             isCheckingViability = false
         } else {
@@ -438,7 +442,10 @@ fun ShaarliApp(
         if (cleanBaseUrl.isBlank() || cleanSecret.isBlank() || isFullSyncing) return
         fullSyncJob?.cancel()
         fullSyncJob = scope.launch {
-            if (!offlineSyncManager.checkCurrentConnectivity()) return@launch
+            if (!offlineSyncManager.checkCurrentConnectivity()) {
+                isInstanceViable = false
+                return@launch
+            }
             val existingBeforeSync = cache.loadLinks()
             val canDoIncremental = !forceFullScan && incremental && existingBeforeSync.size >= 200
             val existingById = existingBeforeSync.associateBy { it.id }
@@ -494,6 +501,7 @@ fun ShaarliApp(
                                 break
                             }
                             consecutiveFailedPages = 0
+                            isInstanceViable = true
                             expectedTotal = pageData.totalCount
                             val mapped = pageData.items.mapIndexed { idx, editable ->
                                 editable.toDomainLink(
@@ -615,15 +623,18 @@ fun ShaarliApp(
                     }
                 }
                 .onFailure { err ->
-                    isInstanceViable = false
+                    val hasNet = offlineSyncManager.checkCurrentConnectivity()
+                    if (!hasNet) {
+                        isInstanceViable = false
+                    }
                     val errMsg = err.message ?: "Erreur réseau"
-                    if (errMsg.contains("401", ignoreCase = true)) {
+                    if (errMsg.contains("401", ignoreCase = true) && !useCacheEverything) {
                         errorMessage = errMsg
                     }
                     val cachedTags = cache.loadTags()
                     if (cachedTags.isNotEmpty()) {
                         availableTags = cachedTags
-                    } else if (reportErrorIfUnavailable && links.isEmpty() && offlineSyncManager.checkCurrentConnectivity()) {
+                    } else if (reportErrorIfUnavailable && links.isEmpty() && hasNet) {
                         errorMessage = errMsg
                     }
                 }
@@ -687,7 +698,10 @@ fun ShaarliApp(
                     errorMessage = null
                     isInstanceViable = true
                 }.onFailure { err ->
-                    isInstanceViable = false
+                    val hasNet = offlineSyncManager.checkCurrentConnectivity()
+                    if (!hasNet) {
+                        isInstanceViable = false
+                    }
                     val errMsg = err.message ?: "Erreur réseau"
                     val restored = applyLocalCacheFallback(
                         query = query,
@@ -695,7 +709,7 @@ fun ShaarliApp(
                         tags = tags,
                         pageOffset = pageOffset
                     )
-                    if (!useCacheEverything && (errMsg.contains("401", ignoreCase = true) || (!restored && links.isEmpty() && offlineSyncManager.checkCurrentConnectivity()))) {
+                    if (!useCacheEverything && (errMsg.contains("401", ignoreCase = true) || (!restored && links.isEmpty() && hasNet))) {
                         errorMessage = errMsg
                     }
                 }
@@ -718,7 +732,8 @@ fun ShaarliApp(
                         }
                     }
                     .onFailure { err ->
-                        if (cleanBaseUrl.isNotBlank()) {
+                        val hasNet = offlineSyncManager.checkCurrentConnectivity()
+                        if (cleanBaseUrl.isNotBlank() && !hasNet) {
                             isInstanceViable = false
                         }
                         val restored = applyLocalCacheFallback(
@@ -727,7 +742,7 @@ fun ShaarliApp(
                             tags = tags,
                             pageOffset = pageOffset
                         )
-                        if (!useCacheEverything && !restored && links.isEmpty() && offlineSyncManager.checkCurrentConnectivity()) {
+                        if (!useCacheEverything && !restored && links.isEmpty() && hasNet) {
                             errorMessage = err.message ?: "Erreur réseau"
                         }
                     }
@@ -770,7 +785,7 @@ fun ShaarliApp(
 
     LaunchedEffect(cleanBaseUrl, cleanSecret, useCacheEverything) {
         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
-            isInstanceViable = null
+            isInstanceViable = offlineSyncManager.checkCurrentConnectivity()
             offset = 0
             triggerLinksLoad(
                 query = searchQuery,
@@ -933,8 +948,12 @@ fun ShaarliApp(
                 },
                 onRefresh = {
                     scope.launch {
-                        if (offlineSyncManager.checkCurrentConnectivity()) {
+                        val hasNet = offlineSyncManager.checkCurrentConnectivity()
+                        if (hasNet) {
+                            isInstanceViable = true
                             offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                        } else {
+                            isInstanceViable = false
                         }
                         if (useCacheEverything) {
                             triggerFullLinksCacheSync(
@@ -952,8 +971,12 @@ fun ShaarliApp(
                 },
                 onForceFullSync = {
                     scope.launch {
-                        if (offlineSyncManager.checkCurrentConnectivity()) {
+                        val hasNet = offlineSyncManager.checkCurrentConnectivity()
+                        if (hasNet) {
+                            isInstanceViable = true
                             offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                        } else {
+                            isInstanceViable = false
                         }
                         triggerFullLinksCacheSync(
                             notifyOnCompletion = true,
@@ -969,27 +992,22 @@ fun ShaarliApp(
                     scope.launch {
                         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
                             isCheckingViability = true
-                            isInstanceViable = null
+                            val hasNet = offlineSyncManager.checkCurrentConnectivity()
                             val pluginResult = checkAutotagDatePluginEnabled(cleanBaseUrl, cleanSecret)
                             if (pluginResult != null) {
                                 autotagDateEnabled = pluginResult
                                 isInstanceViable = true
-                                if (offlineSyncManager.checkCurrentConnectivity()) {
-                                    offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
-                                }
-                            }
-                            if (useCacheEverything) {
-                                triggerFullLinksCacheSync(
-                                    notifyOnCompletion = true,
-                                    incremental = false,
-                                    forceFullScan = true
-                                )
                             } else {
-                                triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
+                                isInstanceViable = hasNet
                             }
-                            linksJob?.join()
-                            triggerTagsRefresh(delayMs = 0L)
-                            tagsJob?.join()
+                            if (hasNet) {
+                                offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                                triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
+                                linksJob?.join()
+                                delay(1_200L)
+                                triggerTagsRefresh(delayMs = 0L)
+                                tagsJob?.join()
+                            }
                             isCheckingViability = false
                         }
                     }
@@ -1173,9 +1191,13 @@ fun ShaarliApp(
                     errorMessage = null
                     showAddDialog = false
                     if (offlineSyncManager.checkCurrentConnectivity()) {
+                        isInstanceViable = true
+                        offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                        triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                         triggerTagsRefresh(delayMs = 1_200L)
                         snackbarHostState.showSnackbar(linkAddedOnlineMsg)
                     } else {
+                        isInstanceViable = false
                         snackbarHostState.showSnackbar(linkSavedOfflineMsg)
                     }
                     isCreatingLink = false
@@ -1209,9 +1231,13 @@ fun ShaarliApp(
                     errorMessage = null
                     editingLink = null
                     if (offlineSyncManager.checkCurrentConnectivity()) {
+                        isInstanceViable = true
+                        offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                        triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                         triggerTagsRefresh(delayMs = 1_200L)
                         snackbarHostState.showSnackbar(linkUpdatedOnlineMsg)
                     } else {
+                        isInstanceViable = false
                         snackbarHostState.showSnackbar(linkUpdatedOfflineMsg)
                     }
                 }
@@ -1243,8 +1269,11 @@ fun ShaarliApp(
                             errorMessage = null
                             deletingLink = null
                             if (offlineSyncManager.checkCurrentConnectivity()) {
+                                isInstanceViable = true
+                                offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
                                 snackbarHostState.showSnackbar(linkDeletedOnlineMsg)
                             } else {
+                                isInstanceViable = false
                                 snackbarHostState.showSnackbar(linkDeletedOfflineMsg)
                             }
                             isDeleting = false
