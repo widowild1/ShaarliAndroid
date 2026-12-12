@@ -201,9 +201,9 @@ class ShaarliRestApiV1(
     }
 
     suspend fun fetchAllLinks(
-        pageSize: Int = 50,
+        pageSize: Int = 25,
         visibility: LinkVisibility = LinkVisibility.ALL,
-        pageSpacingMs: Long = 450L,
+        pageSpacingMs: Long = 800L,
         onPageLoaded: (fetchedCount: Int, pageNumber: Int, totalCount: Int?) -> Unit = { _, _, _ -> }
     ): Result<List<EditableLink>> {
         val safePageSize = pageSize.coerceIn(1, 500)
