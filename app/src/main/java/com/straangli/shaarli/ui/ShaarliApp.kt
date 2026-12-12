@@ -457,13 +457,14 @@ fun ShaarliApp(
                 currentOffset = 0,
                 expectedTotal = if (canDoIncremental) null else existingBeforeSync.size.takeIf { it > 0 }
             )
+            var authRejected401 = false
             try {
                 val pageSize = 100
                 var currentOffset = 0
                 val collected = mutableListOf<ShaarliLink>()
                 var expectedTotal: Int? = null
                 var consecutiveFailedPages = 0
-                val retryDelays = listOf(1_200L, 2_500L)
+                val retryDelays = listOf(800L)
 
                 while (true) {
                     var pageLoaded = false
@@ -531,25 +532,34 @@ fun ShaarliApp(
                             pageLoaded = true
                             break
                         }
+
+                        val errMsg = res.exceptionOrNull()?.message.orEmpty()
+                        if (errMsg.contains("401", ignoreCase = true) || errMsg.contains("Not authorized", ignoreCase = true)) {
+                            authRejected401 = true
+                            errorMessage = errMsg.ifBlank { "401 Not authorized" }
+                            reachedEnd = true
+                            break
+                        }
+
                         if (attempt < retryDelays.size) {
                             delay(retryDelays[attempt])
                         }
                     }
 
-                    if (reachedEnd) break
+                    if (authRejected401 || reachedEnd) break
                     if (!pageLoaded) {
                         consecutiveFailedPages += 1
-                        if (consecutiveFailedPages >= 6 && collected.isNotEmpty()) break
+                        if (consecutiveFailedPages >= 3) break
                         currentOffset += pageSize
                         if (expectedTotal != null && currentOffset >= expectedTotal) break
-                        if (currentOffset > 20_000) break
+                        if (currentOffset > 10_000) break
                         continue
                     }
 
-                    delay(if (hadRetryOnPage) 600L else 250L)
+                    delay(if (hadRetryOnPage) 400L else 200L)
                 }
 
-                if (collected.isNotEmpty()) {
+                if (!authRejected401 && collected.isNotEmpty()) {
                     val merged = (collected + existingBeforeSync.filterNot { old ->
                         collected.any { it.id == old.id }
                     }).distinctBy { it.id }
