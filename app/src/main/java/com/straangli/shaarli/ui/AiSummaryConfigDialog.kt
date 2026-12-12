@@ -2,16 +2,20 @@ package com.straangli.shaarli.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,13 +23,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.R
+import kotlinx.coroutines.launch
 
 @Composable
 fun AiSummaryConfigDialog(
@@ -33,19 +40,53 @@ fun AiSummaryConfigDialog(
     onSaved: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val initial = remember(context) { LinkAiSummarizer.loadConfig(context) }
 
     var e1Endpoint by remember(initial) { mutableStateOf(initial.primary.endpoint) }
     var e1Model by remember(initial) { mutableStateOf(initial.primary.model) }
     var e1Key by remember(initial) { mutableStateOf(initial.primary.apiKey) }
+    var e1Testing by remember { mutableStateOf(false) }
+    var e1TestResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     var e2Endpoint by remember(initial) { mutableStateOf(initial.secondary.endpoint) }
     var e2Model by remember(initial) { mutableStateOf(initial.secondary.model) }
     var e2Key by remember(initial) { mutableStateOf(initial.secondary.apiKey) }
+    var e2Testing by remember { mutableStateOf(false) }
+    var e2TestResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     var e3Endpoint by remember(initial) { mutableStateOf(initial.tertiary.endpoint) }
     var e3Model by remember(initial) { mutableStateOf(initial.tertiary.model) }
     var e3Key by remember(initial) { mutableStateOf(initial.tertiary.apiKey) }
+    var e3Testing by remember { mutableStateOf(false) }
+    var e3TestResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    fun launchEngineTest(
+        slotName: String,
+        endpoint: String,
+        model: String,
+        apiKey: String,
+        setTesting: (Boolean) -> Unit,
+        setResult: (Pair<Boolean, String>?) -> Unit
+    ) {
+        if (setTesting === Unit) return
+        scope.launch {
+            setTesting(true)
+            setResult(null)
+            val candidate = AiEngineConfig(
+                name = slotName,
+                endpoint = endpoint.trim(),
+                model = model.trim(),
+                apiKey = apiKey.trim()
+            )
+            val outcome = LinkAiSummarizer.testEngine(candidate)
+            outcome.fold(
+                onSuccess = { info -> setResult(true to info) },
+                onFailure = { err -> setResult(false to (err.message ?: "Échec du test")) }
+            )
+            setTesting(false)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -67,31 +108,94 @@ fun AiSummaryConfigDialog(
                 EngineEditorCard(
                     title = "Moteur IA 1 (Principal)",
                     endpoint = e1Endpoint,
-                    onEndpointChange = { e1Endpoint = it },
+                    onEndpointChange = {
+                        e1Endpoint = it
+                        e1TestResult = null
+                    },
                     model = e1Model,
-                    onModelChange = { e1Model = it },
+                    onModelChange = {
+                        e1Model = it
+                        e1TestResult = null
+                    },
                     apiKey = e1Key,
-                    onApiKeyChange = { e1Key = it }
+                    onApiKeyChange = {
+                        e1Key = it
+                        e1TestResult = null
+                    },
+                    isTesting = e1Testing,
+                    testResult = e1TestResult,
+                    onTestClick = {
+                        launchEngineTest(
+                            slotName = "Moteur 1",
+                            endpoint = e1Endpoint,
+                            model = e1Model,
+                            apiKey = e1Key,
+                            setTesting = { e1Testing = it },
+                            setResult = { e1TestResult = it }
+                        )
+                    }
                 )
 
                 EngineEditorCard(
                     title = "Moteur IA 2 (Secours 1)",
                     endpoint = e2Endpoint,
-                    onEndpointChange = { e2Endpoint = it },
+                    onEndpointChange = {
+                        e2Endpoint = it
+                        e2TestResult = null
+                    },
                     model = e2Model,
-                    onModelChange = { e2Model = it },
+                    onModelChange = {
+                        e2Model = it
+                        e2TestResult = null
+                    },
                     apiKey = e2Key,
-                    onApiKeyChange = { e2Key = it }
+                    onApiKeyChange = {
+                        e2Key = it
+                        e2TestResult = null
+                    },
+                    isTesting = e2Testing,
+                    testResult = e2TestResult,
+                    onTestClick = {
+                        launchEngineTest(
+                            slotName = "Moteur 2",
+                            endpoint = e2Endpoint,
+                            model = e2Model,
+                            apiKey = e2Key,
+                            setTesting = { e2Testing = it },
+                            setResult = { e2TestResult = it }
+                        )
+                    }
                 )
 
                 EngineEditorCard(
                     title = "Moteur IA 3 (Secours 2)",
                     endpoint = e3Endpoint,
-                    onEndpointChange = { e3Endpoint = it },
+                    onEndpointChange = {
+                        e3Endpoint = it
+                        e3TestResult = null
+                    },
                     model = e3Model,
-                    onModelChange = { e3Model = it },
+                    onModelChange = {
+                        e3Model = it
+                        e3TestResult = null
+                    },
                     apiKey = e3Key,
-                    onApiKeyChange = { e3Key = it }
+                    onApiKeyChange = {
+                        e3Key = it
+                        e3TestResult = null
+                    },
+                    isTesting = e3Testing,
+                    testResult = e3TestResult,
+                    onTestClick = {
+                        launchEngineTest(
+                            slotName = "Moteur 3",
+                            endpoint = e3Endpoint,
+                            model = e3Model,
+                            apiKey = e3Key,
+                            setTesting = { e3Testing = it },
+                            setResult = { e3TestResult = it }
+                        )
+                    }
                 )
             }
         },
@@ -129,7 +233,10 @@ private fun EngineEditorCard(
     model: String,
     onModelChange: (String) -> Unit,
     apiKey: String,
-    onApiKeyChange: (String) -> Unit
+    onApiKeyChange: (String) -> Unit,
+    isTesting: Boolean,
+    testResult: Pair<Boolean, String>?,
+    onTestClick: () -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -139,11 +246,30 @@ private fun EngineEditorCard(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(10.dp)
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
-            )
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedButton(
+                    onClick = onTestClick,
+                    enabled = !isTesting && endpoint.isNotBlank() && model.isNotBlank()
+                ) {
+                    if (isTesting) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Text("Tester")
+                    }
+                }
+            }
             OutlinedTextField(
                 value = endpoint,
                 onValueChange = onEndpointChange,
@@ -167,6 +293,13 @@ private fun EngineEditorCard(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            testResult?.let { (ok, message) ->
+                Text(
+                    text = if (ok) "OK : $message" else "Erreur : $message",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+            }
         }
     }
 }
