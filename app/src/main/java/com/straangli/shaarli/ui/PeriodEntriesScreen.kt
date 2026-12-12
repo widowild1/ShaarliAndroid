@@ -239,12 +239,32 @@ fun PeriodEntriesScreen(
 
     BackHandler(onBack = onBack)
 
-    val filteredLinks = remember(links, selectedPeriod, autoDateTagPattern) {
+    val dailyLinks = remember(links, autoDateTagPattern) {
         filterLinksByPeriod(
             links = links,
-            period = selectedPeriod,
+            period = EntryPeriod.DAILY,
             autoDateTagPattern = autoDateTagPattern
         )
+    }
+    val weeklyLinks = remember(links, autoDateTagPattern) {
+        filterLinksByPeriod(
+            links = links,
+            period = EntryPeriod.WEEKLY,
+            autoDateTagPattern = autoDateTagPattern
+        )
+    }
+    val monthlyLinks = remember(links, autoDateTagPattern) {
+        filterLinksByPeriod(
+            links = links,
+            period = EntryPeriod.MONTHLY,
+            autoDateTagPattern = autoDateTagPattern
+        )
+    }
+
+    val filteredLinks = when (selectedPeriod) {
+        EntryPeriod.DAILY -> dailyLinks
+        EntryPeriod.WEEKLY -> weeklyLinks
+        EntryPeriod.MONTHLY -> monthlyLinks
     }
 
     val urlCopiedMsg = stringResource(R.string.links_url_copied)
@@ -252,9 +272,9 @@ fun PeriodEntriesScreen(
     val publicLabel = stringResource(R.string.links_visibility_public)
 
     val screenTitle = when (selectedPeriod) {
-        EntryPeriod.DAILY -> "Quotidien (${filteredLinks.size})"
-        EntryPeriod.WEEKLY -> "Hebdomadaire (${filteredLinks.size})"
-        EntryPeriod.MONTHLY -> "Mensuel (${filteredLinks.size})"
+        EntryPeriod.DAILY -> "Quotidien (${dailyLinks.size})"
+        EntryPeriod.WEEKLY -> "Hebdomadaire (${weeklyLinks.size})"
+        EntryPeriod.MONTHLY -> "Mensuel (${monthlyLinks.size})"
     }
 
     Scaffold(
@@ -319,17 +339,17 @@ fun PeriodEntriesScreen(
                 FilterChip(
                     selected = selectedPeriod == EntryPeriod.DAILY,
                     onClick = { selectedPeriod = EntryPeriod.DAILY },
-                    label = { Text("Jour") }
+                    label = { Text("Jour (${dailyLinks.size})") }
                 )
                 FilterChip(
                     selected = selectedPeriod == EntryPeriod.WEEKLY,
                     onClick = { selectedPeriod = EntryPeriod.WEEKLY },
-                    label = { Text("Semaine") }
+                    label = { Text("Semaine (${weeklyLinks.size})") }
                 )
                 FilterChip(
                     selected = selectedPeriod == EntryPeriod.MONTHLY,
                     onClick = { selectedPeriod = EntryPeriod.MONTHLY },
-                    label = { Text("Mois") }
+                    label = { Text("Mois (${monthlyLinks.size})") }
                 )
             }
 
