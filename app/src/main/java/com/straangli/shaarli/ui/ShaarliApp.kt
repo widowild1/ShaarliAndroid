@@ -58,20 +58,37 @@ private fun ShaarliLink.toEditableLink(instanceUrl: String = ""): EditableLink =
     description = description,
     tags = tags,
     isPrivate = isPrivate,
-    instanceUrl = instanceUrl
+    instanceUrl = instanceUrl,
+    created = created,
+    updated = updated
 )
 
-private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = original.copy(
-    url = url,
-    title = title,
-    description = description,
-    tags = tags,
-    isPrivate = isPrivate
-)
+private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink {
+    val resolvedCreated = created.trim()
+        .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
+        ?: updated.trim().takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
+        ?: original.created
+    val resolvedUpdated = updated.trim()
+        .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
+        ?: original.updated
+    return original.copy(
+        url = url,
+        title = title,
+        description = description,
+        tags = tags,
+        isPrivate = isPrivate,
+        created = resolvedCreated,
+        updated = resolvedUpdated
+    )
+}
 
 private fun EditableLink.toDomainLink(
     originalId: Int = id.toInt(),
-    createdLabel: String = ""
+    createdLabel: String = created.trim()
+        .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
+        ?: updated.trim().takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }.orEmpty(),
+    updatedLabel: String = updated.trim()
+        .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }.orEmpty()
 ): ShaarliLink = ShaarliLink(
     id = originalId,
     url = url,
@@ -79,7 +96,8 @@ private fun EditableLink.toDomainLink(
     description = description,
     tags = tags,
     isPrivate = isPrivate,
-    created = createdLabel
+    created = createdLabel,
+    updated = updatedLabel
 )
 
 private fun normalizeComparableUrl(rawUrl: String): String =
@@ -263,7 +281,8 @@ fun ShaarliApp(
                     restApi.createLink(link.toEditableLink(instanceUrl = cleanBaseUrl)).map { created ->
                         created.toDomainLink(
                             originalId = created.id.toInt().takeIf { it != 0 } ?: link.id,
-                            createdLabel = link.created
+                            createdLabel = created.created.ifBlank { created.updated }.ifBlank { link.created },
+                            updatedLabel = created.updated.ifBlank { link.updated }
                         )
                     }
                 }
@@ -297,7 +316,9 @@ fun ShaarliApp(
                     ).map { page ->
                         page.items.mapIndexed { idx, editable ->
                             editable.toDomainLink(
-                                originalId = editable.id.toInt().takeIf { it != 0 } ?: (idx + 1)
+                                originalId = editable.id.toInt().takeIf { it != 0 } ?: (idx + 1),
+                                createdLabel = editable.created.ifBlank { editable.updated },
+                                updatedLabel = editable.updated
                             )
                         }
                     }
@@ -518,7 +539,9 @@ fun ShaarliApp(
                             expectedTotal = pageData.totalCount
                             val mapped = pageData.items.mapIndexed { idx, editable ->
                                 editable.toDomainLink(
-                                    originalId = editable.id.toInt().takeIf { it != 0 } ?: (currentOffset + idx + 1)
+                                    originalId = editable.id.toInt().takeIf { it != 0 } ?: (currentOffset + idx + 1),
+                                    createdLabel = editable.created.ifBlank { editable.updated },
+                                    updatedLabel = editable.updated
                                 )
                             }
                             val hasNewOrChanged = mapped.any { candidate ->
@@ -701,7 +724,9 @@ fun ShaarliApp(
                 ).onSuccess { page ->
                     val mapped = page.items.mapIndexed { idx, editable ->
                         editable.toDomainLink(
-                            originalId = editable.id.toInt().takeIf { it != 0 } ?: (pageOffset + idx + 1)
+                            originalId = editable.id.toInt().takeIf { it != 0 } ?: (pageOffset + idx + 1),
+                            createdLabel = editable.created.ifBlank { editable.updated },
+                            updatedLabel = editable.updated
                         )
                     }
                     if (pageOffset == 0 && query.isBlank() && tags.isEmpty() && visibility == LinkVisibility.ALL && mapped.isNotEmpty()) {
