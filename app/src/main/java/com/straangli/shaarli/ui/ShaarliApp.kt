@@ -880,9 +880,31 @@ fun ShaarliApp(
             )
         }
         "daily" -> {
-            DailyScreen(
-                baseUrl = cleanBaseUrl,
-                onBack = { currentScreen = "links" }
+            val allPeriodSourceLinks = remember(links, syncedOfflineLinks, currentScreen) {
+                val diskLinks = cache.loadLinks()
+                (syncedOfflineLinks + diskLinks + links).distinctBy { item ->
+                    if (item.id != 0) "id:${item.id}" else "url:${item.url.trim()}|created:${item.created}"
+                }
+            }
+            PeriodEntriesScreen(
+                links = allPeriodSourceLinks,
+                initialPeriod = EntryPeriod.DAILY,
+                autoDateTagPattern = config.autoDateTagPattern,
+                onBack = { currentScreen = "links" },
+                onShareLink = { link ->
+                    val shareText = if (link.title.isNotBlank()) "${link.title} - ${link.url}" else link.url
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        if (link.title.isNotBlank()) {
+                            putExtra(Intent.EXTRA_SUBJECT, link.title)
+                        }
+                        putExtra(Intent.EXTRA_TEXT, shareText)
+                    }
+                    val chooser = Intent.createChooser(sendIntent, shareChooserTitle).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(chooser)
+                }
             )
         }
         else -> {
