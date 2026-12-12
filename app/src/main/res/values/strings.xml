@@ -120,6 +120,17 @@
     <string name="links_prepend_summary">En tête</string>
     <string name="links_copy_url">Copier URL</string>
 
+    <!-- Entrées par période (Jour / Semaine / Mois) -->
+    <string name="period_screen_daily_title">Quotidien (%1$d)</string>
+    <string name="period_screen_weekly_title">Hebdomadaire (%1$d)</string>
+    <string name="period_screen_monthly_title">Mensuel (%1$d)</string>
+    <string name="period_filter_daily">Jour (%1$d)</string>
+    <string name="period_filter_weekly">Semaine (%1$d)</string>
+    <string name="period_filter_monthly">Mois (%1$d)</string>
+    <string name="period_url_empty">URL du lien vide.</string>
+    <string name="period_url_unsupported_scheme">Schéma d\'URL non pris en charge.</string>
+    <string name="period_no_browser_available">Aucun navigateur disponible pour ouvrir ce lien.</string>
+
     <!-- Viabilité & cache local -->
     <string name="viability_badge_online">En ligne</string>
     <string name="viability_badge_offline">Hors ligne</string>
