@@ -201,7 +201,7 @@ class ShaarliRestApiV1(
     }
 
     suspend fun fetchAllLinks(
-        pageSize: Int = 100,
+        pageSize: Int = 50,
         visibility: LinkVisibility = LinkVisibility.ALL,
         pageSpacingMs: Long = 450L,
         onPageLoaded: (fetchedCount: Int, pageNumber: Int, totalCount: Int?) -> Unit = { _, _, _ -> }
@@ -240,6 +240,10 @@ class ShaarliRestApiV1(
             }
 
             if (pageResult.isFailure) {
+                if (all.isNotEmpty()) {
+                    ShaarliDiagLog.diag("PAGE_FETCH_PARTIAL offset=$currentOffset collected=${all.size}")
+                    return Result.success(all)
+                }
                 return Result.failure(pageResult.exceptionOrNull() ?: IllegalStateException("Erreur de pagination"))
             }
 
