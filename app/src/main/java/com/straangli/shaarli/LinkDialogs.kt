@@ -266,18 +266,18 @@ private fun suggestTagsForLink(
     return (matched + fallback).take(maxSuggestions)
 }
 
-private fun buildEditTagSuggestions(
+private fun buildTagSuggestionsWithDate(
     availableTags: List<ShaarliTagItem>,
     selectedTags: List<String>,
     url: String,
     title: String,
     description: String,
     tagInput: String,
-    autoDateTagEnabled: Boolean,
+    includeDateSuggestion: Boolean,
     autoDateTagPattern: String,
     maxSuggestions: Int = 8
 ): List<ShaarliTagItem> {
-    val dateTag = if (autoDateTagEnabled) {
+    val dateTag = if (autoDateTagPattern.isNotBlank()) {
         formatConfiguredDateTag(autoDateTagPattern)
     } else {
         currentDateTagYyyyMmDd()
@@ -287,6 +287,7 @@ private fun buildEditTagSuggestions(
     val typedQuery = normalizeForTagMatch(tagInput.trim().removePrefix("#"))
 
     val dateCandidate = if (
+        includeDateSuggestion &&
         normDateTag.isNotEmpty() &&
         normDateTag !in selectedSet &&
         (typedQuery.isEmpty() || normDateTag.startsWith(typedQuery) || normDateTag.contains(typedQuery))
@@ -656,40 +657,49 @@ fun AddLinkDialog(
                     }
                 }
 
-                if (availableTags.isNotEmpty()) {
-                    val suggestions = remember(availableTags, tags, url, title, description, tagInput) {
-                        suggestTagsForLink(
-                            availableTags = availableTags,
-                            selectedTags = tags,
-                            url = url,
-                            title = title,
-                            description = description,
-                            tagInput = tagInput,
-                            maxSuggestions = 8
-                        )
-                    }
-                    if (suggestions.isNotEmpty()) {
-                        Text(
-                            text = stringResource(R.string.dialog_existing_tags_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            suggestions.forEach { item ->
-                                InputChip(
-                                    selected = false,
-                                    onClick = {
-                                        if (tags.none { it.equals(item.name, ignoreCase = true) }) {
-                                            tags = tags + item.name
-                                        }
-                                        tagInput = ""
-                                    },
-                                    label = { Text("#${item.name}") }
-                                )
-                            }
+                val suggestions = remember(
+                    availableTags,
+                    tags,
+                    url,
+                    title,
+                    description,
+                    tagInput,
+                    autoDateTagEnabled,
+                    autoDateTagPattern
+                ) {
+                    buildTagSuggestionsWithDate(
+                        availableTags = availableTags,
+                        selectedTags = tags,
+                        url = url,
+                        title = title,
+                        description = description,
+                        tagInput = tagInput,
+                        includeDateSuggestion = !autoDateTagEnabled,
+                        autoDateTagPattern = autoDateTagPattern,
+                        maxSuggestions = 8
+                    )
+                }
+                if (suggestions.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.dialog_existing_tags_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        suggestions.forEach { item ->
+                            InputChip(
+                                selected = false,
+                                onClick = {
+                                    if (tags.none { it.equals(item.name, ignoreCase = true) }) {
+                                        tags = tags + item.name
+                                    }
+                                    tagInput = ""
+                                },
+                                label = { Text("#${item.name}") }
+                            )
                         }
                     }
                 }
@@ -994,14 +1004,14 @@ fun EditLinkDialog(
                     autoDateTagEnabled,
                     autoDateTagPattern
                 ) {
-                    buildEditTagSuggestions(
+                    buildTagSuggestionsWithDate(
                         availableTags = availableTags,
                         selectedTags = tags,
                         url = url,
                         title = title,
                         description = description,
                         tagInput = tagInput,
-                        autoDateTagEnabled = autoDateTagEnabled,
+                        includeDateSuggestion = true,
                         autoDateTagPattern = autoDateTagPattern,
                         maxSuggestions = 8
                     )
