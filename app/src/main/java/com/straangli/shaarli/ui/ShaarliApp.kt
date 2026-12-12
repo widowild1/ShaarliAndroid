@@ -1129,6 +1129,10 @@ fun ShaarliApp(
                     apiSecret = updated.apiSecret.trim(),
                     defaultPrivateLinks = updated.defaultPrivateLinks,
                     cacheAllMode = updated.cacheAllMode,
+                    autoDateTagEnabled = updated.autoDateTagEnabled,
+                    autoDateTagPattern = updated.autoDateTagPattern.trim()
+                        .removePrefix("#")
+                        .ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN },
                     appLanguage = updated.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
                 )
                 configRepository.saveConfig(normalized)
@@ -1166,6 +1170,8 @@ fun ShaarliApp(
             initialUrl = draftUrl,
             initialTitle = draftTitle,
             defaultPrivate = config.defaultPrivateLinks,
+            autoDateTagEnabled = config.autoDateTagEnabled,
+            autoDateTagPattern = config.autoDateTagPattern,
             availableTags = availableTags,
             pluginAlreadyHandlesDate = pluginAlreadyHandlesDate,
             isSubmitting = isCreatingLink,
@@ -1226,6 +1232,8 @@ fun ShaarliApp(
             link = targetLink,
             updater = linkUpdater,
             instanceUrl = cleanBaseUrl,
+            autoDateTagEnabled = config.autoDateTagEnabled,
+            autoDateTagPattern = config.autoDateTagPattern,
             availableTags = availableTags,
             pluginAlreadyHandlesDate = pluginAlreadyHandlesDate,
             onDismiss = { editingLink = null },
