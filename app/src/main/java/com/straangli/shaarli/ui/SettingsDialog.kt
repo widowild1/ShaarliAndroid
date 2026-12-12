@@ -8,7 +8,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -36,6 +37,16 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.R
 import com.straangli.shaarli.data.ShaarliConfig
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun previewDateTag(pattern: String): String {
+    val cleanPattern = pattern.trim().removePrefix("#").ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
+    return runCatching {
+        SimpleDateFormat(cleanPattern, Locale.US).format(Date())
+    }.getOrDefault("Format invalide")
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -48,6 +59,8 @@ fun SettingsDialog(
     var apiSecret by remember(currentConfig) { mutableStateOf(currentConfig.apiSecret) }
     var defaultPrivateLinks by remember(currentConfig) { mutableStateOf(currentConfig.defaultPrivateLinks) }
     var cacheAllMode by remember(currentConfig) { mutableStateOf(currentConfig.cacheAllMode) }
+    var autoDateTagEnabled by remember(currentConfig) { mutableStateOf(currentConfig.autoDateTagEnabled) }
+    var autoDateTagPattern by remember(currentConfig) { mutableStateOf(currentConfig.autoDateTagPattern) }
     var appLanguage by remember(currentConfig) { mutableStateOf(currentConfig.appLanguage) }
     var showSecret by remember { mutableStateOf(false) }
 
@@ -63,7 +76,9 @@ fun SettingsDialog(
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
             ) {
                 OutlinedTextField(
                     value = baseUrl,
@@ -101,7 +116,9 @@ fun SettingsDialog(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { defaultPrivateLinks = !defaultPrivateLinks }
                 ) {
                     Checkbox(
                         checked = defaultPrivateLinks,
@@ -111,6 +128,43 @@ fun SettingsDialog(
                         text = stringResource(R.string.settings_default_private_links),
                         style = MaterialTheme.typography.bodyMedium
                     )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { autoDateTagEnabled = !autoDateTagEnabled }
+                    ) {
+                        Checkbox(
+                            checked = autoDateTagEnabled,
+                            onCheckedChange = { autoDateTagEnabled = it }
+                        )
+                        Text(
+                            text = "Ajouter automatiquement un tag de date (AAAAMMJJ)",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+
+                    if (autoDateTagEnabled) {
+                        OutlinedTextField(
+                            value = autoDateTagPattern,
+                            onValueChange = { autoDateTagPattern = it },
+                            label = { Text("Format du tag date (défaut : yyyyMMdd)") },
+                            placeholder = { Text(ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp)
+                        )
+                        Text(
+                            text = "Aperçu du jour : ${previewDateTag(autoDateTagPattern)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp)
+                        )
+                    }
                 }
 
                 Row(
@@ -173,7 +227,11 @@ fun SettingsDialog(
                             apiSecret = apiSecret.trim(),
                             defaultPrivateLinks = defaultPrivateLinks,
                             appLanguage = appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE },
-                            cacheAllMode = cacheAllMode
+                            cacheAllMode = cacheAllMode,
+                            autoDateTagEnabled = autoDateTagEnabled,
+                            autoDateTagPattern = autoDateTagPattern.trim()
+                                .removePrefix("#")
+                                .ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
                         )
                     )
                 }
