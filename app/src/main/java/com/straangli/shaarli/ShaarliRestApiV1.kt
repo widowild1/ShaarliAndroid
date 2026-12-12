@@ -63,6 +63,21 @@ class ShaarliRestApiV1(
     private val cleanSecret: String
         get() = apiSecret.trim()
 
+    private fun JSONObject.optCleanString(key: String, fallback: String = ""): String {
+        val cleanFallback = fallback.trim().takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+        if (!has(key) || isNull(key)) return cleanFallback
+        val raw = opt(key) ?: return cleanFallback
+        val str = when (raw) {
+            is Number -> raw.toString()
+            else -> raw.toString().trim()
+        }
+        return if (str.isEmpty() || str.equals("null", ignoreCase = true)) {
+            cleanFallback
+        } else {
+            str
+        }
+    }
+
     private fun requireConfig(): String {
         require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
         require(cleanSecret.isNotEmpty()) { "Clé secrète API manquante" }
@@ -496,7 +511,7 @@ class ShaarliRestApiV1(
         if (tagsArray != null) {
             for (i in 0 until tagsArray.length()) {
                 val tag = tagsArray.optString(i).trim().removePrefix("#")
-                if (tag.isNotEmpty()) {
+                if (tag.isNotEmpty() && !tag.equals("null", ignoreCase = true)) {
                     parsedTags.add(tag)
                 }
             }
@@ -505,12 +520,12 @@ class ShaarliRestApiV1(
         }
 
         val idVal = obj.optLong("id", fallback?.id ?: fallbackId)
-        val urlVal = obj.optString("url", fallback?.url.orEmpty()).trim()
-        val titleVal = obj.optString("title", fallback?.title.orEmpty())
-        val descVal = obj.optString("description", fallback?.description.orEmpty())
-        val shorturlVal = obj.optString("shorturl", fallback?.shorturl.orEmpty()).trim()
-        val createdVal = obj.optString("created", fallback?.created.orEmpty()).trim()
-        val updatedVal = obj.optString("updated", fallback?.updated.orEmpty()).trim()
+        val urlVal = obj.optCleanString("url", fallback?.url.orEmpty())
+        val titleVal = obj.optCleanString("title", fallback?.title.orEmpty())
+        val descVal = obj.optCleanString("description", fallback?.description.orEmpty())
+        val shorturlVal = obj.optCleanString("shorturl", fallback?.shorturl.orEmpty())
+        val createdVal = obj.optCleanString("created", fallback?.created.orEmpty())
+        val updatedVal = obj.optCleanString("updated", fallback?.updated.orEmpty())
         val privateVal = if (obj.has("private")) {
             obj.optBoolean("private", fallback?.isPrivate ?: false)
         } else {
@@ -536,14 +551,14 @@ class ShaarliRestApiV1(
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i)
             if (obj != null) {
-                val name = obj.optString("name").trim().removePrefix("#")
+                val name = obj.optCleanString("name").removePrefix("#")
                 if (name.isNotEmpty()) {
                     val count = obj.optInt("count", obj.optInt("nb_links", 0))
                     result.add(ShaarliTagItem(name = name, count = count))
                 }
             } else {
                 val str = array.optString(i).trim().removePrefix("#")
-                if (str.isNotEmpty()) {
+                if (str.isNotEmpty() && !str.equals("null", ignoreCase = true)) {
                     result.add(ShaarliTagItem(name = str, count = 0))
                 }
             }
@@ -586,7 +601,7 @@ class ShaarliRestApiV1(
         return when (val token = JSONTokener(trimmed).nextValue()) {
             is JSONObject -> {
                 val obj = token.optJSONObject("data") ?: token
-                val name = obj.optString("name", fallbackName).trim().removePrefix("#").ifBlank { fallbackName }
+                val name = obj.optCleanString("name", fallbackName).removePrefix("#").ifBlank { fallbackName }
                 val count = obj.optInt("count", obj.optInt("nb_links", 0))
                 ShaarliTagItem(name = name, count = count)
             }
@@ -600,17 +615,17 @@ class ShaarliRestApiV1(
         val settingsObj = dataObj.optJSONObject("settings") ?: root.optJSONObject("settings")
 
         val version = listOfNotNull(
-            root.optString("version").takeIf { it.isNotBlank() },
-            root.optString("shaarli_version").takeIf { it.isNotBlank() },
-            dataObj.optString("version").takeIf { it.isNotBlank() },
-            dataObj.optString("shaarli_version").takeIf { it.isNotBlank() },
-            settingsObj?.optString("version")?.takeIf { it.isNotBlank() },
-            settingsObj?.optString("shaarli_version")?.takeIf { it.isNotBlank() }
-        ).firstOrNull()?.trim().orEmpty().ifBlank { "inconnue" }
+            root.optCleanString("version").takeIf { it.isNotBlank() },
+            root.optCleanString("shaarli_version").takeIf { it.isNotBlank() },
+            dataObj.optCleanString("version").takeIf { it.isNotBlank() },
+            dataObj.optCleanString("shaarli_version").takeIf { it.isNotBlank() },
+            settingsObj?.optCleanString("version")?.takeIf { it.isNotBlank() },
+            settingsObj?.optCleanString("shaarli_version")?.takeIf { it.isNotBlank() }
+        ).firstOrNull()?.ifBlank { "inconnue" } ?: "inconnue"
 
-        val title = settingsObj?.optString("title")?.takeIf { it.isNotBlank() }
-            ?: dataObj.optString("title").takeIf { it.isNotBlank() }
-            ?: root.optString("title").orEmpty()
+        val title = settingsObj?.optCleanString("title")?.takeIf { it.isNotBlank() }
+            ?: dataObj.optCleanString("title").takeIf { it.isNotBlank() }
+            ?: root.optCleanString("title")
 
         val globalCounter = when {
             dataObj.has("global_counter") && !dataObj.isNull("global_counter") -> dataObj.optInt("global_counter")
@@ -624,10 +639,10 @@ class ShaarliRestApiV1(
             else -> null
         }
 
-        val timezone = settingsObj?.optString("timezone")?.takeIf { it.isNotBlank() }
-            ?: dataObj.optString("timezone").takeIf { it.isNotBlank() }
+        val timezone = settingsObj?.optCleanString("timezone")?.takeIf { it.isNotBlank() }
+            ?: dataObj.optCleanString("timezone").takeIf { it.isNotBlank() }
 
-        val headerLink = settingsObj?.optString("header_link").orEmpty()
+        val headerLink = settingsObj?.optCleanString("header_link").orEmpty()
         val defaultPrivate = settingsObj?.optBoolean("default_private_links", false) ?: false
 
         val plugins = mutableListOf<String>()
@@ -635,20 +650,20 @@ class ShaarliRestApiV1(
         if (pluginsArray != null) {
             for (i in 0 until pluginsArray.length()) {
                 val p = pluginsArray.optString(i).trim()
-                if (p.isNotEmpty()) plugins.add(p)
+                if (p.isNotEmpty() && !p.equals("null", ignoreCase = true)) plugins.add(p)
             }
         }
 
         return ShaarliInstanceInfo(
             version = version,
-            title = title.trim(),
+            title = title,
             globalCounter = globalCounter,
             privateCounter = privateCounter,
-            timezone = timezone?.trim(),
+            timezone = timezone,
             settings = ShaarliInstanceSettings(
-                title = title.trim(),
-                headerLink = headerLink.trim(),
-                timezone = timezone?.trim(),
+                title = title,
+                headerLink = headerLink,
+                timezone = timezone,
                 defaultPrivateLinks = defaultPrivate,
                 enabledPlugins = plugins
             )
@@ -659,9 +674,13 @@ class ShaarliRestApiV1(
         val items = mutableListOf<ShaarliActionItem>()
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
-            val type = obj.optString("type", obj.optString("action", "")).trim()
-            val target = obj.optString("target", obj.optString("url", obj.optString("title", ""))).trim()
-            val datetime = obj.optString("datetime", obj.optString("date", obj.optString("created", ""))).trim()
+            val type = obj.optCleanString("type").ifBlank { obj.optCleanString("action") }
+            val target = obj.optCleanString("target")
+                .ifBlank { obj.optCleanString("url") }
+                .ifBlank { obj.optCleanString("title") }
+            val datetime = obj.optCleanString("datetime")
+                .ifBlank { obj.optCleanString("date") }
+                .ifBlank { obj.optCleanString("created") }
             items.add(
                 ShaarliActionItem(
                     type = type,
