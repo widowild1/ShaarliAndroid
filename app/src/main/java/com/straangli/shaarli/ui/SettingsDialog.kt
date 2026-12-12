@@ -142,7 +142,7 @@ fun SettingsDialog(
                             onCheckedChange = { autoDateTagEnabled = it }
                         )
                         Text(
-                            text = "Ajouter automatiquement un tag de date (AAAAMMJJ)",
+                            text = stringResource(R.string.settings_auto_date_tag),
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -151,7 +151,7 @@ fun SettingsDialog(
                         OutlinedTextField(
                             value = autoDateTagPattern,
                             onValueChange = { autoDateTagPattern = it },
-                            label = { Text("Format du tag date (défaut : yyyyMMdd)") },
+                            label = { Text(stringResource(R.string.settings_auto_date_tag_pattern_label)) },
                             placeholder = { Text(ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN) },
                             singleLine = true,
                             modifier = Modifier
@@ -159,7 +159,10 @@ fun SettingsDialog(
                                 .padding(start = 16.dp)
                         )
                         Text(
-                            text = "Aperçu du jour : ${previewDateTag(autoDateTagPattern)}",
+                            text = stringResource(
+                                R.string.settings_auto_date_tag_preview,
+                                previewDateTag(autoDateTagPattern)
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 16.dp)
