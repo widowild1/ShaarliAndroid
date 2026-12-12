@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -21,6 +22,21 @@ import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.AppBrandLogo
 import com.straangli.shaarli.R
 import com.straangli.shaarli.data.ShaarliConfig
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun resolveConfiguredDateTag(pattern: String): String {
+    val cleanPattern = pattern.trim().removePrefix("#").ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
+    val formatted = runCatching {
+        SimpleDateFormat(cleanPattern, Locale.US).format(Date()).trim().removePrefix("#")
+    }.getOrElse {
+        SimpleDateFormat(ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN, Locale.US).format(Date())
+    }
+    return formatted.ifEmpty {
+        SimpleDateFormat(ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN, Locale.US).format(Date())
+    }
+}
 
 @Composable
 fun CreateLinkScreen(
@@ -30,6 +46,23 @@ fun CreateLinkScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val availableTags = rememberShaarliTags(config)
+
+    LaunchedEffect(config.autoDateTagEnabled, config.autoDateTagPattern) {
+        if (!config.autoDateTagEnabled) return@LaunchedEffect
+        val dateTag = resolveConfiguredDateTag(config.autoDateTagPattern)
+        val existingTokens = state.tagsText
+            .split(',', ';', ' ')
+            .map { it.trim().removePrefix("#") }
+            .filter { it.isNotEmpty() }
+        if (existingTokens.none { it.equals(dateTag, ignoreCase = true) }) {
+            val updatedText = if (state.tagsText.isBlank()) {
+                dateTag
+            } else {
+                "${state.tagsText.trimEnd()} $dateTag"
+            }
+            viewModel.onTagsChange(updatedText)
+        }
+    }
 
     Column(
         modifier = Modifier
