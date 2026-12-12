@@ -443,7 +443,9 @@ fun ShaarliApp(
     fun triggerFullLinksCacheSync(
         notifyOnCompletion: Boolean = true,
         incremental: Boolean = true,
-        forceFullScan: Boolean = false
+        forceFullScan: Boolean = false,
+        pageSize: Int = 50,
+        pageSpacingMs: Long = 450L
     ) {
         if (cleanBaseUrl.isBlank() || cleanSecret.isBlank() || isFullSyncing) return
         fullSyncJob?.cancel()
@@ -465,7 +467,8 @@ fun ShaarliApp(
             )
             var authRejected401 = false
             try {
-                val pageSize = 100
+                val safePageSize = pageSize.coerceIn(1, 100)
+                val safeSpacingMs = pageSpacingMs.coerceAtLeast(0L)
                 var currentOffset = 0
                 val collected = mutableListOf<ShaarliLink>()
                 var expectedTotal: Int? = null
@@ -497,7 +500,7 @@ fun ShaarliApp(
                         }
                         val res = restApi.fetchLinks(
                             offset = currentOffset,
-                            limit = pageSize,
+                            limit = safePageSize,
                             searchTerm = "",
                             searchTags = emptyList(),
                             visibility = LinkVisibility.ALL
@@ -534,7 +537,7 @@ fun ShaarliApp(
                             if (
                                 (canDoIncremental && !hasNewOrChanged) ||
                                 (total != null && currentOffset >= total) ||
-                                pageData.items.size < pageSize
+                                pageData.items.size < safePageSize
                             ) {
                                 reachedEnd = true
                             }
@@ -561,13 +564,16 @@ fun ShaarliApp(
                     if (!pageLoaded) {
                         consecutiveFailedPages += 1
                         if (consecutiveFailedPages >= 3) break
-                        currentOffset += pageSize
+                        currentOffset += safePageSize
                         if (expectedTotal != null && currentOffset >= expectedTotal) break
                         if (currentOffset > 10_000) break
                         continue
                     }
 
-                    delay(if (hadRetryOnPage) 400L else 200L)
+                    val nextStepDelay = maxOf(safeSpacingMs, if (hadRetryOnPage) 400L else 200L)
+                    if (nextStepDelay > 0L) {
+                        delay(nextStepDelay)
+                    }
                 }
 
                 if (collected.isNotEmpty()) {
@@ -819,7 +825,13 @@ fun ShaarliApp(
             delay(1_500L)
             triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = !useCacheEverything)
             if (useCacheEverything && cache.loadLinks().size < 200) {
-                triggerFullLinksCacheSync(notifyOnCompletion = false, incremental = false, forceFullScan = true)
+                triggerFullLinksCacheSync(
+                    notifyOnCompletion = false,
+                    incremental = false,
+                    forceFullScan = true,
+                    pageSize = 50,
+                    pageSpacingMs = 450L
+                )
             }
         } else {
             availableTags = if (useCacheEverything) cache.loadTags() else emptyList()
@@ -906,7 +918,9 @@ fun ShaarliApp(
                     triggerFullLinksCacheSync(
                         notifyOnCompletion = false,
                         incremental = false,
-                        forceFullScan = true
+                        forceFullScan = true,
+                        pageSize = 50,
+                        pageSpacingMs = 450L
                     )
                 },
                 onBack = { currentScreen = "links" },
@@ -1021,7 +1035,9 @@ fun ShaarliApp(
                             triggerFullLinksCacheSync(
                                 notifyOnCompletion = true,
                                 incremental = true,
-                                forceFullScan = false
+                                forceFullScan = false,
+                                pageSize = 50,
+                                pageSpacingMs = 450L
                             )
                         } else {
                             triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
@@ -1043,7 +1059,9 @@ fun ShaarliApp(
                         triggerFullLinksCacheSync(
                             notifyOnCompletion = true,
                             incremental = false,
-                            forceFullScan = true
+                            forceFullScan = true,
+                            pageSize = 50,
+                            pageSpacingMs = 450L
                         )
                         fullSyncJob?.join()
                         delay(1_200L)
@@ -1203,7 +1221,9 @@ fun ShaarliApp(
                             triggerFullLinksCacheSync(
                                 notifyOnCompletion = true,
                                 incremental = true,
-                                forceFullScan = false
+                                forceFullScan = false,
+                                pageSize = 50,
+                                pageSpacingMs = 450L
                             )
                         }
                     }
