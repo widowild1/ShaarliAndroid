@@ -444,8 +444,8 @@ fun ShaarliApp(
         notifyOnCompletion: Boolean = true,
         incremental: Boolean = true,
         forceFullScan: Boolean = false,
-        pageSize: Int = 50,
-        pageSpacingMs: Long = 450L
+        pageSize: Int = 25,
+        pageSpacingMs: Long = 800L
     ) {
         if (cleanBaseUrl.isBlank() || cleanSecret.isBlank() || isFullSyncing) return
         fullSyncJob?.cancel()
@@ -829,8 +829,8 @@ fun ShaarliApp(
                     notifyOnCompletion = false,
                     incremental = false,
                     forceFullScan = true,
-                    pageSize = 50,
-                    pageSpacingMs = 450L
+                    pageSize = 25,
+                    pageSpacingMs = 800L
                 )
             }
         } else {
@@ -919,8 +919,8 @@ fun ShaarliApp(
                         notifyOnCompletion = false,
                         incremental = false,
                         forceFullScan = true,
-                        pageSize = 50,
-                        pageSpacingMs = 450L
+                        pageSize = 25,
+                        pageSpacingMs = 800L
                     )
                 },
                 onBack = { currentScreen = "links" },
@@ -1036,8 +1036,8 @@ fun ShaarliApp(
                                 notifyOnCompletion = true,
                                 incremental = true,
                                 forceFullScan = false,
-                                pageSize = 50,
-                                pageSpacingMs = 450L
+                                pageSize = 25,
+                                pageSpacingMs = 800L
                             )
                         } else {
                             triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
@@ -1060,8 +1060,8 @@ fun ShaarliApp(
                             notifyOnCompletion = true,
                             incremental = false,
                             forceFullScan = true,
-                            pageSize = 50,
-                            pageSpacingMs = 450L
+                            pageSize = 25,
+                            pageSpacingMs = 800L
                         )
                         fullSyncJob?.join()
                         delay(1_200L)
@@ -1222,8 +1222,8 @@ fun ShaarliApp(
                                 notifyOnCompletion = true,
                                 incremental = true,
                                 forceFullScan = false,
-                                pageSize = 50,
-                                pageSpacingMs = 450L
+                                pageSize = 25,
+                                pageSpacingMs = 800L
                             )
                         }
                     }
