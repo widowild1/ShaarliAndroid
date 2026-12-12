@@ -69,7 +69,6 @@ fun AiSummaryConfigDialog(
         setTesting: (Boolean) -> Unit,
         setResult: (Pair<Boolean, String>?) -> Unit
     ) {
-        if (setTesting === Unit) return
         scope.launch {
             setTesting(true)
             setResult(null)
