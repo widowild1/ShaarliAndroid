@@ -31,6 +31,11 @@ class ClientBookmarkCache(context: Context) {
     private fun normalizeTagName(raw: String): String =
         raw.trim().removePrefix("#").trim()
 
+    private fun cleanDateString(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        return if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) "" else trimmed
+    }
+
     private fun normalizeAndSortTags(items: List<ShaarliTagItem>): List<ShaarliTagItem> {
         val merged = linkedMapOf<String, ShaarliTagItem>()
         for (item in items) {
@@ -95,7 +100,7 @@ class ClientBookmarkCache(context: Context) {
                             description = obj.optString("description", ""),
                             tags = parsedTags,
                             isPrivate = privateFlag,
-                            created = obj.optString("created", "")
+                            created = cleanDateString(obj.optString("created", ""))
                         )
                     )
                 }
@@ -104,6 +109,7 @@ class ClientBookmarkCache(context: Context) {
     }
 
     fun saveLinks(items: List<ShaarliLink>) = synchronized(lock) {
+        val existingById = (memoryLinks ?: emptyList()).associateBy { it.id }
         val deduped = linkedMapOf<String, ShaarliLink>()
         for (link in items) {
             val cleanUrl = link.url.trim()
@@ -113,7 +119,14 @@ class ClientBookmarkCache(context: Context) {
                 else -> "idx:${deduped.size}"
             }
             if (key !in deduped) {
-                deduped[key] = link
+                val prev = if (link.id != 0) existingById[link.id] else null
+                val cleanCreated = cleanDateString(link.created)
+                val finalCreated = if (cleanCreated.isBlank() && prev != null) {
+                    cleanDateString(prev.created)
+                } else {
+                    cleanCreated
+                }
+                deduped[key] = link.copy(created = finalCreated)
             }
         }
         val normalizedList = deduped.values.toList()
@@ -129,7 +142,7 @@ class ClientBookmarkCache(context: Context) {
                         .put("description", link.description)
                         .put("tags", JSONArray(link.tags))
                         .put("isPrivate", link.isPrivate)
-                        .put("created", link.created)
+                        .put("created", cleanDateString(link.created))
                 )
             }
             writeAtomicallyIfWithinLimit(linksFile, array.toString())
@@ -138,10 +151,23 @@ class ClientBookmarkCache(context: Context) {
 
     fun upsertLink(link: ShaarliLink) = synchronized(lock) {
         val current = loadLinks()
-        val updated = if (current.any { it.id == link.id && link.id != 0 }) {
-            current.map { if (it.id == link.id) link else it }
+        val existingMatch = current.firstOrNull {
+            (link.id != 0 && it.id == link.id) ||
+                (link.url.isNotBlank() && it.url.equals(link.url, ignoreCase = true))
+        }
+        val mergedLink = if (
+            cleanDateString(link.created).isBlank() &&
+            existingMatch != null &&
+            cleanDateString(existingMatch.created).isNotBlank()
+        ) {
+            link.copy(created = cleanDateString(existingMatch.created))
         } else {
-            listOf(link) + current.filterNot { it.url == link.url && it.url.isNotBlank() }
+            link.copy(created = cleanDateString(link.created))
+        }
+        val updated = if (current.any { it.id == mergedLink.id && mergedLink.id != 0 }) {
+            current.map { if (it.id == mergedLink.id) mergedLink else it }
+        } else {
+            listOf(mergedLink) + current.filterNot { it.url == mergedLink.url && it.url.isNotBlank() }
         }
         saveLinks(updated)
     }
