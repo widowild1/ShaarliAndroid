@@ -359,9 +359,20 @@ class ShaarliRestApiV1(
         ) { Unit }
     }
 
-    suspend fun fetchTags(): Result<List<ShaarliTagItem>> {
+    suspend fun fetchTags(
+        offset: Int? = null,
+        limit: Int? = null,
+        visibility: LinkVisibility = LinkVisibility.ALL
+    ): Result<List<ShaarliTagItem>> {
+        val params = mutableListOf<String>()
+        offset?.let { params.add("offset=${it.coerceAtLeast(0)}") }
+        limit?.let { params.add("limit=${it.coerceAtLeast(1)}") }
+        visibility.apiValue?.let { vis ->
+            params.add("visibility=${encodeQueryValue(vis)}")
+        }
+        val query = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
         return executeRequest(
-            pathAndQuery = "/api/v1/tags",
+            pathAndQuery = "/api/v1/tags$query",
             method = "GET"
         ) { body ->
             parseTagsList(body)
