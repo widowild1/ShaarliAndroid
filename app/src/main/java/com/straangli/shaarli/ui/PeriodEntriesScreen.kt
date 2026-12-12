@@ -205,11 +205,14 @@ private fun openExternalUrl(
     context: Context,
     rawUrl: String,
     scope: CoroutineScope,
-    snackbarHostState: SnackbarHostState
+    snackbarHostState: SnackbarHostState,
+    emptyUrlMessage: String,
+    unsupportedSchemeMessage: String,
+    noBrowserMessage: String
 ) {
     val trimmed = rawUrl.trim()
     if (trimmed.isEmpty()) {
-        scope.launch { snackbarHostState.showSnackbar("URL du lien vide.") }
+        scope.launch { snackbarHostState.showSnackbar(emptyUrlMessage) }
         return
     }
     val normalized = if (
@@ -223,7 +226,7 @@ private fun openExternalUrl(
     val uri = Uri.parse(normalized)
     val scheme = uri.scheme?.lowercase()
     if (scheme != "http" && scheme != "https") {
-        scope.launch { snackbarHostState.showSnackbar("Schéma d'URL non pris en charge.") }
+        scope.launch { snackbarHostState.showSnackbar(unsupportedSchemeMessage) }
         return
     }
     val intent = Intent(Intent.ACTION_VIEW, uri).apply {
@@ -233,7 +236,7 @@ private fun openExternalUrl(
         context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
         scope.launch {
-            snackbarHostState.showSnackbar("Aucun navigateur disponible pour ouvrir ce lien.")
+            snackbarHostState.showSnackbar(noBrowserMessage)
         }
     }
 }
@@ -289,11 +292,14 @@ fun PeriodEntriesScreen(
     val urlCopiedMsg = stringResource(R.string.links_url_copied)
     val privateLabel = stringResource(R.string.links_visibility_private)
     val publicLabel = stringResource(R.string.links_visibility_public)
+    val emptyUrlMsg = stringResource(R.string.period_url_empty)
+    val unsupportedSchemeMsg = stringResource(R.string.period_url_unsupported_scheme)
+    val noBrowserMsg = stringResource(R.string.period_no_browser_available)
 
     val screenTitle = when (selectedPeriod) {
-        EntryPeriod.DAILY -> "Quotidien (${dailyLinks.size})"
-        EntryPeriod.WEEKLY -> "Hebdomadaire (${weeklyLinks.size})"
-        EntryPeriod.MONTHLY -> "Mensuel (${monthlyLinks.size})"
+        EntryPeriod.DAILY -> stringResource(R.string.period_screen_daily_title, dailyLinks.size)
+        EntryPeriod.WEEKLY -> stringResource(R.string.period_screen_weekly_title, weeklyLinks.size)
+        EntryPeriod.MONTHLY -> stringResource(R.string.period_screen_monthly_title, monthlyLinks.size)
     }
 
     Scaffold(
@@ -358,17 +364,17 @@ fun PeriodEntriesScreen(
                 FilterChip(
                     selected = selectedPeriod == EntryPeriod.DAILY,
                     onClick = { selectedPeriod = EntryPeriod.DAILY },
-                    label = { Text("Jour (${dailyLinks.size})") }
+                    label = { Text(stringResource(R.string.period_filter_daily, dailyLinks.size)) }
                 )
                 FilterChip(
                     selected = selectedPeriod == EntryPeriod.WEEKLY,
                     onClick = { selectedPeriod = EntryPeriod.WEEKLY },
-                    label = { Text("Semaine (${weeklyLinks.size})") }
+                    label = { Text(stringResource(R.string.period_filter_weekly, weeklyLinks.size)) }
                 )
                 FilterChip(
                     selected = selectedPeriod == EntryPeriod.MONTHLY,
                     onClick = { selectedPeriod = EntryPeriod.MONTHLY },
-                    label = { Text("Mois (${monthlyLinks.size})") }
+                    label = { Text(stringResource(R.string.period_filter_monthly, monthlyLinks.size)) }
                 )
             }
 
@@ -401,7 +407,10 @@ fun PeriodEntriesScreen(
                                         context = context,
                                         rawUrl = item.url,
                                         scope = scope,
-                                        snackbarHostState = snackbarHostState
+                                        snackbarHostState = snackbarHostState,
+                                        emptyUrlMessage = emptyUrlMsg,
+                                        unsupportedSchemeMessage = unsupportedSchemeMsg,
+                                        noBrowserMessage = noBrowserMsg
                                     )
                                 }
                         ) {
@@ -448,7 +457,10 @@ fun PeriodEntriesScreen(
                                                     context = context,
                                                     rawUrl = item.url,
                                                     scope = scope,
-                                                    snackbarHostState = snackbarHostState
+                                                    snackbarHostState = snackbarHostState,
+                                                    emptyUrlMessage = emptyUrlMsg,
+                                                    unsupportedSchemeMessage = unsupportedSchemeMsg,
+                                                    noBrowserMessage = noBrowserMsg
                                                 )
                                             },
                                             modifier = Modifier.size(36.dp)
