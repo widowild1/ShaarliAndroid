@@ -62,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.R
 import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.data.ShaarliLink
-import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -70,7 +69,6 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.WeekFields
-import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -81,8 +79,13 @@ enum class EntryPeriod {
     MONTHLY
 }
 
+private fun cleanNonNullText(raw: String?): String {
+    val trimmed = raw?.trim().orEmpty()
+    return if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) "" else trimmed
+}
+
 private fun parseCompactYmd(raw: String): LocalDate? {
-    val cleaned = raw.trim().removePrefix("#").removePrefix("[").removeSuffix("]")
+    val cleaned = cleanNonNullText(raw).removePrefix("#").removePrefix("[").removeSuffix("]")
     val digits = cleaned.takeWhile { it.isDigit() }
     if (digits.length < 8) return null
     val ymd = digits.take(8)
@@ -101,11 +104,14 @@ private fun parseCompactYmd(raw: String): LocalDate? {
 private fun parseEntryLocalDate(
     link: ShaarliLink,
     zoneId: ZoneId,
-    autoDateTagPattern: String
+    autoDateTagPattern: String,
+    locale: Locale = Locale.getDefault()
 ): LocalDate? {
     val candidates = buildList {
-        if (link.created.isNotBlank()) add(link.created.trim())
-        if (link.updated.isNotBlank()) add(link.updated.trim())
+        val cleanCreated = cleanNonNullText(link.created)
+        val cleanUpdated = cleanNonNullText(link.updated)
+        if (cleanCreated.isNotBlank()) add(cleanCreated)
+        if (cleanUpdated.isNotBlank()) add(cleanUpdated)
     }
 
     for (raw in candidates) {
@@ -135,19 +141,21 @@ private fun parseEntryLocalDate(
         parseCompactYmd(tag)?.let { return it }
     }
 
+    val todayInZone = LocalDate.now(zoneId)
     val configuredDate = runCatching {
         val cleanPattern = autoDateTagPattern.trim().removePrefix("#")
             .ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
-        SimpleDateFormat(cleanPattern, Locale.US).format(Date()).trim().removePrefix("#")
+        val formatter = DateTimeFormatter.ofPattern(cleanPattern, locale)
+        todayInZone.atStartOfDay(zoneId).format(formatter).trim().removePrefix("#")
     }.getOrNull()
 
-    val todayCompact = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+    val todayCompact = todayInZone.format(DateTimeFormatter.BASIC_ISO_DATE)
     val hasTodayTag = link.tags.any { tag ->
-        val clean = tag.trim().removePrefix("#")
+        val clean = cleanNonNullText(tag).removePrefix("#")
         clean == todayCompact || (!configuredDate.isNullOrEmpty() && clean.equals(configuredDate, ignoreCase = true))
     }
     if (hasTodayTag) {
-        return LocalDate.now(zoneId)
+        return todayInZone
     }
 
     return null
@@ -166,7 +174,8 @@ fun filterLinksByPeriod(
     val currentWeekYear = today.get(weekFields.weekBasedYear())
 
     val deduped = links.distinctBy {
-        if (it.id != 0) "id:${it.id}" else "url:${it.url.trim()}|created:${it.created}"
+        val cleanCreated = cleanNonNullText(it.created)
+        if (it.id != 0) "id:${it.id}" else "url:${it.url.trim()}|created:$cleanCreated"
     }
     var unparsedCount = 0
 
@@ -174,7 +183,8 @@ fun filterLinksByPeriod(
         val date = parseEntryLocalDate(
             link = item,
             zoneId = zoneId,
-            autoDateTagPattern = autoDateTagPattern
+            autoDateTagPattern = autoDateTagPattern,
+            locale = locale
         )
         if (date == null) {
             unparsedCount += 1
@@ -397,8 +407,9 @@ fun PeriodEntriesScreen(
                 ) {
                     items(
                         items = filteredLinks,
-                        key = { if (it.id != 0) "id:${it.id}" else "url:${it.url}|${it.created}" }
+                        key = { if (it.id != 0) "id:${it.id}" else "url:${it.url}|${cleanNonNullText(it.created)}" }
                     ) { item ->
+                        val displayCreated = cleanNonNullText(item.created)
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -493,10 +504,10 @@ fun PeriodEntriesScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
 
-                                if (item.created.isNotBlank()) {
+                                if (displayCreated.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = item.created,
+                                        text = displayCreated,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
