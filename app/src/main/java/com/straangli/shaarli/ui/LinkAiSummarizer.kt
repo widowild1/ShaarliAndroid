@@ -372,6 +372,18 @@ object LinkAiSummarizer {
         }
     }
 
+    suspend fun testEngine(engine: AiEngineConfig): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val startMs = System.currentTimeMillis()
+            runSingleEngine(
+                engine = engine,
+                promptInput = "Réponds simplement 'OK' pour vérifier la connexion."
+            ).getOrThrow()
+            val elapsed = System.currentTimeMillis() - startMs
+            "Connexion valide (${elapsed} ms)"
+        }
+    }
+
     suspend fun summarizeLink(
         context: Context,
         url: String,
