@@ -27,6 +27,7 @@ import com.straangli.shaarli.EditLinkDialog
 import com.straangli.shaarli.InstanceNoteBuilder
 import com.straangli.shaarli.LinkVisibility
 import com.straangli.shaarli.R
+import com.straangli.shaarli.ShaarliJwtSigner
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.ShaarliRestLinkUpdater
 import com.straangli.shaarli.SharedPayload
@@ -121,15 +122,17 @@ private suspend fun checkAutotagDatePluginEnabled(
     baseUrl: String,
     apiSecret: String
 ): Boolean? = withContext(Dispatchers.IO) {
-    if (baseUrl.isBlank() || apiSecret.isBlank()) return@withContext null
+    val cleanSecret = apiSecret.trim()
+    if (baseUrl.isBlank() || cleanSecret.isBlank()) return@withContext null
     runCatching {
         val normalizedBase = baseUrl.trim().trimEnd('/')
+        val jwt = ShaarliJwtSigner.createHs512Token(cleanSecret)
         val conn = (URL("$normalizedBase/api/v1/info").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8_000
             readTimeout = 8_000
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("Authorization", "Bearer $apiSecret")
+            setRequestProperty("Authorization", "Bearer $jwt")
         }
         val body = try {
             val code = conn.responseCode
