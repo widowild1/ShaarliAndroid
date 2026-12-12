@@ -27,6 +27,18 @@ data class CreateLinkUiState(
         get() = !isSubmitting && (url.isNotBlank() || description.isNotBlank())
 }
 
+private fun formatAutoDateTag(pattern: String): String {
+    val cleanPattern = pattern.trim().removePrefix("#").ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
+    val formatted = runCatching {
+        SimpleDateFormat(cleanPattern, Locale.US).format(Date()).trim().removePrefix("#")
+    }.getOrElse {
+        SimpleDateFormat(ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN, Locale.US).format(Date())
+    }
+    return formatted.ifEmpty {
+        SimpleDateFormat(ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN, Locale.US).format(Date())
+    }
+}
+
 class CreateLinkViewModel(
     private val apiClient: ShaarliApiClient = ShaarliApiClient()
 ) : ViewModel() {
@@ -67,16 +79,22 @@ class CreateLinkViewModel(
         }
 
         val parsedTags = current.tagsText
-            .split(',', ' ')
+            .split(',', ';', ' ')
             .map { it.trim().removePrefix("#") }
             .filter { it.isNotEmpty() }
             .distinctBy { it.lowercase() }
 
-        val dateRegex = Regex("""^\d{8}$""")
-        val todayTag = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-        val hasExistingDateTag = parsedTags.any { dateRegex.matches(it) }
-        val finalTags = if (!hasExistingDateTag && parsedTags.none { it.equals(todayTag, ignoreCase = true) }) {
-            parsedTags + todayTag
+        val finalTags = if (config.autoDateTagEnabled) {
+            val configuredTag = formatAutoDateTag(config.autoDateTagPattern)
+            val dateRegex = Regex("""^\d{8}$""")
+            val hasExistingDateTag = parsedTags.any { candidate ->
+                dateRegex.matches(candidate) || candidate.equals(configuredTag, ignoreCase = true)
+            }
+            if (!hasExistingDateTag) {
+                parsedTags + configuredTag
+            } else {
+                parsedTags
+            }
         } else {
             parsedTags
         }
