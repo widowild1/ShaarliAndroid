@@ -266,6 +266,59 @@ private fun suggestTagsForLink(
     return (matched + fallback).take(maxSuggestions)
 }
 
+private fun buildEditTagSuggestions(
+    availableTags: List<ShaarliTagItem>,
+    selectedTags: List<String>,
+    url: String,
+    title: String,
+    description: String,
+    tagInput: String,
+    autoDateTagEnabled: Boolean,
+    autoDateTagPattern: String,
+    maxSuggestions: Int = 8
+): List<ShaarliTagItem> {
+    val dateTag = if (autoDateTagEnabled) {
+        formatConfiguredDateTag(autoDateTagPattern)
+    } else {
+        currentDateTagYyyyMmDd()
+    }
+    val normDateTag = normalizeForTagMatch(dateTag)
+    val selectedSet = selectedTags.map { normalizeForTagMatch(it.trim().removePrefix("#")) }.toSet()
+    val typedQuery = normalizeForTagMatch(tagInput.trim().removePrefix("#"))
+
+    val dateCandidate = if (
+        normDateTag.isNotEmpty() &&
+        normDateTag !in selectedSet &&
+        (typedQuery.isEmpty() || normDateTag.startsWith(typedQuery) || normDateTag.contains(typedQuery))
+    ) {
+        availableTags.firstOrNull { normalizeForTagMatch(it.name.trim().removePrefix("#")) == normDateTag }
+            ?.copy(name = dateTag)
+            ?: ShaarliTagItem(name = dateTag, count = 0)
+    } else {
+        null
+    }
+
+    val filteredAvailable = availableTags.filter {
+        normalizeForTagMatch(it.name.trim().removePrefix("#")) != normDateTag
+    }
+
+    val baseSuggestions = suggestTagsForLink(
+        availableTags = filteredAvailable,
+        selectedTags = selectedTags,
+        url = url,
+        title = title,
+        description = description,
+        tagInput = tagInput,
+        maxSuggestions = if (dateCandidate != null) (maxSuggestions - 1).coerceAtLeast(1) else maxSuggestions
+    )
+
+    return if (dateCandidate != null) {
+        listOf(dateCandidate) + baseSuggestions.take((maxSuggestions - 1).coerceAtLeast(0))
+    } else {
+        baseSuggestions
+    }
+}
+
 suspend fun fetchLinkPageMeta(rawUrl: String): Result<LinkPageMeta> = withContext(Dispatchers.IO) {
     runCatching {
         val trimmed = rawUrl.trim()
@@ -931,41 +984,50 @@ fun EditLinkDialog(
                     }
                 }
 
-                if (availableTags.isNotEmpty()) {
-                    val suggestions = remember(availableTags, tags, url, title, description, tagInput) {
-                        suggestTagsForLink(
-                            availableTags = availableTags,
-                            selectedTags = tags,
-                            url = url,
-                            title = title,
-                            description = description,
-                            tagInput = tagInput,
-                            maxSuggestions = 8
-                        )
-                    }
-                    if (suggestions.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = stringResource(R.string.dialog_existing_tags_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            suggestions.forEach { item ->
-                                InputChip(
-                                    selected = false,
-                                    onClick = {
-                                        if (tags.none { it.equals(item.name, ignoreCase = true) }) {
-                                            tags = tags + item.name
-                                        }
-                                        tagInput = ""
-                                    },
-                                    label = { Text("#${item.name}") }
-                                )
-                            }
+                val suggestions = remember(
+                    availableTags,
+                    tags,
+                    url,
+                    title,
+                    description,
+                    tagInput,
+                    autoDateTagEnabled,
+                    autoDateTagPattern
+                ) {
+                    buildEditTagSuggestions(
+                        availableTags = availableTags,
+                        selectedTags = tags,
+                        url = url,
+                        title = title,
+                        description = description,
+                        tagInput = tagInput,
+                        autoDateTagEnabled = autoDateTagEnabled,
+                        autoDateTagPattern = autoDateTagPattern,
+                        maxSuggestions = 8
+                    )
+                }
+                if (suggestions.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.dialog_existing_tags_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        suggestions.forEach { item ->
+                            InputChip(
+                                selected = false,
+                                onClick = {
+                                    if (tags.none { it.equals(item.name, ignoreCase = true) }) {
+                                        tags = tags + item.name
+                                    }
+                                    tagInput = ""
+                                },
+                                label = { Text("#${item.name}") }
+                            )
                         }
                     }
                 }
