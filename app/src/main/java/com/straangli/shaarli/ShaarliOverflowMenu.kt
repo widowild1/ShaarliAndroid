@@ -76,7 +76,7 @@ fun ShaarliOverflowMenu(
             }
 
             DropdownMenuItem(
-                text = { Text("Daily") },
+                text = { Text(stringResource(R.string.menu_daily)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Article,
