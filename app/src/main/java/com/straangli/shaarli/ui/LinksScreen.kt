@@ -467,6 +467,7 @@ fun LinksScreen(
     onCheckViability: () -> Unit = onRefresh,
     onOpenTagsScreen: () -> Unit = {},
     onOpenActivityScreen: () -> Unit = {},
+    onOpenDailyScreen: () -> Unit = {},
     onOpenBackupDialog: () -> Unit = {},
     onOpenAddDialog: () -> Unit,
     onOpenSettingsDialog: () -> Unit,
@@ -634,6 +635,7 @@ fun LinksScreen(
                         onOpenAbout = onOpenAboutDialog,
                         onOpenImportExport = onOpenBackupDialog,
                         onOpenAiConfig = onOpenAiConfigDialog,
+                        onOpenDaily = onOpenDailyScreen,
                         onOpenSyncDialog = { showSyncDialog = true }
                     )
                 }
