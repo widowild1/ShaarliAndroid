@@ -120,6 +120,17 @@
     <string name="links_prepend_summary">Prepend</string>
     <string name="links_copy_url">Copy URL</string>
 
+    <!-- Period entries (Daily / Weekly / Monthly) -->
+    <string name="period_screen_daily_title">Daily (%1$d)</string>
+    <string name="period_screen_weekly_title">Weekly (%1$d)</string>
+    <string name="period_screen_monthly_title">Monthly (%1$d)</string>
+    <string name="period_filter_daily">Day (%1$d)</string>
+    <string name="period_filter_weekly">Week (%1$d)</string>
+    <string name="period_filter_monthly">Month (%1$d)</string>
+    <string name="period_url_empty">Link URL is empty.</string>
+    <string name="period_url_unsupported_scheme">Unsupported URL scheme.</string>
+    <string name="period_no_browser_available">No browser available to open this link.</string>
+
     <!-- Viability & local cache -->
     <string name="viability_badge_online">Online</string>
     <string name="viability_badge_offline">Offline</string>
