@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -160,26 +161,40 @@ fun filterLinksByPeriod(
     val currentWeek = today.get(weekFields.weekOfWeekBasedYear())
     val currentWeekYear = today.get(weekFields.weekBasedYear())
 
-    return links
-        .distinctBy { if (it.id != 0) "id:${it.id}" else "url:${it.url.trim()}|created:${it.created}" }
-        .filter { item ->
-            val date = parseEntryLocalDate(
-                link = item,
-                zoneId = zoneId,
-                autoDateTagPattern = autoDateTagPattern
-            ) ?: return@filter false
+    val deduped = links.distinctBy {
+        if (it.id != 0) "id:${it.id}" else "url:${it.url.trim()}|created:${it.created}"
+    }
+    var unparsedCount = 0
 
-            when (period) {
-                EntryPeriod.DAILY -> date == today
-                EntryPeriod.WEEKLY -> {
-                    date.get(weekFields.weekOfWeekBasedYear()) == currentWeek &&
-                        date.get(weekFields.weekBasedYear()) == currentWeekYear
-                }
-                EntryPeriod.MONTHLY -> {
-                    date.year == today.year && date.month == today.month
-                }
+    val result = deduped.filter { item ->
+        val date = parseEntryLocalDate(
+            link = item,
+            zoneId = zoneId,
+            autoDateTagPattern = autoDateTagPattern
+        )
+        if (date == null) {
+            unparsedCount += 1
+            return@filter false
+        }
+
+        when (period) {
+            EntryPeriod.DAILY -> date == today
+            EntryPeriod.WEEKLY -> {
+                date.get(weekFields.weekOfWeekBasedYear()) == currentWeek &&
+                    date.get(weekFields.weekBasedYear()) == currentWeekYear
+            }
+            EntryPeriod.MONTHLY -> {
+                date.year == today.year && date.month == today.month
             }
         }
+    }
+
+    Log.d(
+        "ShaarliPeriodDiag",
+        "filter period=$period today=$today week=$currentWeek/$currentWeekYear month=${today.year}-${today.monthValue} input=${deduped.size} matched=${result.size} unparsed=$unparsedCount"
+    )
+
+    return result
 }
 
 private fun openExternalUrl(
