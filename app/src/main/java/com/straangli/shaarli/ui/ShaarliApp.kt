@@ -469,12 +469,13 @@ fun ShaarliApp(
                 val collected = mutableListOf<ShaarliLink>()
                 var expectedTotal: Int? = null
                 var consecutiveFailedPages = 0
-                val retryDelays = listOf(800L)
+                val retryDelays = listOf(500L, 1_200L)
 
                 while (true) {
                     var pageLoaded = false
                     var reachedEnd = false
                     var hadRetryOnPage = false
+                    var pageHad401 = false
 
                     fullSyncProgressText = formatFullSyncProgress(
                         collectedCount = collected.size,
@@ -501,6 +502,8 @@ fun ShaarliApp(
                             visibility = LinkVisibility.ALL
                         )
                         if (res.isSuccess) {
+                            pageHad401 = false
+                            errorMessage = null
                             val pageData = res.getOrNull()
                             if (pageData == null || pageData.items.isEmpty()) {
                                 reachedEnd = true
@@ -539,16 +542,18 @@ fun ShaarliApp(
                         }
 
                         val errMsg = res.exceptionOrNull()?.message.orEmpty()
-                        if (errMsg.contains("401", ignoreCase = true) || errMsg.contains("Not authorized", ignoreCase = true)) {
-                            authRejected401 = true
-                            errorMessage = errMsg.ifBlank { "401 Not authorized" }
-                            reachedEnd = true
-                            break
-                        }
+                        pageHad401 = errMsg.contains("401", ignoreCase = true) ||
+                            errMsg.contains("Not authorized", ignoreCase = true)
 
                         if (attempt < retryDelays.size) {
                             delay(retryDelays[attempt])
                         }
+                    }
+
+                    if (pageHad401) {
+                        authRejected401 = true
+                        errorMessage = "401 Not authorized"
+                        reachedEnd = true
                     }
 
                     if (authRejected401 || reachedEnd) break
@@ -564,7 +569,7 @@ fun ShaarliApp(
                     delay(if (hadRetryOnPage) 400L else 200L)
                 }
 
-                if (!authRejected401 && collected.isNotEmpty()) {
+                if (collected.isNotEmpty()) {
                     val merged = (collected + existingBeforeSync.filterNot { old ->
                         collected.any { it.id == old.id }
                     }).distinctBy { it.id }
