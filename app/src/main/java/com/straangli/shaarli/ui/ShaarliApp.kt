@@ -880,7 +880,7 @@ fun ShaarliApp(
             )
         }
         "daily" -> {
-            val allPeriodSourceLinks = remember(links, syncedOfflineLinks, currentScreen) {
+            val allPeriodSourceLinks = remember(links, syncedOfflineLinks, isFullSyncing, currentScreen) {
                 val diskLinks = cache.loadLinks()
                 (syncedOfflineLinks + diskLinks + links).distinctBy { item ->
                     if (item.id != 0) "id:${item.id}" else "url:${item.url.trim()}|created:${item.created}"
@@ -890,6 +890,14 @@ fun ShaarliApp(
                 links = allPeriodSourceLinks,
                 initialPeriod = EntryPeriod.DAILY,
                 autoDateTagPattern = config.autoDateTagPattern,
+                isRefreshing = isFullSyncing,
+                onRefresh = {
+                    triggerFullLinksCacheSync(
+                        notifyOnCompletion = false,
+                        incremental = false,
+                        forceFullScan = true
+                    )
+                },
                 onBack = { currentScreen = "links" },
                 onShareLink = { link ->
                     val shareText = if (link.title.isNotBlank()) "${link.title} - ${link.url}" else link.url
