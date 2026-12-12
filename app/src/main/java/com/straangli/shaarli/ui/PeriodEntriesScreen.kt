@@ -27,13 +27,16 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -222,6 +225,8 @@ fun PeriodEntriesScreen(
     links: List<ShaarliLink>,
     initialPeriod: EntryPeriod = EntryPeriod.DAILY,
     autoDateTagPattern: String = ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onBack: () -> Unit,
     onShareLink: (ShaarliLink) -> Unit = {}
 ) {
@@ -269,6 +274,24 @@ fun PeriodEntriesScreen(
                             contentDescription = stringResource(R.string.action_back)
                         )
                     }
+                },
+                actions = {
+                    IconButton(
+                        enabled = !isRefreshing,
+                        onClick = onRefresh
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = stringResource(R.string.action_refresh)
+                            )
+                        }
+                    }
                 }
             )
         },
@@ -280,6 +303,12 @@ fun PeriodEntriesScreen(
                 .padding(innerPadding)
                 .padding(horizontal = 12.dp)
         ) {
+            if (isRefreshing) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
