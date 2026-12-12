@@ -879,6 +879,12 @@ fun ShaarliApp(
                 onBack = { currentScreen = "links" }
             )
         }
+        "daily" -> {
+            DailyScreen(
+                baseUrl = cleanBaseUrl,
+                onBack = { currentScreen = "links" }
+            )
+        }
         else -> {
             LinksScreen(
                 instanceLabel = cleanBaseUrl,
@@ -1029,6 +1035,7 @@ fun ShaarliApp(
                 },
                 onOpenTagsScreen = { currentScreen = "tags" },
                 onOpenActivityScreen = { currentScreen = "activity" },
+                onOpenDailyScreen = { currentScreen = "daily" },
                 onOpenBackupDialog = {
                     backupViewModel.clearMessage()
                     showBackupDialog = true
