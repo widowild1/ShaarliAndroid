@@ -26,6 +26,9 @@
     <string name="language_fr">Français</string>
     <string name="language_en">English</string>
     <string name="settings_default_private_links">Private links by default</string>
+    <string name="settings_auto_date_tag">Automatically add a date tag (YYYYMMDD)</string>
+    <string name="settings_auto_date_tag_pattern_label">Date tag format (default: yyyyMMdd)</string>
+    <string name="settings_auto_date_tag_preview">Today preview: %1$s</string>
     <string name="settings_cache_all_mode">Use local cache for everything</string>
     <string name="settings_cache_all_mode_desc">Reads from local cache first and syncs whenever the instance is available.</string>
 
