@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.ui.LinkAiSummarizer
 import java.io.BufferedReader
 import java.io.IOException
@@ -61,27 +62,54 @@ data class LinkPageMeta(
     val description: String = ""
 )
 
+private fun formatConfiguredDateTag(pattern: String): String {
+    val cleanPattern = pattern.trim().removePrefix("#").ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
+    val formatted = runCatching {
+        SimpleDateFormat(cleanPattern, Locale.US).format(Date()).trim().removePrefix("#")
+    }.getOrElse {
+        SimpleDateFormat(ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN, Locale.US).format(Date())
+    }
+    return formatted.ifEmpty {
+        SimpleDateFormat(ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN, Locale.US).format(Date())
+    }
+}
+
 private fun currentDateTagYyyyMmDd(): String {
     return SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
 }
 
-private fun hasAnyDateTag(tags: List<String>, availableTags: List<ShaarliTagItem>): Boolean {
+private fun hasAnyDateTag(
+    tags: List<String>,
+    availableTags: List<ShaarliTagItem>,
+    configuredDateTag: String
+): Boolean {
     val dateRegex = Regex("""^\d{8}$""")
-    val inSelected = tags.any { dateRegex.matches(it.trim().removePrefix("#")) }
+    val inSelected = tags.any { candidate ->
+        val clean = candidate.trim().removePrefix("#")
+        dateRegex.matches(clean) || clean.equals(configuredDateTag, ignoreCase = true)
+    }
     if (inSelected) return true
     val today = currentDateTagYyyyMmDd()
-    return availableTags.any { it.name.trim().removePrefix("#") == today }
+    return availableTags.any { item ->
+        val name = item.name.trim().removePrefix("#")
+        name == today || name.equals(configuredDateTag, ignoreCase = true)
+    }
 }
 
 private fun resolveDateTagIfNeeded(
     existingTags: List<String>,
     availableTags: List<ShaarliTagItem>,
+    autoDateTagEnabled: Boolean = false,
+    autoDateTagPattern: String = ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN,
     pluginAlreadyHandlesDate: Boolean = false
 ): List<String> {
-    if (pluginAlreadyHandlesDate || hasAnyDateTag(existingTags, availableTags)) {
+    if (!autoDateTagEnabled || pluginAlreadyHandlesDate) {
         return existingTags
     }
-    val dateTag = currentDateTagYyyyMmDd()
+    val dateTag = formatConfiguredDateTag(autoDateTagPattern)
+    if (hasAnyDateTag(existingTags, availableTags, dateTag)) {
+        return existingTags
+    }
     return if (existingTags.none { it.equals(dateTag, ignoreCase = true) }) {
         existingTags + dateTag
     } else {
@@ -362,6 +390,8 @@ fun AddLinkDialog(
     initialUrl: String = "",
     initialTitle: String = "",
     defaultPrivate: Boolean = false,
+    autoDateTagEnabled: Boolean = false,
+    autoDateTagPattern: String = ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN,
     availableTags: List<ShaarliTagItem> = emptyList(),
     pluginAlreadyHandlesDate: Boolean = false,
     isSubmitting: Boolean = false,
@@ -376,11 +406,13 @@ fun AddLinkDialog(
     var title by remember(initialTitle) { mutableStateOf(initialTitle) }
     var description by remember { mutableStateOf("") }
     var tagInput by remember { mutableStateOf("") }
-    var tags by remember(availableTags, pluginAlreadyHandlesDate) {
+    var tags by remember(availableTags, autoDateTagEnabled, autoDateTagPattern, pluginAlreadyHandlesDate) {
         mutableStateOf(
             resolveDateTagIfNeeded(
                 existingTags = emptyList(),
                 availableTags = availableTags,
+                autoDateTagEnabled = autoDateTagEnabled,
+                autoDateTagPattern = autoDateTagPattern,
                 pluginAlreadyHandlesDate = pluginAlreadyHandlesDate
             )
         )
@@ -649,6 +681,8 @@ fun AddLinkDialog(
                     val finalTags = resolveDateTagIfNeeded(
                         existingTags = withPending,
                         availableTags = availableTags,
+                        autoDateTagEnabled = autoDateTagEnabled,
+                        autoDateTagPattern = autoDateTagPattern,
                         pluginAlreadyHandlesDate = pluginAlreadyHandlesDate
                     )
                     onSubmit(
@@ -690,6 +724,8 @@ fun EditLinkDialog(
     link: EditableLink,
     updater: LinkUpdater,
     instanceUrl: String = link.instanceUrl,
+    autoDateTagEnabled: Boolean = false,
+    autoDateTagPattern: String = ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN,
     availableTags: List<ShaarliTagItem> = emptyList(),
     pluginAlreadyHandlesDate: Boolean = false,
     onDismiss: () -> Unit,
@@ -973,6 +1009,8 @@ fun EditLinkDialog(
                     val finalTags = resolveDateTagIfNeeded(
                         existingTags = withPending,
                         availableTags = availableTags,
+                        autoDateTagEnabled = autoDateTagEnabled,
+                        autoDateTagPattern = autoDateTagPattern,
                         pluginAlreadyHandlesDate = pluginAlreadyHandlesDate
                     )
                     val updated = link.copy(
