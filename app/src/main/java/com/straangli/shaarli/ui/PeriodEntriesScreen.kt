@@ -81,6 +81,23 @@ enum class EntryPeriod {
     MONTHLY
 }
 
+private fun parseCompactYmd(raw: String): LocalDate? {
+    val cleaned = raw.trim().removePrefix("#").removePrefix("[").removeSuffix("]")
+    val digits = cleaned.takeWhile { it.isDigit() }
+    if (digits.length < 8) return null
+    val ymd = digits.take(8)
+    return runCatching {
+        val year = ymd.substring(0, 4).toInt()
+        val month = ymd.substring(4, 6).toInt()
+        val day = ymd.substring(6, 8).toInt()
+        if (year in 1970..2100 && month in 1..12 && day in 1..31) {
+            LocalDate.of(year, month, day)
+        } else {
+            null
+        }
+    }.getOrNull()
+}
+
 private fun parseEntryLocalDate(
     link: ShaarliLink,
     zoneId: ZoneId,
@@ -92,35 +109,19 @@ private fun parseEntryLocalDate(
     }
 
     for (raw in candidates) {
-        // 1. ISO OffsetDateTime / ZonedDateTime (ex. 2026-12-12T14:30:00+01:00)
         runCatching {
             return OffsetDateTime.parse(raw).atZoneSameInstant(zoneId).toLocalDate()
         }
-        // 2. ISO Instant (ex. 2026-12-12T13:30:00Z)
         runCatching {
             return Instant.parse(raw).atZone(zoneId).toLocalDate()
         }
-        // 3. ISO LocalDateTime (ex. 2026-12-12T14:30:00 ou 2026-12-12 14:30:00)
         runCatching {
             return LocalDateTime.parse(raw.replace(' ', 'T')).toLocalDate()
         }
-        // 4. ISO LocalDate (ex. 2026-12-12)
         runCatching {
             return LocalDate.parse(raw.take(10), DateTimeFormatter.ISO_LOCAL_DATE)
         }
-        // 5. Compact YYYYMMDD prefix (ex. 20261212 ou 20261212_143000)
-        val digitsPrefix = raw.takeWhile { it.isDigit() }
-        if (digitsPrefix.length >= 8) {
-            val ymd = digitsPrefix.take(8)
-            runCatching {
-                return LocalDate.of(
-                    ymd.substring(0, 4).toInt(),
-                    ymd.substring(4, 6).toInt(),
-                    ymd.substring(6, 8).toInt()
-                )
-            }
-        }
-        // 6. Epoch seconds or milliseconds
+        parseCompactYmd(raw)?.let { return it }
         if (raw.all { it.isDigit() } && raw.length >= 10) {
             runCatching {
                 val value = raw.toLong()
@@ -130,7 +131,10 @@ private fun parseEntryLocalDate(
         }
     }
 
-    // 7. Fallback via date tags (e.g. #20261212 or configured pattern)
+    for (tag in link.tags) {
+        parseCompactYmd(tag)?.let { return it }
+    }
+
     val configuredDate = runCatching {
         val cleanPattern = autoDateTagPattern.trim().removePrefix("#")
             .ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
