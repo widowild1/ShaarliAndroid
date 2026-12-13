@@ -8,10 +8,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.DropdownMenu
@@ -22,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +50,15 @@ fun ShaarliOverflowMenu(
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     var debugEnabled by remember { mutableStateOf(ShaarliDiagLog.enabled) }
+    var fileLogEnabled by remember {
+        ShaarliLocalLogFile.init(context)
+        mutableStateOf(ShaarliLocalLogFile.isEnabled)
+    }
+
+    LaunchedEffect(context) {
+        ShaarliLocalLogFile.init(context)
+        fileLogEnabled = ShaarliLocalLogFile.isEnabled
+    }
 
     Box(modifier = modifier) {
         IconButton(onClick = { expanded = true }) {
@@ -182,6 +195,58 @@ fun ShaarliOverflowMenu(
                     val nextValue = !debugEnabled
                     debugEnabled = nextValue
                     ShaarliDiagLog.setEnabled(context, nextValue)
+                }
+            )
+
+            DropdownMenuItem(
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Fichier .log local")
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = fileLogEnabled,
+                            onCheckedChange = null
+                        )
+                    }
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Description,
+                        contentDescription = null
+                    )
+                },
+                onClick = {
+                    val nextValue = !fileLogEnabled
+                    fileLogEnabled = nextValue
+                    ShaarliLocalLogFile.setEnabled(context, nextValue)
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text("Partager le fichier .log") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = null
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    ShaarliLocalLogFile.shareLogFile(context)
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text("Vider le fichier .log") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteSweep,
+                        contentDescription = null
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    ShaarliLocalLogFile.clearLogFile(context)
                 }
             )
         }
