@@ -6,6 +6,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import com.straangli.shaarli.ShaarliDiagLog
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,8 +19,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.util.UUID
 
 enum class PendingActionType {
     ADD,
@@ -244,10 +244,14 @@ class OfflineSyncManager(
                 ShaarliDiagLog.diag("OFFLINE_EDIT_SYNCED id=${synced.id}")
                 return synced
             }
+            val reason = remoteResult.exceptionOrNull()?.message.orEmpty().take(120)
+            enqueueOperation(PendingActionType.EDIT, updated)
+            ShaarliDiagLog.diag("OFFLINE_EDIT_QUEUED id=${updated.id} reason=$reason")
+            return updated
         }
 
         enqueueOperation(PendingActionType.EDIT, updated)
-        ShaarliDiagLog.diag("OFFLINE_EDIT_QUEUED id=${updated.id}")
+        ShaarliDiagLog.diag("OFFLINE_EDIT_QUEUED id=${updated.id} reason=offline")
         return updated
     }
 
@@ -389,6 +393,7 @@ class OfflineSyncManager(
         put("tags", JSONArray(link.tags))
         put("private", link.isPrivate)
         put("created", link.created)
+        put("updated", link.updated)
     }
 
     private fun jsonToLink(obj: JSONObject): ShaarliLink {
@@ -411,7 +416,8 @@ class OfflineSyncManager(
             } else {
                 obj.optBoolean("isPrivate", false)
             },
-            created = obj.optString("created", "")
+            created = obj.optString("created", ""),
+            updated = obj.optString("updated", "")
         )
     }
 
