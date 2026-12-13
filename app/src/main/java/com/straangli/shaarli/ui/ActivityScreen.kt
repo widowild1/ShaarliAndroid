@@ -38,7 +38,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.straangli.shaarli.AppBrandLogo
 import com.straangli.shaarli.R
 import com.straangli.shaarli.ShaarliActionItem
 import com.straangli.shaarli.ShaarliRestApiV1
@@ -65,6 +64,9 @@ fun ActivityScreen(
     var actionsError by remember { mutableStateOf<String?>(null) }
     var loadJob by remember { mutableStateOf<Job?>(null) }
 
+    val infoLoadFailedMsg = stringResource(R.string.activity_error_load_info)
+    val actionsUnavailableMsg = stringResource(R.string.activity_error_actions_unavailable)
+
     fun loadActivitySequentially() {
         loadJob?.cancel()
         loadJob = scope.launch {
@@ -87,7 +89,7 @@ fun ActivityScreen(
                     infoError = null
                 }
                 .onFailure { err ->
-                    val errMsg = err.message ?: "Impossible de charger les informations de l'instance"
+                    val errMsg = err.message ?: infoLoadFailedMsg
                     if (instanceInfo == null || errMsg.contains("401", ignoreCase = true)) {
                         infoError = errMsg
                     }
@@ -101,7 +103,7 @@ fun ActivityScreen(
                     actionsError = null
                 }
                 .onFailure { err ->
-                    val errMsg = err.message ?: "Journal d'actions indisponible"
+                    val errMsg = err.message ?: actionsUnavailableMsg
                     if (actions.isEmpty() || errMsg.contains("401", ignoreCase = true)) {
                         actionsError = errMsg
                     }
@@ -115,21 +117,14 @@ fun ActivityScreen(
         loadActivitySequentially()
     }
 
+    val defaultInstanceTitle = stringResource(R.string.activity_default_instance_title)
+    val unknownVersionLabel = stringResource(R.string.activity_version_unknown)
+    val defaultActionType = stringResource(R.string.activity_default_action_type)
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        AppBrandLogo(size = 28.dp)
-                        Text(
-                            text = stringResource(R.string.activity_screen_title),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                },
+                title = { Text(stringResource(R.string.activity_screen_title), fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -160,9 +155,6 @@ fun ActivityScreen(
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
-            val defaultInstanceTitle = stringResource(R.string.activity_default_instance_title)
-            val unknownVersion = stringResource(R.string.activity_version_unknown)
-
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(
@@ -175,7 +167,7 @@ fun ActivityScreen(
                         Text(
                             text = context.getString(
                                 R.string.activity_version_label,
-                                info.version.ifBlank { unknownVersion }
+                                info.version.ifBlank { unknownVersionLabel }
                             ),
                             style = MaterialTheme.typography.bodyMedium
                         )
@@ -247,7 +239,6 @@ fun ActivityScreen(
                     Text(stringResource(R.string.activity_no_recent_actions))
                 }
             } else {
-                val defaultActionType = stringResource(R.string.activity_default_action_type)
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
