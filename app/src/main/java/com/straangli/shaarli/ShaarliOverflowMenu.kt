@@ -201,7 +201,7 @@ fun ShaarliOverflowMenu(
             DropdownMenuItem(
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Fichier .log local")
+                        Text(stringResource(R.string.menu_local_log_file))
                         Spacer(modifier = Modifier.width(12.dp))
                         Switch(
                             checked = fileLogEnabled,
@@ -223,7 +223,7 @@ fun ShaarliOverflowMenu(
             )
 
             DropdownMenuItem(
-                text = { Text("Partager le fichier .log") },
+                text = { Text(stringResource(R.string.menu_share_log_file)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.Share,
@@ -232,12 +232,15 @@ fun ShaarliOverflowMenu(
                 },
                 onClick = {
                     expanded = false
-                    ShaarliLocalLogFile.shareLogFile(context)
+                    ShaarliLocalLogFile.shareLogFile(
+                        context = context,
+                        chooserTitle = context.getString(R.string.share_log_file_chooser)
+                    )
                 }
             )
 
             DropdownMenuItem(
-                text = { Text("Vider le fichier .log") },
+                text = { Text(stringResource(R.string.menu_clear_log_file)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.DeleteSweep,
