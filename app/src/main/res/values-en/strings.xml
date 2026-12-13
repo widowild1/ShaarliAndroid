@@ -278,5 +278,9 @@
     <string name="menu_activity_instance">Activity &amp; instance</string>
     <string name="menu_ai_summary_api">AI Summary (API)</string>
     <string name="menu_debug_logs">Debug logs</string>
+    <string name="menu_local_log_file">Local .log file</string>
+    <string name="menu_share_log_file">Share .log file</string>
+    <string name="menu_clear_log_file">Clear .log file</string>
+    <string name="share_log_file_chooser">Share .log file</string>
 
 </resources>
