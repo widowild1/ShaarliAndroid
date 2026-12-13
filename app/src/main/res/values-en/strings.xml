@@ -282,5 +282,7 @@
     <string name="menu_share_log_file">Share .log file</string>
     <string name="menu_clear_log_file">Clear .log file</string>
     <string name="share_log_file_chooser">Share .log file</string>
+    <string name="activity_error_load_info">Unable to load instance information</string>
+    <string name="activity_error_actions_unavailable">Action log unavailable</string>
 
 </resources>
