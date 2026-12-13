@@ -28,6 +28,7 @@ import com.straangli.shaarli.EditLinkDialog
 import com.straangli.shaarli.InstanceNoteBuilder
 import com.straangli.shaarli.LinkVisibility
 import com.straangli.shaarli.R
+import com.straangli.shaarli.ShaarliDiagLog
 import com.straangli.shaarli.ShaarliJwtSigner
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.ShaarliRestLinkUpdater
@@ -1142,6 +1143,45 @@ fun ShaarliApp(
                         triggerTagsRefresh(delayMs = 0L)
                     }
                     editingLink = link.toEditableLink(instanceUrl = cleanBaseUrl)
+                },
+                onApplySummaryOfflineFirst = { summaryUpdatedLink ->
+                    ShaarliDiagLog.diag(
+                        "AI_SUMMARY_CACHE_FIRST id=${summaryUpdatedLink.id} url=${summaryUpdatedLink.url}"
+                    )
+                    cache.upsertLink(summaryUpdatedLink)
+                    links = links.map { existing ->
+                        if (
+                            (existing.id != 0 && existing.id == summaryUpdatedLink.id) ||
+                            (summaryUpdatedLink.url.isNotBlank() && normalizeComparableUrl(existing.url) == normalizeComparableUrl(summaryUpdatedLink.url))
+                        ) {
+                            summaryUpdatedLink
+                        } else {
+                            existing
+                        }
+                    }
+                    isShowingCachedFallback = true
+                    scope.launch {
+                        val syncedDomain = offlineSyncManager.updateLinkOfflineFirst(summaryUpdatedLink)
+                        cache.upsertLink(syncedDomain)
+                        links = links.map { existing ->
+                            if (
+                                (existing.id != 0 && existing.id == syncedDomain.id) ||
+                                (syncedDomain.url.isNotBlank() && normalizeComparableUrl(existing.url) == normalizeComparableUrl(syncedDomain.url))
+                            ) {
+                                syncedDomain
+                            } else {
+                                existing
+                            }
+                        }
+                        val inQueue = offlineSyncManager.pendingLinkIds.value.contains(syncedDomain.id) ||
+                            offlineSyncManager.pendingLinkUrls.value.contains(syncedDomain.url.trim())
+                        ShaarliDiagLog.diag(
+                            "AI_SUMMARY_CACHE_DONE id=${syncedDomain.id} queued=$inQueue"
+                        )
+                        snackbarHostState.showSnackbar(
+                            if (inQueue) linkUpdatedOfflineMsg else linkUpdatedOnlineMsg
+                        )
+                    }
                 },
                 onShareLink = { link ->
                     val shareText = if (link.title.isNotBlank()) "${link.title} - ${link.url}" else link.url
