@@ -64,9 +64,9 @@ object ShaarliJwtSigner {
 }
 
 internal object ShaarliJwtGate {
-    private const val RETRY_401_DELAY_MS = 2_100L
-    private const val COOLDOWN_AFTER_401_MS = 10_000L
-    private const val POST_REQUEST_SPACING_MS = 350L
+    private const val RETRY_401_DELAY_MS = 1_200L
+    private const val COOLDOWN_AFTER_401_MS = 3_000L
+    private const val POST_REQUEST_SPACING_MS = 150L
     private val requestMutex = Mutex()
     private val jwtMutex = Mutex()
 
