@@ -320,6 +320,15 @@ private fun buildTagSuggestionsWithDate(
     }
 }
 
+private fun mergeSummaryIntoDescription(summary: String, existingDescription: String): String {
+    val cleanSummary = summary.trim()
+    val cleanExisting = existingDescription.trim()
+    if (cleanSummary.isEmpty()) return existingDescription
+    if (cleanExisting.isEmpty()) return cleanSummary
+    if (cleanExisting.startsWith(cleanSummary)) return existingDescription
+    return "$cleanSummary\n\n$existingDescription"
+}
+
 suspend fun fetchLinkPageMeta(rawUrl: String): Result<LinkPageMeta> = withContext(Dispatchers.IO) {
     runCatching {
         val trimmed = rawUrl.trim()
@@ -412,13 +421,16 @@ suspend fun fetchLinkPageMeta(rawUrl: String): Result<LinkPageMeta> = withContex
     }
 }
 
-private fun isLikelyNetworkError(throwable: Throwable?): Boolean {
+private fun isOfflineOrAuth401Error(throwable: Throwable?): Boolean {
     var current: Throwable? = throwable
     while (current != null) {
         if (current is IOException) return true
         val name = current.javaClass.simpleName.lowercase()
         val msg = current.message.orEmpty().lowercase()
         if (
+            "401" in msg ||
+            "not authorized" in msg ||
+            "non autorisé" in msg ||
             "socket" in name ||
             "connect" in name ||
             "timeout" in name ||
@@ -559,46 +571,46 @@ fun AddLinkDialog(
                         }
                     }
 
-                    if (description.isBlank()) {
-                        OutlinedButton(
-                            enabled = !isSubmitting && !isGeneratingAi && url.trim().isNotEmpty(),
-                            onClick = {
-                                isGeneratingAi = true
-                                actionError = null
-                                scope.launch {
-                                    LinkAiSummarizer.summarizeLink(
-                                        context = context,
-                                        url = url.trim(),
-                                        title = title.trim(),
-                                        description = ""
-                                    ).onSuccess { generated ->
-                                        description = generated
-                                    }.onFailure { err ->
-                                        actionError = err.message ?: "Échec du résumé IA"
-                                    }
-                                    isGeneratingAi = false
+                    OutlinedButton(
+                        enabled = !isSubmitting && !isGeneratingAi && url.trim().isNotEmpty(),
+                        onClick = {
+                            val hadExistingDesc = description.isNotBlank()
+                            ShaarliDiagLog.diag("AI_SUMMARY_ADD_DIALOG hadDesc=$hadExistingDesc url=${url.trim()}")
+                            isGeneratingAi = true
+                            actionError = null
+                            scope.launch {
+                                LinkAiSummarizer.summarizeLink(
+                                    context = context,
+                                    url = url.trim(),
+                                    title = title.trim(),
+                                    description = description
+                                ).onSuccess { generated ->
+                                    description = mergeSummaryIntoDescription(generated, description)
+                                }.onFailure { err ->
+                                    actionError = err.message ?: "Échec du résumé IA"
                                 }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            if (isGeneratingAi) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .padding(end = 6.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Text("IA...", maxLines = 1)
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .padding(end = 4.dp)
-                                )
-                                Text("Résumé IA", maxLines = 1)
+                                isGeneratingAi = false
                             }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isGeneratingAi) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .padding(end = 6.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text("IA...", maxLines = 1)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .padding(end = 4.dp)
+                            )
+                            Text("Résumé IA", maxLines = 1)
                         }
                     }
                 }
@@ -895,46 +907,46 @@ fun EditLinkDialog(
                         }
                     }
 
-                    if (description.isBlank()) {
-                        OutlinedButton(
-                            enabled = !isSaving && !isGeneratingAi && url.trim().isNotEmpty(),
-                            onClick = {
-                                isGeneratingAi = true
-                                saveError = null
-                                scope.launch {
-                                    LinkAiSummarizer.summarizeLink(
-                                        context = context,
-                                        url = url.trim(),
-                                        title = title.trim(),
-                                        description = ""
-                                    ).onSuccess { generated ->
-                                        description = generated
-                                    }.onFailure { err ->
-                                        saveError = err.message ?: "Échec du résumé IA"
-                                    }
-                                    isGeneratingAi = false
+                    OutlinedButton(
+                        enabled = !isSaving && !isGeneratingAi && url.trim().isNotEmpty(),
+                        onClick = {
+                            val hadExistingDesc = description.isNotBlank()
+                            ShaarliDiagLog.diag("AI_SUMMARY_EDIT_DIALOG id=${link.id} hadDesc=$hadExistingDesc url=${url.trim()}")
+                            isGeneratingAi = true
+                            saveError = null
+                            scope.launch {
+                                LinkAiSummarizer.summarizeLink(
+                                    context = context,
+                                    url = url.trim(),
+                                    title = title.trim(),
+                                    description = description
+                                ).onSuccess { generated ->
+                                    description = mergeSummaryIntoDescription(generated, description)
+                                }.onFailure { err ->
+                                    saveError = err.message ?: "Échec du résumé IA"
                                 }
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            if (isGeneratingAi) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .padding(end = 6.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Text("IA...", maxLines = 1)
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .padding(end = 4.dp)
-                                )
-                                Text("Résumé IA", maxLines = 1)
+                                isGeneratingAi = false
                             }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isGeneratingAi) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .padding(end = 6.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text("IA...", maxLines = 1)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .padding(end = 4.dp)
+                            )
+                            Text("Résumé IA", maxLines = 1)
                         }
                     }
                 }
@@ -1101,7 +1113,10 @@ fun EditLinkDialog(
                                 onSaved(saved.copy(instanceUrl = effectiveInstanceUrl))
                             }
                             .onFailure { err ->
-                                if (isLikelyNetworkError(err)) {
+                                if (isOfflineOrAuth401Error(err)) {
+                                    ShaarliDiagLog.diag(
+                                        "EDIT_LINK_OFFLINE_FALLBACK id=${updated.id} reason=${err.message.orEmpty().take(80)}"
+                                    )
                                     onSaved(updated)
                                 } else {
                                     saveError = err.message ?: "Échec de la mise à jour"
