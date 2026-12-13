@@ -474,6 +474,7 @@ fun LinksScreen(
     onOpenAboutDialog: () -> Unit = {},
     onOpenAiConfigDialog: () -> Unit = {},
     onEditLink: (ShaarliLink) -> Unit = {},
+    onApplySummaryOfflineFirst: ((ShaarliLink) -> Unit)? = null,
     onShareLink: (ShaarliLink) -> Unit = {},
     onDeleteLink: (ShaarliLink) -> Unit = {}
 ) {
@@ -1125,13 +1126,18 @@ fun LinksScreen(
                 }
             },
             onPrependSummaryToDescription = { summary ->
-                ShaarliDiagLog.diag("AI_SUMMARY_PREPEND id=${target.id} chars=${summary.length}")
-                previewLink = null
-                onEditLink(
-                    target.copy(
-                        description = prependSummaryToDescription(summary, target.description)
-                    )
+                val updatedLink = target.copy(
+                    description = prependSummaryToDescription(summary, target.description)
                 )
+                ShaarliDiagLog.diag(
+                    "AI_SUMMARY_PREPEND id=${target.id} hadDescription=${target.description.isNotBlank()} chars=${summary.length}"
+                )
+                previewLink = null
+                if (onApplySummaryOfflineFirst != null) {
+                    onApplySummaryOfflineFirst(updatedLink)
+                } else {
+                    onEditLink(updatedLink)
+                }
             },
             onOpenBrowser = {
                 previewLink = null
