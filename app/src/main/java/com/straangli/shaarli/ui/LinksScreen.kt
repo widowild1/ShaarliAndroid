@@ -489,6 +489,11 @@ fun LinksScreen(
     var localThumbRefreshTick by remember { mutableIntStateOf(0) }
     val effectiveThumbRefreshTick = externalThumbRefreshTick + localThumbRefreshTick
 
+    val thumbnailsSyncedMsg = stringResource(R.string.links_thumbnails_synced)
+    val emptyUrlMsg = stringResource(R.string.links_error_empty_url)
+    val unsupportedSchemeMsg = stringResource(R.string.links_error_unsupported_scheme)
+    val noBrowserMsg = stringResource(R.string.links_error_no_browser)
+
     val triggerVisibleThumbnailsSync: () -> Unit = {
         if (!isSyncingThumbnails && links.isNotEmpty()) {
             scope.launch {
@@ -502,7 +507,7 @@ fun LinksScreen(
                         syncProgressText = "$done/$total"
                     }
                     localThumbRefreshTick += 1
-                    snackbarHostState.showSnackbar("Vignettes synchronisées.")
+                    snackbarHostState.showSnackbar(thumbnailsSyncedMsg)
                 } finally {
                     isSyncingThumbnails = false
                     syncProgressText = null
@@ -892,7 +897,10 @@ fun LinksScreen(
                                             context = context,
                                             rawUrl = item.url,
                                             scope = scope,
-                                            snackbarHostState = snackbarHostState
+                                            snackbarHostState = snackbarHostState,
+                                            emptyUrlMessage = emptyUrlMsg,
+                                            unsupportedSchemeMessage = unsupportedSchemeMsg,
+                                            noBrowserMessage = noBrowserMsg
                                         )
                                     },
                                     onLongClick = {
@@ -968,7 +976,10 @@ fun LinksScreen(
                                                     context = context,
                                                     rawUrl = item.url,
                                                     scope = scope,
-                                                    snackbarHostState = snackbarHostState
+                                                    snackbarHostState = snackbarHostState,
+                                                    emptyUrlMessage = emptyUrlMsg,
+                                                    unsupportedSchemeMessage = unsupportedSchemeMsg,
+                                                    noBrowserMessage = noBrowserMsg
                                                 )
                                             },
                                             modifier = Modifier.size(36.dp)
@@ -1023,7 +1034,10 @@ fun LinksScreen(
                                             context = context,
                                             rawUrl = item.url,
                                             scope = scope,
-                                            snackbarHostState = snackbarHostState
+                                            snackbarHostState = snackbarHostState,
+                                            emptyUrlMessage = emptyUrlMsg,
+                                            unsupportedSchemeMessage = unsupportedSchemeMsg,
+                                            noBrowserMessage = noBrowserMsg
                                         )
                                     }
                                 )
@@ -1145,7 +1159,10 @@ fun LinksScreen(
                     context = context,
                     rawUrl = target.url,
                     scope = scope,
-                    snackbarHostState = snackbarHostState
+                    snackbarHostState = snackbarHostState,
+                    emptyUrlMessage = emptyUrlMsg,
+                    unsupportedSchemeMessage = unsupportedSchemeMsg,
+                    noBrowserMessage = noBrowserMsg
                 )
             },
             onEdit = {
@@ -1180,6 +1197,7 @@ private fun LinkPreviewDialog(
 
     val summaryCopiedMsg = stringResource(R.string.links_ai_summary_copied)
     val urlCopiedMsg = stringResource(R.string.links_url_copied)
+    val aiSummaryFailedMsg = stringResource(R.string.links_ai_summary_failed)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1301,7 +1319,7 @@ private fun LinkPreviewDialog(
                             ).onSuccess { generated ->
                                 summaryText = generated
                             }.onFailure { err ->
-                                summaryError = err.message ?: "Échec du résumé IA"
+                                summaryError = err.message ?: aiSummaryFailedMsg
                             }
                             isSummarizing = false
                         }
@@ -1589,11 +1607,14 @@ private fun openLinkInBrowser(
     context: Context,
     rawUrl: String,
     scope: CoroutineScope,
-    snackbarHostState: SnackbarHostState
+    snackbarHostState: SnackbarHostState,
+    emptyUrlMessage: String,
+    unsupportedSchemeMessage: String,
+    noBrowserMessage: String
 ) {
     val trimmed = rawUrl.trim()
     if (trimmed.isEmpty()) {
-        scope.launch { snackbarHostState.showSnackbar("URL du lien vide.") }
+        scope.launch { snackbarHostState.showSnackbar(emptyUrlMessage) }
         return
     }
 
@@ -1609,7 +1630,7 @@ private fun openLinkInBrowser(
     val uri = Uri.parse(normalizedUrl)
     val scheme = uri.scheme?.lowercase()
     if (scheme != "http" && scheme != "https") {
-        scope.launch { snackbarHostState.showSnackbar("Schéma d'URL non pris en charge.") }
+        scope.launch { snackbarHostState.showSnackbar(unsupportedSchemeMessage) }
         return
     }
 
@@ -1621,7 +1642,7 @@ private fun openLinkInBrowser(
         context.startActivity(intent)
     } catch (_: ActivityNotFoundException) {
         scope.launch {
-            snackbarHostState.showSnackbar("Aucun navigateur disponible pour ouvrir ce lien.")
+            snackbarHostState.showSnackbar(noBrowserMessage)
         }
     }
 }
