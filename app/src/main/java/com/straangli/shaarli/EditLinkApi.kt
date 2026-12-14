@@ -198,6 +198,9 @@ class ShaarliRestLinkUpdater(
                         ShaarliDiagLog.http(
                             "PUT ${connection.url} reqProps=$reqProps -> code=$code body=$responseBody"
                         )
+                        if (code !in 200..299) {
+                            error("Erreur HTTP $code : $responseBody")
+                        }
                         code to responseBody
                     } finally {
                         connection.disconnect()
@@ -244,6 +247,9 @@ class ShaarliRestLinkUpdater(
                         ShaarliDiagLog.http(
                             "DELETE ${connection.url} reqProps=$reqProps -> code=$code body=$body"
                         )
+                        if (code !in 200..299) {
+                            error("Erreur HTTP $code : $body")
+                        }
                         code to body
                     } finally {
                         connection.disconnect()
@@ -321,6 +327,9 @@ class ShaarliInfoApiClient(
                         ShaarliDiagLog.http(
                             "GET ${connection.url} reqProps=$reqProps -> code=$code body=$body"
                         )
+                        if (code !in 200..299) {
+                            error("Erreur HTTP $code : $body")
+                        }
                         code to body
                     } finally {
                         connection.disconnect()
