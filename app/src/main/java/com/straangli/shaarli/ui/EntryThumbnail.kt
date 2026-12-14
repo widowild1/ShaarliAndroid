@@ -435,6 +435,19 @@ object EntryThumbnailResolver {
                     ShaarliDiagLog.diag(
                         "THUMB_PW_OK status=$code auth=$authMode elapsedMs=${elapsedMs}ms entries=${parsed.size}"
                     )
+                    if (parsed.isEmpty()) {
+                        val markerIndex = html.indexOf("picwall", ignoreCase = true)
+                            .takeIf { it >= 0 }
+                            ?: html.indexOf("cache/thumb", ignoreCase = true).takeIf { it >= 0 }
+                        val snippet = if (markerIndex != null) {
+                            val start = (markerIndex - 80).coerceAtLeast(0)
+                            val end = (markerIndex + 260).coerceAtMost(html.length)
+                            html.substring(start, end)
+                        } else {
+                            html.take(260)
+                        }.replace(Regex("""\s+"""), " ").trim()
+                        ShaarliDiagLog.diag("THUMB_PW_HTML len=${html.length} snippet=$snippet")
+                    }
                     parsed
                 } catch (e: Exception) {
                     val elapsedMs = System.currentTimeMillis() - startMs
