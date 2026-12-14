@@ -228,7 +228,7 @@ class ShaarliRestApiV1(
             if (pageResult.isFailure) {
                 val firstErr = pageResult.exceptionOrNull()
                 val (code, _) = firstErr?.let(::extractHttpErrorCodeAndBody) ?: (null to "")
-                if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == 429 || code == HttpURLConnection.HTTP_UNAVAILABLE) {
+                if (code == 429 || code == HttpURLConnection.HTTP_UNAVAILABLE) {
                     ShaarliDiagLog.diag("PAGE_FETCH_RETRY offset=$currentOffset code=$code delayMs=1300")
                     delay(1_300L)
                     pageResult = fetchLinks(
