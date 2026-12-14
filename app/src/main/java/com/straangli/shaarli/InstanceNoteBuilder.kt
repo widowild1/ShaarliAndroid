@@ -12,10 +12,10 @@ object DateTagHelper {
         tags: List<String>,
         date: LocalDate = LocalDate.now()
     ): List<String> {
-        val tag = todayTag(date)
+        val tag = todayTag(date).removePrefix("#").trim()
         val normalized = tags
             .flatMap { it.split(',', ' ') }
-            .map { it.trim() }
+            .map { it.trim().removePrefix("#").trim() }
             .filter { it.isNotEmpty() }
 
         return if (normalized.any { it.equals(tag, ignoreCase = true) }) {
@@ -31,7 +31,7 @@ object DateTagHelper {
     ): String {
         val parts = rawTags
             .split(',', ' ')
-            .map { it.trim() }
+            .map { it.trim().removePrefix("#").trim() }
             .filter { it.isNotEmpty() }
         return ensureDateTag(parts, date).joinToString(" ")
     }
