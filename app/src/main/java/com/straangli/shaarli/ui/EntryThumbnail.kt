@@ -60,7 +60,7 @@ object EntryThumbnailResolver {
     private const val MAX_HTML_READ_CHARS = 80_000
     private const val MAX_PICTURE_WALL_CHARS = 1_500_000
     private const val PICTURE_WALL_CACHE_TTL_MS = 5 * 60 * 1000L
-    private const val PAGE_META_CACHE_TTL_MS = 15 * 60 * 1000L
+    private const val PAGE_META_CACHE_TTL_MS = 30 * 1000L
     private const val THUMB_DIR_NAME = "shaarli_thumbs"
     private const val MAX_THUMB_CACHE_BYTES = 50L * 1024L * 1024L
     private const val MAX_THUMB_AGE_MS = 30L * 24L * 60L * 60L * 1000L
@@ -107,11 +107,11 @@ object EntryThumbnailResolver {
     private val contentAttrRegex = Regex("""\bcontent\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
 
     private val pictureFrameRegex = Regex(
-        """<div\b[^>]*class=["'][^"']*picwall-pictureframe[^"']*["'][^>]*>(.*?)</div>""",
+        """<div\b[^>]*class=["'][^"']*picwall-pictureframe[^"']*["'][^>]*>(.*?)(?=<div\b[^>]*class=["'][^"']*picwall-pictureframe[^"']*["']|</main>|</body>|$)""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
     private val dataSrcThumbRegex = Regex(
-        """data-src=["']([^"']*/cache/thumb/[^"']+)["']""",
+        """data-src=["']([^"']+)["']""",
         RegexOption.IGNORE_CASE
     )
     private val frameHrefRegex = Regex(
@@ -119,7 +119,7 @@ object EntryThumbnailResolver {
         RegexOption.IGNORE_CASE
     )
     private val thumbSrcRegex = Regex(
-        """/cache/thumb/[A-Za-z0-9]+/[A-Za-z0-9._-]+""",
+        """(?:/cache/thumb/[A-Za-z0-9]+/[A-Za-z0-9._-]+|https?://[^\s"'<>)]+/cache/thumb/[^\s"'<>)]+)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -134,6 +134,10 @@ object EntryThumbnailResolver {
     }
 
     private fun putPageMetaCache(pageUrl: String, imageUrl: String) {
+        if (imageUrl.isBlank()) {
+            resolvedPageMetaCache.remove(pageUrl)
+            return
+        }
         resolvedPageMetaCache.put(
             pageUrl,
             PageMetaCacheEntry(
@@ -317,11 +321,7 @@ object EntryThumbnailResolver {
         return cached.imageUrl.ifBlank { null }
     }
 
-    fun isKnownWithoutThumbnail(linkUrl: String): Boolean {
-        val normalizedPage = normalizeHttpUrl(linkUrl) ?: return false
-        val entry = getValidPageMetaEntry(normalizedPage) ?: return false
-        return entry.imageUrl.isBlank()
-    }
+    fun isKnownWithoutThumbnail(linkUrl: String): Boolean = false
 
     private fun canonicalLookupKeys(rawUrl: String): List<String> {
         val normalized = normalizeHttpUrl(rawUrl) ?: return emptyList()
