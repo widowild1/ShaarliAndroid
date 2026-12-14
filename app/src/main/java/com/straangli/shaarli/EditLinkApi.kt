@@ -64,6 +64,7 @@ object ShaarliJwtSigner {
 }
 
 internal object ShaarliJwtGate {
+    private const val MAX_401_RETRIES = 2
     private const val RETRY_401_DELAY_MS = 1_200L
     private const val COOLDOWN_AFTER_401_MS = 3_000L
     private const val POST_REQUEST_SPACING_MS = 150L
@@ -115,35 +116,33 @@ internal object ShaarliJwtGate {
         }
 
         try {
-            val firstToken = nextToken(cleanSecret)
-            val (firstCode, firstBody) = sendOnce(firstToken)
-            if (firstCode in 200..299) {
-                if (last401FailureSecretHash == secretHash) {
-                    last401FailureSecretHash = null
-                }
-                return@withLock onSuccessBody(firstBody)
-            }
+            var attempt = 0
+            while (true) {
+                val token = nextToken(cleanSecret)
+                val (code, body) = sendOnce(token)
 
-            if (firstCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
-                ShaarliDiagLog.diag("JWT_401_RETRY delayMs=$RETRY_401_DELAY_MS")
-                delay(RETRY_401_DELAY_MS)
-                val retryToken = nextToken(cleanSecret)
-                val (retryCode, retryBody) = sendOnce(retryToken)
-                if (retryCode in 200..299) {
+                if (code in 200..299) {
                     if (last401FailureSecretHash == secretHash) {
                         last401FailureSecretHash = null
                     }
-                    return@withLock onSuccessBody(retryBody)
+                    return@withLock onSuccessBody(body)
                 }
-                if (retryCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED && attempt < MAX_401_RETRIES) {
+                    attempt++
+                    ShaarliDiagLog.diag("JWT_401_RETRY attempt=$attempt/$MAX_401_RETRIES delayMs=$RETRY_401_DELAY_MS")
+                    delay(RETRY_401_DELAY_MS)
+                    continue
+                }
+
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
                     last401FailureSecretHash = secretHash
                     last401FailureAtMs = System.currentTimeMillis()
                     ShaarliDiagLog.diag("JWT_401_RETRY_FAILED cooldownMs=$COOLDOWN_AFTER_401_MS")
                 }
-                error(formatHttpError(retryCode, retryBody))
-            }
 
-            error(formatHttpError(firstCode, firstBody))
+                error(formatHttpError(code, body))
+            }
         } finally {
             delay(POST_REQUEST_SPACING_MS)
         }
