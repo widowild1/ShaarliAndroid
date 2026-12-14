@@ -108,7 +108,8 @@ fun AboutDialog(
                         version = fetched,
                         globalCounter = currentInfo?.globalCounter,
                         privateCounter = currentInfo?.privateCounter,
-                        timezone = currentInfo?.timezone
+                        timezone = currentInfo?.timezone,
+                        settings = currentInfo?.settings ?: ShaarliInstanceSettings()
                     )
                 )
             }
