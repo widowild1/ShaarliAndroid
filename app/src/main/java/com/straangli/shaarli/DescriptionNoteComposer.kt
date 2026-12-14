@@ -47,15 +47,23 @@ object InstanceNoteBuilder {
 
     fun buildTargetUrl(cleanBaseUrl: String, targetPathOrId: String?): String {
         if (cleanBaseUrl.isEmpty()) return ""
+        val effectiveBase = if (
+            cleanBaseUrl.startsWith("http://", ignoreCase = true) ||
+            cleanBaseUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            cleanBaseUrl
+        } else {
+            "https://$cleanBaseUrl"
+        }
         val rawTarget = targetPathOrId?.trim().orEmpty()
-        if (rawTarget.isEmpty()) return cleanBaseUrl
+        if (rawTarget.isEmpty()) return effectiveBase
 
         return when {
             rawTarget.startsWith("http://") || rawTarget.startsWith("https://") -> rawTarget
-            rawTarget.startsWith("?") || rawTarget.startsWith("#") -> "$cleanBaseUrl/$rawTarget"
-            rawTarget.startsWith("/") -> "$cleanBaseUrl$rawTarget"
-            rawTarget.all { it.isDigit() } -> "$cleanBaseUrl/?$rawTarget"
-            else -> "$cleanBaseUrl/$rawTarget"
+            rawTarget.startsWith("?") || rawTarget.startsWith("#") -> "$effectiveBase/$rawTarget"
+            rawTarget.startsWith("/") -> "$effectiveBase$rawTarget"
+            rawTarget.all { it.isDigit() } -> "$effectiveBase/?$rawTarget"
+            else -> "$effectiveBase/$rawTarget"
         }
     }
 
