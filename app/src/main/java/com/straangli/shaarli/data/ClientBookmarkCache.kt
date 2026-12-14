@@ -2,6 +2,7 @@ package com.straangli.shaarli.data
 
 import android.content.Context
 import com.straangli.shaarli.ShaarliInstanceInfo
+import com.straangli.shaarli.ShaarliInstanceSettings
 import com.straangli.shaarli.ShaarliTagItem
 import java.io.File
 import org.json.JSONArray
@@ -100,7 +101,9 @@ class ClientBookmarkCache(context: Context) {
                             description = obj.optString("description", ""),
                             tags = parsedTags,
                             isPrivate = privateFlag,
-                            created = cleanDateString(obj.optString("created", ""))
+                            created = cleanDateString(obj.optString("created", "")),
+                            updated = cleanDateString(obj.optString("updated", "")),
+                            shorturl = obj.optString("shorturl", "").trim()
                         )
                     )
                 }
@@ -126,7 +129,18 @@ class ClientBookmarkCache(context: Context) {
                 } else {
                     cleanCreated
                 }
-                deduped[key] = link.copy(created = finalCreated)
+                val cleanUpdated = cleanDateString(link.updated)
+                val finalUpdated = if (cleanUpdated.isBlank() && prev != null) {
+                    cleanDateString(prev.updated)
+                } else {
+                    cleanUpdated
+                }
+                val cleanShorturl = link.shorturl.trim().ifBlank { prev?.shorturl.orEmpty().trim() }
+                deduped[key] = link.copy(
+                    created = finalCreated,
+                    updated = finalUpdated,
+                    shorturl = cleanShorturl
+                )
             }
         }
         val normalizedList = deduped.values.toList()
@@ -143,6 +157,8 @@ class ClientBookmarkCache(context: Context) {
                         .put("tags", JSONArray(link.tags))
                         .put("isPrivate", link.isPrivate)
                         .put("created", cleanDateString(link.created))
+                        .put("updated", cleanDateString(link.updated))
+                        .put("shorturl", link.shorturl.trim())
                 )
             }
             writeAtomicallyIfWithinLimit(linksFile, array.toString())
@@ -160,9 +176,17 @@ class ClientBookmarkCache(context: Context) {
             existingMatch != null &&
             cleanDateString(existingMatch.created).isNotBlank()
         ) {
-            link.copy(created = cleanDateString(existingMatch.created))
+            link.copy(
+                created = cleanDateString(existingMatch.created),
+                updated = cleanDateString(link.updated).ifBlank { cleanDateString(existingMatch.updated) },
+                shorturl = link.shorturl.trim().ifBlank { existingMatch.shorturl.trim() }
+            )
         } else {
-            link.copy(created = cleanDateString(link.created))
+            link.copy(
+                created = cleanDateString(link.created),
+                updated = cleanDateString(link.updated).ifBlank { existingMatch?.let { cleanDateString(it.updated) }.orEmpty() },
+                shorturl = link.shorturl.trim().ifBlank { existingMatch?.shorturl.orEmpty().trim().orEmpty() }
+            )
         }
         val updated = if (current.any { it.id == mergedLink.id && mergedLink.id != 0 }) {
             current.map { if (it.id == mergedLink.id) mergedLink else it }
@@ -221,8 +245,31 @@ class ClientBookmarkCache(context: Context) {
         if (!infoFile.exists() || infoFile.length() > MAX_CACHE_BYTES) return null
         return runCatching {
             val obj = JSONObject(infoFile.readText(Charsets.UTF_8))
+            val titleVal = obj.optString("title", "")
+            val timezoneVal = obj.optString("timezone", "").ifBlank { null }
+            val settingsObj = obj.optJSONObject("settings")
+            val plugins = buildList {
+                val arr = settingsObj?.optJSONArray("enabledPlugins")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val p = arr.optString(i).trim()
+                        if (p.isNotEmpty()) add(p)
+                    }
+                }
+            }
+            val parsedSettings = if (settingsObj != null) {
+                ShaarliInstanceSettings(
+                    title = settingsObj.optString("title", titleVal),
+                    headerLink = settingsObj.optString("headerLink", ""),
+                    timezone = settingsObj.optString("timezone", "").ifBlank { timezoneVal },
+                    defaultPrivateLinks = settingsObj.optBoolean("defaultPrivateLinks", false),
+                    enabledPlugins = plugins
+                )
+            } else {
+                ShaarliInstanceSettings(title = titleVal, timezone = timezoneVal)
+            }
             ShaarliInstanceInfo(
-                title = obj.optString("title", ""),
+                title = titleVal,
                 version = obj.optString("version", ""),
                 globalCounter = if (obj.has("globalCounter") && !obj.isNull("globalCounter")) {
                     obj.optInt("globalCounter")
@@ -234,7 +281,8 @@ class ClientBookmarkCache(context: Context) {
                 } else {
                     null
                 },
-                timezone = obj.optString("timezone", "").ifBlank { null }
+                timezone = timezoneVal,
+                settings = parsedSettings
             ).also { memoryInfo = it }
         }.getOrNull()
     }
@@ -242,12 +290,19 @@ class ClientBookmarkCache(context: Context) {
     fun saveInstanceInfo(info: ShaarliInstanceInfo) = synchronized(lock) {
         memoryInfo = info
         runCatching {
+            val settingsJson = JSONObject()
+                .put("title", info.settings.title)
+                .put("headerLink", info.settings.headerLink)
+                .put("timezone", info.settings.timezone ?: JSONObject.NULL)
+                .put("defaultPrivateLinks", info.settings.defaultPrivateLinks)
+                .put("enabledPlugins", JSONArray(info.settings.enabledPlugins))
             val obj = JSONObject()
                 .put("title", info.title)
                 .put("version", info.version)
                 .put("globalCounter", info.globalCounter ?: JSONObject.NULL)
                 .put("privateCounter", info.privateCounter ?: JSONObject.NULL)
                 .put("timezone", info.timezone ?: JSONObject.NULL)
+                .put("settings", settingsJson)
             writeAtomicallyIfWithinLimit(infoFile, obj.toString())
         }
     }
