@@ -718,7 +718,7 @@ fun LinksScreen(
                 )
             }
 
-            if (isShowingCachedFallback) {
+            if (isShowingCachedFallback || cachedLinksCount > 0) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -726,20 +726,26 @@ fun LinksScreen(
                         .fillMaxWidth()
                         .padding(top = 6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.CloudOff,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.links_cache_fallback_notice),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
+                    if (isShowingCachedFallback) {
+                        Icon(
+                            imageVector = Icons.Default.CloudOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.links_cache_fallback_notice),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                     if (cachedLinksCount > 0) {
                         Text(
-                            text = "• ${context.getString(R.string.links_cache_count_badge, cachedLinksCount)}",
+                            text = if (isShowingCachedFallback) {
+                                "• ${context.getString(R.string.links_cache_count_badge, cachedLinksCount)}"
+                            } else {
+                                context.getString(R.string.links_cache_count_badge, cachedLinksCount)
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.secondary
                         )
