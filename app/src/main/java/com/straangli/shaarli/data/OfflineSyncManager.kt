@@ -410,7 +410,7 @@ class OfflineSyncManager(
                     saveQueueToDisk(remaining)
                 }
 
-                if (refreshRemote && remaining.isEmpty() && !encountered401) {
+                iif (refreshRemote && remaining.isEmpty() && !encountered401) {
                     val fetched = remoteFetchAllLinks()
                     if (fetched.isSuccess) {
                         val serverLinks = fetched.getOrThrow()
