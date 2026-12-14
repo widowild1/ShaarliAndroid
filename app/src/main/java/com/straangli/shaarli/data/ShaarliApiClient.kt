@@ -36,6 +36,13 @@ data class NewShaarliLink(
 
 class ShaarliApiClient {
 
+    private fun extractIdFromLocationHeader(locationHeader: String?): Int? {
+        if (locationHeader.isNullOrBlank()) return null
+        val cleaned = locationHeader.trim().substringBefore('?').substringBefore('#').trimEnd('/')
+        val segment = cleaned.substringAfterLast('/', "")
+        return segment.toIntOrNull()?.takeIf { it > 0 }
+    }
+
     suspend fun fetchLinks(
         config: ShaarliConfig,
         query: String = "",
@@ -191,6 +198,7 @@ class ShaarliApiClient {
             }.toString()
 
             val endpoint = "$cleanBase/api/v1/links"
+            var locationId: Int? = null
 
             ShaarliJwtGate.runWithSingle401Retry(
                 apiSecret = config.apiSecret,
@@ -210,6 +218,7 @@ class ShaarliApiClient {
                             writer.flush()
                         }
                         val code = conn.responseCode
+                        locationId = extractIdFromLocationHeader(conn.getHeaderField("Location"))
                         val stream = if (code in 200..299 || code == HttpURLConnection.HTTP_CONFLICT) {
                             conn.inputStream ?: conn.errorStream
                         } else {
@@ -231,7 +240,7 @@ class ShaarliApiClient {
                 },
                 onSuccessBody = { body ->
                     val trimmed = body.trim()
-                    if (trimmed.isEmpty()) {
+                    val parsedLink = if (trimmed.isEmpty()) {
                         ShaarliLink(
                             id = 0,
                             title = resolvedTitle,
@@ -254,6 +263,11 @@ class ShaarliApiClient {
                             }
                             else -> error("Réponse JSON inattendue lors de la création du lien")
                         }
+                    }
+                    if (parsedLink.id == 0 && locationId != null) {
+                        parsedLink.copy(id = locationId!!)
+                    } else {
+                        parsedLink
                     }
                 }
             )
