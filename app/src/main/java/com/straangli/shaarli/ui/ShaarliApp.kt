@@ -484,7 +484,6 @@ fun ShaarliApp(
                 currentOffset = 0,
                 expectedTotal = existingBeforeSync.size.takeIf { it > 0 }
             )
-            var authRejected401 = false
             try {
                 val safePageSize = pageSize.coerceIn(1, 100)
                 val safeSpacingMs = pageSpacingMs.coerceAtLeast(0L)
@@ -492,7 +491,7 @@ fun ShaarliApp(
                 val collected = mutableListOf<ShaarliLink>()
                 var expectedTotal: Int? = null
                 var consecutiveFailedPages = 0
-                val retryDelays = listOf(500L, 1_200L)
+                val retryDelays = listOf(800L, 1_800L, 3_500L, 6_000L)
 
                 while (true) {
                     var pageLoaded = false
@@ -570,23 +569,20 @@ fun ShaarliApp(
                         }
                     }
 
-                    if (pageHad401) {
-                        authRejected401 = true
-                        errorMessage = "401 Not authorized"
-                        reachedEnd = true
-                    }
-
-                    if (authRejected401 || reachedEnd) break
+                    if (reachedEnd) break
                     if (!pageLoaded) {
                         consecutiveFailedPages += 1
-                        if (consecutiveFailedPages >= 3) break
+                        ShaarliDiagLog.diag(
+                            "FULL_SYNC_PAGE_SKIP offset=$currentOffset consecutiveFailed=$consecutiveFailedPages was401=$pageHad401 collected=${collected.size}"
+                        )
+                        if (consecutiveFailedPages >= 5) break
                         currentOffset += safePageSize
                         if (expectedTotal != null && currentOffset >= expectedTotal) break
                         if (currentOffset > 50_000) break
                         continue
                     }
 
-                    val nextStepDelay = maxOf(safeSpacingMs, if (hadRetryOnPage) 400L else 200L)
+                    val nextStepDelay = maxOf(safeSpacingMs, if (hadRetryOnPage) 600L else 250L)
                     if (nextStepDelay > 0L) {
                         delay(nextStepDelay)
                     }
