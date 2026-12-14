@@ -90,7 +90,7 @@ fun TagsScreen(
             isLoading = !hasCache
             errorMessage = null
 
-            api.fetchTags()
+            api.fetchTags(fetchAllLimit = true)
                 .onSuccess { fetched ->
                     tags = fetched
                     cache.saveTags(fetched)
@@ -290,9 +290,17 @@ fun TagsScreen(
                                 oldTagName = target.name,
                                 newTagName = cleaned
                             )
-                                .onSuccess {
+                                .onSuccess { renamed ->
+                                    val resolvedName = renamed.name.trim().removePrefix("#").ifBlank { cleaned }
                                     val updated = tags.map {
-                                        if (it.name == target.name) it.copy(name = cleaned) else it
+                                        if (it.name == target.name) {
+                                            it.copy(
+                                                name = resolvedName,
+                                                count = if (renamed.count > 0) renamed.count else it.count
+                                            )
+                                        } else {
+                                            it
+                                        }
                                     }
                                     tags = updated
                                     cache.saveTags(updated)
