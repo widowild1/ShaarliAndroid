@@ -70,8 +70,9 @@ object EntryThumbnailResolver {
         val cachedAtMs: Long
     )
 
-    private val bitmapCache = object : LruCache<String, ImageBitmap>(64) {}
-    private val resolvedPageMetaCache = object : LruCache<String, PageMetaCacheEntry>(128) {}
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(128) {}
+    private val resolvedPageMetaCache = object : LruCache<String, PageMetaCacheEntry>(256) {}
+    private val cacheLock = Any()
     private val pictureWallMutex = Mutex()
 
     @Volatile
@@ -134,26 +135,54 @@ object EntryThumbnailResolver {
     }
 
     private fun putPageMetaCache(pageUrl: String, imageUrl: String) {
-        if (imageUrl.isBlank()) {
-            resolvedPageMetaCache.remove(pageUrl)
-            return
-        }
-        resolvedPageMetaCache.put(
-            pageUrl,
-            PageMetaCacheEntry(
-                imageUrl = imageUrl,
-                cachedAtMs = System.currentTimeMillis()
+        synchronized(cacheLock) {
+            if (imageUrl.isBlank()) {
+                resolvedPageMetaCache.remove(pageUrl)
+                return
+            }
+            resolvedPageMetaCache.put(
+                pageUrl,
+                PageMetaCacheEntry(
+                    imageUrl = imageUrl,
+                    cachedAtMs = System.currentTimeMillis()
+                )
             )
-        )
+        }
     }
 
     private fun getValidPageMetaEntry(pageUrl: String): PageMetaCacheEntry? {
-        val entry = resolvedPageMetaCache.get(pageUrl) ?: return null
-        if ((System.currentTimeMillis() - entry.cachedAtMs) > PAGE_META_CACHE_TTL_MS) {
-            resolvedPageMetaCache.remove(pageUrl)
-            return null
+        synchronized(cacheLock) {
+            val entry = resolvedPageMetaCache.get(pageUrl) ?: return null
+            if ((System.currentTimeMillis() - entry.cachedAtMs) > PAGE_META_CACHE_TTL_MS) {
+                resolvedPageMetaCache.remove(pageUrl)
+                return null
+            }
+            return entry
         }
-        return entry
+    }
+
+    private fun removePageMetaEntry(pageUrl: String) {
+        synchronized(cacheLock) {
+            resolvedPageMetaCache.remove(pageUrl)
+        }
+    }
+
+    private fun putBitmapCache(imageUrl: String, bitmap: ImageBitmap) {
+        synchronized(cacheLock) {
+            bitmapCache.put(imageUrl, bitmap)
+        }
+    }
+
+    private fun getBitmapFromMemory(imageUrl: String): ImageBitmap? {
+        synchronized(cacheLock) {
+            return bitmapCache.get(imageUrl)
+        }
+    }
+
+    private fun removeBitmapFromMemory(imageUrl: String) {
+        synchronized(cacheLock) {
+            bitmapCache.remove(imageUrl)
+        }
     }
 
     fun configureInstanceBaseUrl(baseUrl: String?) {
@@ -232,7 +261,7 @@ object EntryThumbnailResolver {
             runCatching { file.setLastModified(System.currentTimeMillis()) }
             val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
             bitmap.asImageBitmap().also {
-                bitmapCache.put(imageUrl, it)
+                putBitmapCache(imageUrl, it)
                 ShaarliDiagLog.diag("THUMB_DISK_HIT url=$imageUrl")
             }
         } catch (_: Exception) {
@@ -311,7 +340,7 @@ object EntryThumbnailResolver {
     }
 
     fun getCached(url: String): ImageBitmap? {
-        bitmapCache.get(url)?.let { return it }
+        getBitmapFromMemory(url)?.let { return it }
         return readDiskBitmap(url)
     }
 
@@ -555,9 +584,9 @@ object EntryThumbnailResolver {
         val directUrl = resolveThumbnailUrl(linkUrl, description)
         val normalizedPage = normalizeHttpUrl(linkUrl)
         if (forceReload && normalizedPage != null) {
-            resolvedPageMetaCache.remove(normalizedPage)
+            removePageMetaEntry(normalizedPage)
             canonicalLookupKeys(linkUrl).forEach { key ->
-                resolvedPageMetaCache.remove(key)
+                removePageMetaEntry(key)
             }
         }
 
@@ -576,7 +605,11 @@ object EntryThumbnailResolver {
         }
 
         if (forceReload) {
-            bitmapCache.remove(candidateUrl)
+            val existingCached = getCached(candidateUrl)
+            if (existingCached != null) {
+                return candidateUrl
+            }
+            removeBitmapFromMemory(candidateUrl)
             removeDiskFile(candidateUrl)
         }
         val loaded = loadBitmap(candidateUrl)
@@ -707,7 +740,7 @@ object EntryThumbnailResolver {
             return null
         }
 
-        bitmapCache.get(imageUrl)?.let { cached ->
+        getBitmapFromMemory(imageUrl)?.let { cached ->
             ShaarliDiagLog.diag("THUMB_CACHE_HIT url=$imageUrl")
             return cached
         }
@@ -744,7 +777,7 @@ object EntryThumbnailResolver {
                 }
                 writeDiskBytes(imageUrl, bytes)
                 val imageBitmap = bitmap.asImageBitmap()
-                bitmapCache.put(imageUrl, imageBitmap)
+                putBitmapCache(imageUrl, imageBitmap)
                 ShaarliDiagLog.diag(
                     "THUMB_OK status=$code elapsedMs=${elapsedMs}ms size=${bitmap.width}x${bitmap.height} url=$imageUrl"
                 )
