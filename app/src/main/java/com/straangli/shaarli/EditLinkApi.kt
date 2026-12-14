@@ -226,7 +226,7 @@ class ShaarliRestLinkUpdater(
 
             val endpoint = URL("$cleanBase/api/v1/links/$linkId")
 
-            ShaarliJwtGate.runWithSingle401Retry(
+            ShaarliJwtGate.runWithSingle401Retry<Unit>(
                 apiSecret = cleanSecret,
                 sendOnce = { jwt ->
                     val connection = (endpoint.openConnection() as HttpURLConnection).apply {
@@ -255,7 +255,7 @@ class ShaarliRestLinkUpdater(
                         connection.disconnect()
                     }
                 },
-                onSuccessBody = { Unit }
+                onSuccessBody = { _ -> Unit }
             )
         }
     }
