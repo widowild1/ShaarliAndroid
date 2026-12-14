@@ -90,6 +90,11 @@ class OfflineSyncManager(
         return message.contains("401") || message.contains("Not authorized", ignoreCase = true)
     }
 
+    private fun isNotFoundError(throwable: Throwable?): Boolean {
+        val message = throwable?.message.orEmpty()
+        return Regex("""\b404\b""").containsMatchIn(message)
+    }
+
     fun checkCurrentConnectivity(): Boolean {
         return try {
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -196,9 +201,9 @@ class OfflineSyncManager(
     }
 
     /**
-     * Crée ou note un lien en mode offline-first :
-     * - Met à jour immédiatement le cache local (sans erreur réseau).
-     * - Envoie au serveur si en ligne, sinon met en file d'attente pour rejeu automatique.
+- Crée ou note un lien en mode offline-first :
+- - Met à jour immédiatement le cache local (sans erreur réseau).
+- - Envoie au serveur si en ligne, sinon met en file d'attente pour rejeu automatique.
      */
     suspend fun createLinkOfflineFirst(draft: ShaarliLink): ShaarliLink {
         val localLink = if (draft.id <= 0) {
@@ -277,7 +282,7 @@ class OfflineSyncManager(
 
         if (checkCurrentConnectivity()) {
             val remoteResult = remoteDeleteLink(target)
-            if (remoteResult.isSuccess) {
+            if (remoteResult.isSuccess || isNotFoundError(remoteResult.exceptionOrNull())) {
                 ShaarliDiagLog.diag("OFFLINE_DEL_SYNCED id=${target.id}")
                 return
             }
@@ -314,8 +319,8 @@ class OfflineSyncManager(
     }
 
     /**
-     * Rejoue la file d'attente lorsque la connexion est disponible, puis rafraîchit le cache local
-     * depuis le serveur si demandé. N'écrase pas les éléments encore en attente.
+- Rejoue la file d'attente lorsque la connexion est disponible, puis rafraîchit le cache local
+- depuis le serveur si demandé. N'écrase pas les éléments encore en attente.
      */
     suspend fun flushQueueAndRefresh(refreshRemote: Boolean = true): Result<List<ShaarliLink>> {
         if (!checkCurrentConnectivity()) {
@@ -376,6 +381,8 @@ class OfflineSyncManager(
                                     )
                                 }
                                 ShaarliDiagLog.diag("OFFLINE_EDIT_SYNCED id=${synced.id}")
+                            } else if (isNotFoundError(res.exceptionOrNull())) {
+                                ShaarliDiagLog.diag("OFFLINE_EDIT_404_DROPPED id=${op.link.id}")
                             } else {
                                 if (isUnauthorizedError(res.exceptionOrNull())) {
                                     encountered401 = true
@@ -386,7 +393,7 @@ class OfflineSyncManager(
                         }
                         PendingActionType.DELETE -> {
                             val res = remoteDeleteLink(op.link)
-                            if (res.isSuccess) {
+                            if (res.isSuccess || isNotFoundError(res.exceptionOrNull())) {
                                 ShaarliDiagLog.diag("OFFLINE_DEL_SYNCED id=${op.link.id}")
                             } else {
                                 if (isUnauthorizedError(res.exceptionOrNull())) {
