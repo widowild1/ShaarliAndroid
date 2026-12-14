@@ -410,15 +410,24 @@ class OfflineSyncManager(
                     saveQueueToDisk(remaining)
                 }
 
-                iif (refreshRemote && remaining.isEmpty() && !encountered401) {
+                if (refreshRemote && remaining.isEmpty() && !encountered401) {
                     val fetched = remoteFetchAllLinks()
                     if (fetched.isSuccess) {
                         val serverLinks = fetched.getOrThrow()
                         stateMutex.withLock {
-                            saveLinksToDisk(serverLinks)
+                            val currentLinks = _cachedLinks.value
+                            val mergedLinks = if (serverLinks.isEmpty() && currentLinks.isNotEmpty()) {
+                                currentLinks
+                            } else {
+                                val merged = (serverLinks + currentLinks.filterNot { existing ->
+                                    serverLinks.any { it.id == existing.id }
+                                }).distinctBy { it.id }
+                                if (currentLinks.size > merged.size) currentLinks else merged
+                            }
+                            saveLinksToDisk(mergedLinks)
+                            ShaarliDiagLog.diag("OFFLINE_REFRESH_OK count=${mergedLinks.size}")
+                            return@withLock Result.success(mergedLinks)
                         }
-                        ShaarliDiagLog.diag("OFFLINE_REFRESH_OK count=${serverLinks.size}")
-                        return@withLock Result.success(serverLinks)
                     }
                 }
 
