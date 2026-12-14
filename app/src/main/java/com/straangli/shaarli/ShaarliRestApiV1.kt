@@ -102,6 +102,13 @@ class ShaarliRestApiV1(
         return code to body
     }
 
+    private fun extractIdFromLocationHeader(locationHeader: String?): Long? {
+        if (locationHeader.isNullOrBlank()) return null
+        val cleaned = locationHeader.trim().substringBefore('?').substringBefore('#').trimEnd('/')
+        val segment = cleaned.substringAfterLast('/', "")
+        return segment.toLongOrNull()?.takeIf { it > 0L }
+    }
+
     private suspend fun <T> executeRequest(
         pathAndQuery: String,
         method: String = "GET",
@@ -139,17 +146,29 @@ class ShaarliRestApiV1(
                         }
 
                         val code = connection.responseCode
+                        val locationId = extractIdFromLocationHeader(connection.getHeaderField("Location"))
                         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                         val body = stream?.let { input ->
                             BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
                         }.orEmpty()
+                        val enrichedBody = if (locationId != null && body.trim().startsWith("{")) {
+                            runCatching {
+                                val obj = JSONObject(body.trim())
+                                if (!obj.has("id") || obj.isNull("id") || obj.optLong("id", 0L) <= 0L) {
+                                    obj.put("id", locationId)
+                                }
+                                obj.toString()
+                            }.getOrDefault(body)
+                        } else {
+                            body
+                        }
                         ShaarliDiagLog.http(
-                            "$method ${connection.url} reqProps=$reqProps -> code=$code body=$body"
+                            "$method ${connection.url} reqProps=$reqProps -> code=$code body=$enrichedBody"
                         )
                         if (code !in 200..299) {
-                            error("Erreur HTTP $code : $body")
+                            error("Erreur HTTP $code : $enrichedBody")
                         }
-                        code to body
+                        code to enrichedBody
                     } finally {
                         connection.disconnect()
                     }
@@ -185,7 +204,7 @@ class ShaarliRestApiV1(
                 .map { it.trim().removePrefix("#") }
                 .filter { it.isNotEmpty() }
             if (cleanTags.isNotEmpty()) {
-                params.add("searchtags=${encodeQueryValue(cleanTags.joinToString(" "))}")
+                params.add("searchtags=${encodeQueryValue(cleanTags.joinToString("+"))}")
             }
         }
 
@@ -442,12 +461,13 @@ class ShaarliRestApiV1(
     suspend fun fetchActions(
         offset: Int = 0,
         limit: Int = 30,
-        since: String? = null
+        since: String? = null,
+        fetchAllLimit: Boolean = false
     ): Result<List<ShaarliActionItem>> {
-        val params = mutableListOf(
-            "offset=${offset.coerceAtLeast(0)}",
-            "limit=${limit.coerceAtLeast(1)}"
-        )
+        val params = mutableListOf<String>()
+        params.add("offset=${offset.coerceAtLeast(0)}")
+        val limitValue = if (fetchAllLimit) "all" else limit.coerceAtLeast(1).toString()
+        params.add("limit=$limitValue")
         if (!since.isNullOrBlank()) {
             params.add("since=${encodeQueryValue(since.trim())}")
         }
