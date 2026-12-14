@@ -614,15 +614,21 @@ fun ShaarliApp(
                     }
 
                     val finalCount = cache.loadLinks().size
-                    val visibleSnapshot = links
-                    if (visibleSnapshot.isNotEmpty() && offlineSyncManager.checkCurrentConnectivity()) {
+                    val cachedCandidates = cache.loadLinks()
+                        .filter {
+                            it.url.isNotBlank() &&
+                                EntryThumbnailResolver.resolveThumbnailUrl(it.url, it.description) == null
+                        }
+                        .take(150)
+                    val syncTargets = if (cachedCandidates.isNotEmpty()) cachedCandidates else links
+                    if (syncTargets.isNotEmpty() && offlineSyncManager.checkCurrentConnectivity()) {
                         isSyncingSyncThumbnails = true
                         fullSyncProgressText = formatThumbnailSyncProgress(
                             done = 0,
-                            total = visibleSnapshot.size
+                            total = syncTargets.size
                         )
                         EntryThumbnailResolver.syncThumbnailsForLinks(
-                            items = visibleSnapshot.map { it.url to it.description },
+                            items = syncTargets.map { it.url to it.description },
                             concurrency = 3
                         ) { done, total ->
                             fullSyncProgressText = formatThumbnailSyncProgress(done = done, total = total)
