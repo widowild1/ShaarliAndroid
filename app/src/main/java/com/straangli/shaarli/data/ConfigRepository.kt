@@ -20,6 +20,19 @@ data class ShaarliConfig(
     }
 }
 
+private fun normalizeBaseUrl(rawUrl: String?): String {
+    val trimmed = rawUrl?.trim()?.trimEnd('/').orEmpty()
+    if (trimmed.isEmpty()) return ShaarliConfig.DEFAULT_BASE_URL
+    return if (
+        trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    ) {
+        trimmed
+    } else {
+        "https://$trimmed"
+    }
+}
+
 class ConfigRepository(context: Context) {
     private val masterKey = MasterKey.Builder(context)
         .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -34,11 +47,7 @@ class ConfigRepository(context: Context) {
     )
 
     fun loadConfig(): ShaarliConfig {
-        val url = prefs.getString(KEY_BASE_URL, ShaarliConfig.DEFAULT_BASE_URL)
-            ?.trim()
-            ?.trimEnd('/')
-            ?.ifEmpty { ShaarliConfig.DEFAULT_BASE_URL }
-            ?: ShaarliConfig.DEFAULT_BASE_URL
+        val url = normalizeBaseUrl(prefs.getString(KEY_BASE_URL, ShaarliConfig.DEFAULT_BASE_URL))
         val secret = prefs.getString(KEY_API_SECRET, "")?.trim() ?: ""
         val defaultPrivate = prefs.getBoolean(KEY_DEFAULT_PRIVATE_LINKS, false)
         val language = prefs.getString(KEY_APP_LANGUAGE, ShaarliConfig.DEFAULT_APP_LANGUAGE)
@@ -63,10 +72,7 @@ class ConfigRepository(context: Context) {
     }
 
     fun saveConfig(config: ShaarliConfig) {
-        val cleanUrl = config.baseUrl
-            .trim()
-            .trimEnd('/')
-            .ifEmpty { ShaarliConfig.DEFAULT_BASE_URL }
+        val cleanUrl = normalizeBaseUrl(config.baseUrl)
         val cleanLanguage = config.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
         val cleanDatePattern = config.autoDateTagPattern.trim().ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
         prefs.edit()
