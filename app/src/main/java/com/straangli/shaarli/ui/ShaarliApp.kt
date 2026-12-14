@@ -491,6 +491,7 @@ fun ShaarliApp(
                 val collected = mutableListOf<ShaarliLink>()
                 var expectedTotal: Int? = null
                 var consecutiveFailedPages = 0
+                var completedAllPages = false
                 val retryDelays = listOf(800L, 1_800L, 3_500L, 6_000L)
 
                 while (true) {
@@ -529,6 +530,7 @@ fun ShaarliApp(
                             val pageData = res.getOrNull()
                             if (pageData == null || pageData.items.isEmpty()) {
                                 reachedEnd = true
+                                completedAllPages = true
                                 break
                             }
                             consecutiveFailedPages = 0
@@ -555,6 +557,7 @@ fun ShaarliApp(
                                 pageData.items.size < safePageSize
                             ) {
                                 reachedEnd = true
+                                completedAllPages = true
                             }
                             pageLoaded = true
                             break
@@ -600,7 +603,17 @@ fun ShaarliApp(
                         tags = selectedTags,
                         pageOffset = offset
                     )
+                    if (existingBeforeSync.size > merged.size) {
+                        cache.saveLinks(existingBeforeSync)
+                        applyLocalCacheFallback(
+                            query = searchQuery,
+                            visibility = selectedVisibility,
+                            tags = selectedTags,
+                            pageOffset = offset
+                        )
+                    }
 
+                    val finalCount = cache.loadLinks().size
                     val visibleSnapshot = links
                     if (visibleSnapshot.isNotEmpty() && offlineSyncManager.checkCurrentConnectivity()) {
                         isSyncingSyncThumbnails = true
@@ -617,9 +630,9 @@ fun ShaarliApp(
                         globalThumbRefreshTick += 1
                     }
 
-                    if (notifyOnCompletion) {
+                    if (notifyOnCompletion && (completedAllPages || finalCount >= existingBeforeSync.size)) {
                         snackbarHostState.showSnackbar(
-                            context.getString(R.string.links_full_cache_synced, merged.size)
+                            context.getString(R.string.links_full_cache_synced, finalCount)
                         )
                     }
                 }
