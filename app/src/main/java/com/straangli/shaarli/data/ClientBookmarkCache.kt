@@ -11,7 +11,7 @@ import org.json.JSONObject
 class ClientBookmarkCache(context: Context) {
 
     companion object {
-        const val MAX_CACHE_BYTES: Long = 16L * 1024L * 1024L
+        const val MAX_CACHE_BYTES: Long = 128L * 1024L * 1024L
     }
 
     private val lock = Any()
