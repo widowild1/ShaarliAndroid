@@ -83,14 +83,15 @@ internal object ShaarliJwtGate {
     }
 
     internal suspend fun nextToken(apiSecret: String): String = jwtMutex.withLock {
-        val nowEpochSeconds = System.currentTimeMillis() / 1000L
+        val rawEpochSeconds = System.currentTimeMillis() / 1000L
+        val safeIatSeconds = (rawEpochSeconds - 2L).coerceAtLeast(0L)
         val cleanSecret = apiSecret.trim()
         val token = ShaarliJwtSigner.createHs512Token(
             apiSecret = cleanSecret,
-            nowEpochSeconds = nowEpochSeconds
+            nowEpochSeconds = safeIatSeconds
         )
         ShaarliDiagLog.jwt(
-            "iat=$nowEpochSeconds secretLen=${cleanSecret.length} secretPrefix=${cleanSecret.take(4)} bearer=$token"
+            "iat=$safeIatSeconds secretLen=${cleanSecret.length} secretPrefix=${cleanSecret.take(4)} bearer=$token"
         )
         token
     }
