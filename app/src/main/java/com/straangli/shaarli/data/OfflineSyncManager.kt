@@ -85,6 +85,11 @@ class OfflineSyncManager(
         }
     }
 
+    private fun isUnauthorizedError(throwable: Throwable?): Boolean {
+        val message = throwable?.message.orEmpty()
+        return message.contains("401") || message.contains("Not authorized", ignoreCase = true)
+    }
+
     fun checkCurrentConnectivity(): Boolean {
         return try {
             val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -212,11 +217,21 @@ class OfflineSyncManager(
                 val synced = remoteResult.getOrThrow()
                 stateMutex.withLock {
                     saveLinksToDisk(
-                        _cachedLinks.value.map { if (it.id == localLink.id) synced else it }
+                        _cachedLinks.value.map {
+                            if (it.id == localLink.id || (synced.url.isNotBlank() && it.url == synced.url)) {
+                                synced
+                            } else {
+                                it
+                            }
+                        }
                     )
                 }
                 ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${synced.id}")
                 return synced
+            }
+            val reason = remoteResult.exceptionOrNull()?.message.orEmpty().take(120)
+            if (isUnauthorizedError(remoteResult.exceptionOrNull())) {
+                ShaarliDiagLog.diag("OFFLINE_ADD_401_QUEUED tempId=${localLink.id} reason=$reason")
             }
         }
 
@@ -266,6 +281,9 @@ class OfflineSyncManager(
                 ShaarliDiagLog.diag("OFFLINE_DEL_SYNCED id=${target.id}")
                 return
             }
+            if (isUnauthorizedError(remoteResult.exceptionOrNull())) {
+                ShaarliDiagLog.diag("OFFLINE_DEL_401_QUEUED id=${target.id}")
+            }
         }
 
         enqueueOperation(PendingActionType.DELETE, target)
@@ -309,8 +327,14 @@ class OfflineSyncManager(
             try {
                 val remaining = mutableListOf<PendingLinkOperation>()
                 val currentOps = _pendingOperations.value
+                var encountered401 = false
 
                 for (op in currentOps) {
+                    if (encountered401) {
+                        remaining += op
+                        continue
+                    }
+
                     when (op.type) {
                         PendingActionType.ADD -> {
                             val res = remoteAddLink(op.link)
@@ -329,6 +353,10 @@ class OfflineSyncManager(
                                 }
                                 ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${synced.id}")
                             } else {
+                                if (isUnauthorizedError(res.exceptionOrNull())) {
+                                    encountered401 = true
+                                    ShaarliDiagLog.diag("OFFLINE_FLUSH_401_DEFER op=${op.opId}")
+                                }
                                 remaining += op
                             }
                         }
@@ -349,13 +377,22 @@ class OfflineSyncManager(
                                 }
                                 ShaarliDiagLog.diag("OFFLINE_EDIT_SYNCED id=${synced.id}")
                             } else {
+                                if (isUnauthorizedError(res.exceptionOrNull())) {
+                                    encountered401 = true
+                                    ShaarliDiagLog.diag("OFFLINE_FLUSH_401_DEFER op=${op.opId}")
+                                }
                                 remaining += op
                             }
                         }
                         PendingActionType.DELETE -> {
-                            if (remoteDeleteLink(op.link).isSuccess) {
+                            val res = remoteDeleteLink(op.link)
+                            if (res.isSuccess) {
                                 ShaarliDiagLog.diag("OFFLINE_DEL_SYNCED id=${op.link.id}")
                             } else {
+                                if (isUnauthorizedError(res.exceptionOrNull())) {
+                                    encountered401 = true
+                                    ShaarliDiagLog.diag("OFFLINE_FLUSH_401_DEFER op=${op.opId}")
+                                }
                                 remaining += op
                             }
                         }
@@ -366,7 +403,7 @@ class OfflineSyncManager(
                     saveQueueToDisk(remaining)
                 }
 
-                if (refreshRemote && remaining.isEmpty()) {
+                if (refreshRemote && remaining.isEmpty() && !encountered401) {
                     val fetched = remoteFetchAllLinks()
                     if (fetched.isSuccess) {
                         val serverLinks = fetched.getOrThrow()
