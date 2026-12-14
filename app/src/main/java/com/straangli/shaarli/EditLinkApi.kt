@@ -117,7 +117,9 @@ internal object ShaarliJwtGate {
 
         try {
             var attempt = 0
-            while (true) {
+            var parsedValue: T? = null
+            var hasResult = false
+            while (!hasResult) {
                 val token = nextToken(cleanSecret)
                 val (code, body) = sendOnce(token)
 
@@ -125,24 +127,23 @@ internal object ShaarliJwtGate {
                     if (last401FailureSecretHash == secretHash) {
                         last401FailureSecretHash = null
                     }
-                    return@runWithSingle401Retry onSuccessBody(body)
-                }
-
-                if (code == HttpURLConnection.HTTP_UNAUTHORIZED && attempt < MAX_401_RETRIES) {
+                    parsedValue = onSuccessBody(body)
+                    hasResult = true
+                } else if (code == HttpURLConnection.HTTP_UNAUTHORIZED && attempt < MAX_401_RETRIES) {
                     attempt++
                     ShaarliDiagLog.diag("JWT_401_RETRY attempt=$attempt/$MAX_401_RETRIES delayMs=$RETRY_401_DELAY_MS")
                     delay(RETRY_401_DELAY_MS)
-                    continue
+                } else {
+                    if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                        last401FailureSecretHash = secretHash
+                        last401FailureAtMs = System.currentTimeMillis()
+                        ShaarliDiagLog.diag("JWT_401_RETRY_FAILED cooldownMs=$COOLDOWN_AFTER_401_MS")
+                    }
+                    error(formatHttpError(code, body))
                 }
-
-                if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
-                    last401FailureSecretHash = secretHash
-                    last401FailureAtMs = System.currentTimeMillis()
-                    ShaarliDiagLog.diag("JWT_401_RETRY_FAILED cooldownMs=$COOLDOWN_AFTER_401_MS")
-                }
-
-                error(formatHttpError(code, body))
             }
+            @Suppress("UNCHECKED_CAST")
+            parsedValue as T
         } finally {
             delay(POST_REQUEST_SPACING_MS)
         }
@@ -226,7 +227,7 @@ class ShaarliRestLinkUpdater(
 
             val endpoint = URL("$cleanBase/api/v1/links/$linkId")
 
-            ShaarliJwtGate.runWithSingle401Retry<Unit>(
+            ShaarliJwtGate.runWithSingle401Retry(
                 apiSecret = cleanSecret,
                 sendOnce = { jwt ->
                     val connection = (endpoint.openConnection() as HttpURLConnection).apply {
@@ -255,7 +256,7 @@ class ShaarliRestLinkUpdater(
                         connection.disconnect()
                     }
                 },
-                onSuccessBody = { _ -> Unit }
+                onSuccessBody = { Unit }
             )
         }
     }
