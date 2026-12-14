@@ -125,7 +125,7 @@ internal object ShaarliJwtGate {
                     if (last401FailureSecretHash == secretHash) {
                         last401FailureSecretHash = null
                     }
-                    return@withLock onSuccessBody(body)
+                    return@runWithSingle401Retry onSuccessBody(body)
                 }
 
                 if (code == HttpURLConnection.HTTP_UNAUTHORIZED && attempt < MAX_401_RETRIES) {
