@@ -165,7 +165,9 @@ private suspend fun checkAutotagDatePluginEnabled(
         val settings = root.optJSONObject("settings")
             ?: root.optJSONObject("data")?.optJSONObject("settings")
             ?: return@withContext null
-        val plugins = settings.optJSONArray("enabled_plugins") ?: return@withContext false
+        val plugins = settings.optJSONArray("enabled_plugins")
+            ?: settings.optJSONArray("enabledPlugins")
+            ?: return@withContext false
         for (i in 0 until plugins.length()) {
             if (plugins.optString(i).equals("autotag_date", ignoreCase = true)) {
                 return@withContext true
@@ -308,14 +310,11 @@ fun ShaarliApp(
                 if (cleanBaseUrl.isBlank() || cleanSecret.isBlank()) {
                     Result.failure(IllegalStateException("Configuration Shaarli incomplète"))
                 } else {
-                    restApi.fetchLinks(
-                        offset = 0,
-                        limit = 100,
-                        searchTerm = "",
-                        searchTags = emptyList(),
+                    restApi.fetchAllLinks(
+                        pageSize = 100,
                         visibility = LinkVisibility.ALL
-                    ).map { page ->
-                        page.items.mapIndexed { idx, editable ->
+                    ).map { editables ->
+                        editables.mapIndexed { idx, editable ->
                             editable.toDomainLink(
                                 originalId = editable.id.toInt().takeIf { it != 0 } ?: (idx + 1),
                                 createdLabel = editable.created.ifBlank { editable.updated },
@@ -664,7 +663,7 @@ fun ShaarliApp(
             if (delayMs > 0L) {
                 delay(delayMs)
             }
-            restApi.fetchTags()
+            restApi.fetchTags(fetchAllLimit = true)
                 .onSuccess { fetchedTags ->
                     availableTags = fetchedTags
                     cache.saveTags(fetchedTags)
@@ -1338,10 +1337,20 @@ fun ShaarliApp(
                     val draftDomain = linkWithInstance.toDomainLink(
                         originalId = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1))
                     )
+                    val existedBefore = links.any {
+                        (it.id != 0 && it.id == draftDomain.id) ||
+                            (it.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizedCandidate)
+                    }
                     val savedDomain = offlineSyncManager.createLinkOfflineFirst(draftDomain)
                     cache.upsertLink(savedDomain)
-                    links = listOf(savedDomain) + links.filterNot { it.id == savedDomain.id }
-                    totalCount = (totalCount ?: links.size) + 1
+                    links = listOf(savedDomain) + links.filterNot {
+                        it.id == savedDomain.id ||
+                            (savedDomain.id != 0 && it.id == savedDomain.id) ||
+                            (savedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(savedDomain.url))
+                    }
+                    if (!existedBefore) {
+                        totalCount = (totalCount ?: links.size) + 1
+                    }
                     errorMessage = null
                     showAddDialog = false
                     if (offlineSyncManager.checkCurrentConnectivity()) {
