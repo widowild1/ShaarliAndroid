@@ -248,6 +248,7 @@ fun ShaarliApp(
     val linkDeletedOnlineMsg = stringResource(R.string.app_link_deleted_online)
     val linkDeletedOfflineMsg = stringResource(R.string.app_link_deleted_offline)
     val duplicateUrlWarningMsg = stringResource(R.string.links_duplicate_url_warning)
+    val thumbnailsSyncedMsg = stringResource(R.string.links_thumbnails_synced)
 
     val cleanBaseUrl = config.baseUrl.trim().trimEnd('/')
     val cleanSecret = config.apiSecret.trim()
@@ -459,6 +460,40 @@ fun ShaarliApp(
             total,
             pct
         )
+    }
+
+    fun triggerAllCachedThumbnailsSync() {
+        if (isFullSyncing) return
+        fullSyncJob?.cancel()
+        fullSyncJob = scope.launch {
+            if (!offlineSyncManager.checkCurrentConnectivity()) {
+                isInstanceViable = false
+                return@launch
+            }
+            val diskLinks = cache.loadLinks()
+            val allTargets = (syncedOfflineLinks + diskLinks.filterNot { d -> syncedOfflineLinks.any { it.id == d.id } })
+                .distinctBy { it.id }
+                .filter { it.url.isNotBlank() }
+            if (allTargets.isEmpty()) return@launch
+
+            isFullSyncing = true
+            isSyncingSyncThumbnails = true
+            fullSyncProgressText = formatThumbnailSyncProgress(done = 0, total = allTargets.size)
+            try {
+                EntryThumbnailResolver.syncThumbnailsForLinks(
+                    items = allTargets.map { it.url to it.description },
+                    concurrency = 3
+                ) { done, total ->
+                    fullSyncProgressText = formatThumbnailSyncProgress(done = done, total = total)
+                }
+                globalThumbRefreshTick += 1
+                snackbarHostState.showSnackbar(thumbnailsSyncedMsg)
+            } finally {
+                isSyncingSyncThumbnails = false
+                isFullSyncing = false
+                fullSyncProgressText = null
+            }
+        }
     }
 
     fun triggerFullLinksCacheSync(
@@ -1101,6 +1136,7 @@ fun ShaarliApp(
                         triggerTagsRefresh(delayMs = 0L)
                     }
                 },
+                onSyncAllThumbnails = ::triggerAllCachedThumbnailsSync,
                 onCheckViability = {
                     scope.launch {
                         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
