@@ -87,7 +87,7 @@ object ShaarliBackup {
             val tagsRaw = extractAttr(tagsRegex, attrs).orEmpty()
             val tags = mutableListOf<String>()
             for (rawTag in tagsRaw.split(',')) {
-                val cleanTag = decodeHtmlEntities(rawTag).trim()
+                val cleanTag = decodeHtmlEntities(rawTag).trim().removePrefix("#").trim()
                 if (cleanTag.isNotEmpty() && tags.none { it.equals(cleanTag, ignoreCase = true) }) {
                     tags.add(cleanTag)
                 }
@@ -225,12 +225,16 @@ object ShaarliBackup {
             val url = obj.optString("url", "").trim()
             val title = obj.optString("title", "").trim()
             val description = obj.optString("description", "").trim()
-            val isPrivate = obj.optBoolean("private", false)
+            val isPrivate = if (obj.has("private")) {
+                obj.optBoolean("private", false)
+            } else {
+                obj.optBoolean("isPrivate", false)
+            }
 
             val tagsArray = obj.optJSONArray("tags") ?: JSONArray()
             val tags = mutableListOf<String>()
             for (t in 0 until tagsArray.length()) {
-                val tag = tagsArray.optString(t, "").trim()
+                val tag = tagsArray.optString(t, "").trim().removePrefix("#").trim()
                 if (tag.isNotEmpty() && tags.none { it.equals(tag, ignoreCase = true) }) {
                     tags.add(tag)
                 }
