@@ -70,6 +70,9 @@ class ShaarliApiClient {
                         val body = stream?.let {
                             BufferedReader(InputStreamReader(it)).use { reader -> reader.readText() }
                         }.orEmpty()
+                        if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                            error("Erreur HTTP 401 : $body")
+                        }
                         code to body
                     } finally {
                         conn.disconnect()
@@ -184,6 +187,9 @@ class ShaarliApiClient {
                         val body = stream?.let {
                             BufferedReader(InputStreamReader(it)).use { reader -> reader.readText() }
                         }.orEmpty()
+                        if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                            error("Erreur HTTP 401 : $body")
+                        }
                         code to body
                     } finally {
                         conn.disconnect()
