@@ -225,8 +225,22 @@ class ShaarliRestApiV1(
         pageSize: Int = 25,
         visibility: LinkVisibility = LinkVisibility.ALL,
         pageSpacingMs: Long = 800L,
+        useFetchAllLimit: Boolean = false,
         onPageLoaded: (fetchedCount: Int, pageNumber: Int, totalCount: Int?) -> Unit = { _, _, _ -> }
     ): Result<List<EditableLink>> {
+        if (useFetchAllLimit) {
+            val singleResult = fetchLinks(
+                offset = 0,
+                limit = 1,
+                visibility = visibility,
+                fetchAllLimit = true
+            )
+            return singleResult.map { page ->
+                onPageLoaded(page.items.size, 1, page.totalCount ?: page.items.size)
+                page.items
+            }
+        }
+
         val safePageSize = pageSize.coerceIn(1, 500)
         val safeSpacingMs = pageSpacingMs.coerceAtLeast(0L)
         val all = mutableListOf<EditableLink>()
@@ -234,8 +248,9 @@ class ShaarliRestApiV1(
         val seenFallbackKeys = HashSet<String>()
         var currentOffset = 0
         var pageNumber = 0
+        var emptyDuplicatePages = 0
 
-        while (pageNumber < 500) {
+        while (pageNumber < 2_000) {
             if (pageNumber > 0 && safeSpacingMs > 0L) {
                 delay(safeSpacingMs)
             }
@@ -287,8 +302,17 @@ class ShaarliRestApiV1(
             pageNumber++
             onPageLoaded(all.size, pageNumber, page.totalCount)
 
-            if (newCount == 0) break
+            val total = page.totalCount
             currentOffset += page.items.size
+
+            if (page.items.size < safePageSize) break
+            if (total != null && total > 0 && currentOffset >= total) break
+            if (newCount == 0) {
+                emptyDuplicatePages++
+                if (emptyDuplicatePages >= 2 || (total != null && currentOffset >= total)) break
+            } else {
+                emptyDuplicatePages = 0
+            }
         }
 
         return Result.success(all)
