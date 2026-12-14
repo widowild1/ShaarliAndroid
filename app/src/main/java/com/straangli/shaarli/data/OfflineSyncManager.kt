@@ -201,9 +201,9 @@ class OfflineSyncManager(
     }
 
     /**
-- Crée ou note un lien en mode offline-first :
-- - Met à jour immédiatement le cache local (sans erreur réseau).
-- - Envoie au serveur si en ligne, sinon met en file d'attente pour rejeu automatique.
+     * Crée ou note un lien en mode offline-first :
+     * - Met à jour immédiatement le cache local (sans erreur réseau).
+     * - Envoie au serveur si en ligne, sinon met en file d'attente pour rejeu automatique.
      */
     suspend fun createLinkOfflineFirst(draft: ShaarliLink): ShaarliLink {
         val localLink = if (draft.id <= 0) {
@@ -319,8 +319,8 @@ class OfflineSyncManager(
     }
 
     /**
-- Rejoue la file d'attente lorsque la connexion est disponible, puis rafraîchit le cache local
-- depuis le serveur si demandé. N'écrase pas les éléments encore en attente.
+     * Rejoue la file d'attente lorsque la connexion est disponible, puis rafraîchit le cache local
+     * depuis le serveur si demandé. N'écrase pas les éléments encore en attente.
      */
     suspend fun flushQueueAndRefresh(refreshRemote: Boolean = true): Result<List<ShaarliLink>> {
         if (!checkCurrentConnectivity()) {
@@ -438,6 +438,7 @@ class OfflineSyncManager(
         put("private", link.isPrivate)
         put("created", link.created)
         put("updated", link.updated)
+        put("shorturl", link.shorturl)
     }
 
     private fun jsonToLink(obj: JSONObject): ShaarliLink {
@@ -461,7 +462,8 @@ class OfflineSyncManager(
                 obj.optBoolean("isPrivate", false)
             },
             created = obj.optString("created", ""),
-            updated = obj.optString("updated", "")
+            updated = obj.optString("updated", ""),
+            shorturl = obj.optString("shorturl", "").trim()
         )
     }
 
