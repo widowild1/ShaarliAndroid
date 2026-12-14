@@ -165,11 +165,13 @@ class ShaarliRestApiV1(
         searchTerm: String = "",
         searchTags: List<String> = emptyList(),
         untaggedOnly: Boolean = false,
-        visibility: LinkVisibility = LinkVisibility.ALL
+        visibility: LinkVisibility = LinkVisibility.ALL,
+        fetchAllLimit: Boolean = false
     ): Result<ShaarliLinksPage> {
         val params = mutableListOf<String>()
         params.add("offset=${offset.coerceAtLeast(0)}")
-        params.add("limit=${limit.coerceAtLeast(1)}")
+        val limitValue = if (fetchAllLimit) "all" else limit.coerceAtLeast(1).toString()
+        params.add("limit=$limitValue")
 
         val cleanSearch = searchTerm.trim()
         if (cleanSearch.isNotEmpty()) {
@@ -362,11 +364,16 @@ class ShaarliRestApiV1(
     suspend fun fetchTags(
         offset: Int? = null,
         limit: Int? = null,
-        visibility: LinkVisibility = LinkVisibility.ALL
+        visibility: LinkVisibility = LinkVisibility.ALL,
+        fetchAllLimit: Boolean = false
     ): Result<List<ShaarliTagItem>> {
         val params = mutableListOf<String>()
         offset?.let { params.add("offset=${it.coerceAtLeast(0)}") }
-        limit?.let { params.add("limit=${it.coerceAtLeast(1)}") }
+        if (fetchAllLimit) {
+            params.add("limit=all")
+        } else {
+            limit?.let { params.add("limit=${it.coerceAtLeast(1)}") }
+        }
         visibility.apiValue?.let { vis ->
             params.add("visibility=${encodeQueryValue(vis)}")
         }
