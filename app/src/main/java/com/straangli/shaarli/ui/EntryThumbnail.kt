@@ -58,7 +58,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object EntryThumbnailResolver {
     private const val DEFAULT_SHAARLI_BASE = "https://shaarli.mojo.ovh"
     private const val MAX_HTML_READ_CHARS = 80_000
-    private const val MAX_PICTURE_WALL_CHARS = 400_000
+    private const val MAX_PICTURE_WALL_CHARS = 1_500_000
     private const val PICTURE_WALL_CACHE_TTL_MS = 5 * 60 * 1000L
     private const val PAGE_META_CACHE_TTL_MS = 15 * 60 * 1000L
     private const val THUMB_DIR_NAME = "shaarli_thumbs"
@@ -106,9 +106,17 @@ object EntryThumbnailResolver {
     private val propertyOrNameRegex = Regex("""\b(?:property|name)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val contentAttrRegex = Regex("""\bcontent\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
 
-    private val anchorBlockRegex = Regex(
-        """<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""",
+    private val pictureFrameRegex = Regex(
+        """<div\b[^>]*class=["'][^"']*picwall-pictureframe[^"']*["'][^>]*>(.*?)</div>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val dataSrcThumbRegex = Regex(
+        """data-src=["']([^"']*/cache/thumb/[^"']+)["']""",
+        RegexOption.IGNORE_CASE
+    )
+    private val frameHrefRegex = Regex(
+        """<a\b[^>]*href=["']([^"']+)["']""",
+        RegexOption.IGNORE_CASE
     )
     private val thumbSrcRegex = Regex(
         """/cache/thumb/[A-Za-z0-9]+/[A-Za-z0-9._-]+""",
@@ -344,12 +352,18 @@ object EntryThumbnailResolver {
         val map = linkedMapOf<String, String>()
         val base = activeBaseUrl()
 
-        anchorBlockRegex.findAll(rawHtml).forEach { match ->
-            val href = decodeEntities(match.groupValues.getOrNull(1).orEmpty().trim())
-            val innerHtml = match.groupValues.getOrNull(2).orEmpty()
-            val thumbPath = thumbSrcRegex.find(innerHtml)?.value ?: return@forEach
-            val fullThumbUrl = resolveAgainstBase(base, thumbPath) ?: return@forEach
+        pictureFrameRegex.findAll(rawHtml).forEach { match ->
+            val blockHtml = match.groupValues.getOrNull(1).orEmpty()
+            val thumbPath = dataSrcThumbRegex.find(blockHtml)?.groupValues?.getOrNull(1)?.trim()
+                ?: thumbSrcRegex.find(blockHtml)?.value
+                ?: return@forEach
+            val hrefRaw = frameHrefRegex.find(blockHtml)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            if (hrefRaw.isEmpty()) return@forEach
+
+            val fullThumbUrl = resolveAgainstBase(base, decodeEntities(thumbPath)) ?: return@forEach
             if (isSvgImageUrl(fullThumbUrl)) return@forEach
+
+            val href = decodeEntities(hrefRaw)
             val resolvedHref = resolveAgainstBase(base, href) ?: href
 
             canonicalLookupKeys(resolvedHref).forEach { key ->
