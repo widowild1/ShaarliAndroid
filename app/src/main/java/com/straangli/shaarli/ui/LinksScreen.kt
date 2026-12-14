@@ -255,10 +255,12 @@ private fun SyncAnimationBanner(
 @Composable
 private fun SyncActionsDialog(
     visibleLinksCount: Int,
+    cachedLinksCount: Int,
     isSyncingThumbnails: Boolean,
     isFullSyncing: Boolean,
     onDismiss: () -> Unit,
     onSyncThumbnails: () -> Unit,
+    onSyncAllThumbnails: () -> Unit,
     onForceFullSync: () -> Unit
 ) {
     val busy = isSyncingThumbnails || isFullSyncing
@@ -307,6 +309,42 @@ private fun SyncActionsDialog(
                         }
                         Text(
                             text = stringResource(R.string.links_sync_thumbnails_desc, visibleLinksCount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    enabled = !busy && cachedLinksCount > 0,
+                    onClick = {
+                        onDismiss()
+                        onSyncAllThumbnails()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Image,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.menu_sync_thumbnails),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.links_sync_thumbnails_desc, cachedLinksCount),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -464,6 +502,7 @@ fun LinksScreen(
     onNextPage: () -> Unit = {},
     onRefresh: () -> Unit,
     onForceFullSync: () -> Unit = onRefresh,
+    onSyncAllThumbnails: () -> Unit = onForceFullSync,
     onCheckViability: () -> Unit = onRefresh,
     onOpenTagsScreen: () -> Unit = {},
     onOpenActivityScreen: () -> Unit = {},
@@ -1120,10 +1159,12 @@ fun LinksScreen(
     if (showSyncDialog) {
         SyncActionsDialog(
             visibleLinksCount = links.size,
+            cachedLinksCount = cachedLinksCount.coerceAtLeast(links.size),
             isSyncingThumbnails = isSyncingThumbnails,
             isFullSyncing = isFullSyncing,
             onDismiss = { showSyncDialog = false },
             onSyncThumbnails = triggerVisibleThumbnailsSync,
+            onSyncAllThumbnails = onSyncAllThumbnails,
             onForceFullSync = onForceFullSync
         )
     }
