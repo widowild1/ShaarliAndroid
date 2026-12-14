@@ -65,17 +65,10 @@ object ShaarliJwtSigner {
 
 internal object ShaarliJwtGate {
     private const val MAX_401_RETRIES = 3
-    private const val RETRY_401_DELAY_MS = 1_500L
-    private const val COOLDOWN_AFTER_401_MS = 1_500L
-    private const val POST_REQUEST_SPACING_MS = 150L
+    private const val RETRY_401_DELAY_MS = 1_200L
+    private const val POST_REQUEST_SPACING_MS = 120L
     private val requestMutex = Mutex()
     private val jwtMutex = Mutex()
-
-    @Volatile
-    private var last401FailureSecretHash: Int? = null
-
-    @Volatile
-    private var last401FailureAtMs: Long = 0L
 
     private fun formatHttpError(code: Int, body: String): String {
         val compactBody = body.replace(Regex("""\s+"""), " ").trim().take(240)
@@ -108,12 +101,6 @@ internal object ShaarliJwtGate {
         onSuccessBody: (body: String) -> T
     ): T = requestMutex.withLock {
         val cleanSecret = apiSecret.trim()
-        val secretHash = cleanSecret.hashCode()
-        val nowMs = System.currentTimeMillis()
-        if (last401FailureSecretHash == secretHash && (nowMs - last401FailureAtMs) < COOLDOWN_AFTER_401_MS) {
-            ShaarliDiagLog.diag("JWT_401_COOLDOWN_SKIP remainingMs=${COOLDOWN_AFTER_401_MS - (nowMs - last401FailureAtMs)}")
-            error(formatHttpError(HttpURLConnection.HTTP_UNAUTHORIZED, "Cooldown actif après échec 401"))
-        }
 
         try {
             var attempt = 0
@@ -124,9 +111,6 @@ internal object ShaarliJwtGate {
                 val (code, body) = sendOnce(token)
 
                 if (code in 200..299) {
-                    if (last401FailureSecretHash == secretHash) {
-                        last401FailureSecretHash = null
-                    }
                     parsedValue = onSuccessBody(body)
                     hasResult = true
                 } else if (code == HttpURLConnection.HTTP_UNAUTHORIZED && attempt < MAX_401_RETRIES) {
@@ -135,9 +119,7 @@ internal object ShaarliJwtGate {
                     delay(RETRY_401_DELAY_MS)
                 } else {
                     if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
-                        last401FailureSecretHash = secretHash
-                        last401FailureAtMs = System.currentTimeMillis()
-                        ShaarliDiagLog.diag("JWT_401_RETRY_FAILED cooldownMs=$COOLDOWN_AFTER_401_MS")
+                        ShaarliDiagLog.diag("JWT_401_RETRY_FAILED")
                     }
                     error(formatHttpError(code, body))
                 }
