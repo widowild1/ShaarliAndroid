@@ -91,10 +91,21 @@ class MainActivity : ComponentActivity() {
         val rawUrl = urlRegex.find(sharedText)?.value
             ?: urlRegex.find(subject)?.value
             ?: sharedText
-        val matchedUrl = rawUrl.trimEnd('.', ',', ';', ':', ')', ']', '>')
+        val trimmedUrl = rawUrl.trimEnd('.', ',', ';', ':', ')', ']', '>')
+        val matchedUrl = if (
+            trimmedUrl.isNotEmpty() &&
+            !trimmedUrl.startsWith("http://", ignoreCase = true) &&
+            !trimmedUrl.startsWith("https://", ignoreCase = true) &&
+            !trimmedUrl.contains(' ') &&
+            (trimmedUrl.contains('.') || trimmedUrl.contains('/'))
+        ) {
+            "https://$trimmedUrl"
+        } else {
+            trimmedUrl
+        }
 
         val cleanTitle = when {
-            subject.isNotBlank() && subject != rawUrl && subject != matchedUrl -> subject
+            subject.isNotBlank() && subject != rawUrl && subject != trimmedUrl && subject != matchedUrl -> subject
             sharedText != rawUrl -> sharedText.replace(rawUrl, "").trim(' ', '-', '|', '–', '—')
             else -> ""
         }
