@@ -67,7 +67,7 @@ fun ActivityScreen(
     val infoLoadFailedMsg = stringResource(R.string.activity_error_load_info)
     val actionsUnavailableMsg = stringResource(R.string.activity_error_actions_unavailable)
 
-    fun loadActivitySequentially() {
+    fun loadActivitySequentially(fetchAllHistory: Boolean = false) {
         loadJob?.cancel()
         loadJob = scope.launch {
             isLoading = true
@@ -97,7 +97,7 @@ fun ActivityScreen(
 
             delay(600L)
 
-            api.fetchActions(offset = 0, limit = 30)
+            api.fetchActions(offset = 0, limit = 30, fetchAllLimit = fetchAllHistory)
                 .onSuccess { fetchedActions ->
                     actions = fetchedActions
                     actionsError = null
@@ -114,7 +114,7 @@ fun ActivityScreen(
     }
 
     LaunchedEffect(api) {
-        loadActivitySequentially()
+        loadActivitySequentially(fetchAllHistory = false)
     }
 
     val defaultInstanceTitle = stringResource(R.string.activity_default_instance_title)
@@ -135,7 +135,7 @@ fun ActivityScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { loadActivitySequentially() },
+                        onClick = { loadActivitySequentially(fetchAllHistory = false) },
                         enabled = !isLoading
                     ) {
                         Icon(
