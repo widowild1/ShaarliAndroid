@@ -17,6 +17,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -1532,6 +1534,150 @@ private fun LinkPreviewDialog(
     )
 }
 
+private sealed interface MarkdownBlock {
+    data class CodeBlock(val language: String, val code: String) : MarkdownBlock
+    data object HorizontalRule : MarkdownBlock
+    data class TableBlock(val headers: List<String>, val rows: List<List<String>>) : MarkdownBlock
+    data class LineBlock(val text: String, val style: TextStyle, val isQuote: Boolean) : MarkdownBlock
+}
+
+private fun splitTableRow(line: String): List<String> {
+    val trimmed = line.trim().removePrefix("|").removeSuffix("|")
+    return trimmed.split("|").map { it.trim() }
+}
+
+private fun isTableSeparatorLine(line: String): Boolean {
+    val cells = splitTableRow(line)
+    if (cells.isEmpty()) return false
+    return cells.all { cell -> Regex("""^:?-+:?$""").matches(cell.trim()) }
+}
+
+@Composable
+private fun parseMarkdownBlocks(
+    markdown: String,
+    heading1Style: TextStyle,
+    heading2Style: TextStyle,
+    heading3Style: TextStyle,
+    bodyStyle: TextStyle
+): List<MarkdownBlock> {
+    val lines = markdown.replace("\r\n", "\n").split("\n")
+    val blocks = mutableListOf<MarkdownBlock>()
+    var i = 0
+
+    while (i < lines.size) {
+        val rawLine = lines[i]
+        val trimmed = rawLine.trim()
+
+        // Bloc de code multi-lignes ```lang ... ```
+        if (trimmed.startsWith("```")) {
+            val lang = trimmed.removePrefix("```").trim()
+            val codeLines = mutableListOf<String>()
+            i += 1
+            while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                codeLines.add(lines[i])
+                i += 1
+            }
+            if (i < lines.size && lines[i].trim().startsWith("```")) {
+                i += 1
+            }
+            blocks.add(MarkdownBlock.CodeBlock(language = lang, code = codeLines.joinToString("\n")))
+            continue
+        }
+
+        // Tableau Markdown (ligne d'en-tête avec | suivie d'une ligne séparateur |---|)
+        if (trimmed.contains("|") && i + 1 < lines.size && isTableSeparatorLine(lines[i + 1])) {
+            val headers = splitTableRow(lines[i])
+            i += 2
+            val rows = mutableListOf<List<String>>()
+            while (i < lines.size && lines[i].trim().contains("|") && !lines[i].trim().isEmpty()) {
+                rows.add(splitTableRow(lines[i]))
+                i += 1
+            }
+            blocks.add(MarkdownBlock.TableBlock(headers = headers, rows = rows))
+            continue
+        }
+
+        // Séparateur horizontal
+        if (Regex("""^(\*{3,}|-{3,}|_{3,})$""").matches(trimmed)) {
+            blocks.add(MarkdownBlock.HorizontalRule)
+            i += 1
+            continue
+        }
+
+        if (trimmed.isEmpty()) {
+            blocks.add(MarkdownBlock.LineBlock(text = "", style = bodyStyle, isQuote = false))
+            i += 1
+            continue
+        }
+
+        val headingMatch = Regex("""^(#{1,6})\s+(.*)$""").find(trimmed)
+        val quoteMatch = Regex("""^>\s?(.*)$""").find(trimmed)
+        val nestedBulletMatch = Regex("""^(\s*)([-*+])\s+(.*)$""").find(rawLine)
+        val nestedOrderedMatch = Regex("""^(\s*)(\d+)\.\s+(.*)$""").find(rawLine)
+
+        when {
+            headingMatch != null -> {
+                val level = headingMatch.groupValues[1].length
+                val style = when (level) {
+                    1 -> heading1Style
+                    2 -> heading2Style
+                    else -> heading3Style
+                }
+                blocks.add(
+                    MarkdownBlock.LineBlock(
+                        text = headingMatch.groupValues[2],
+                        style = style,
+                        isQuote = false
+                    )
+                )
+            }
+            quoteMatch != null -> {
+                blocks.add(
+                    MarkdownBlock.LineBlock(
+                        text = "« ${quoteMatch.groupValues[1]} »",
+                        style = bodyStyle.copy(fontStyle = FontStyle.Italic),
+                        isQuote = true
+                    )
+                )
+            }
+            nestedBulletMatch != null -> {
+                val indentLevel = (nestedBulletMatch.groupValues[1].length / 2).coerceAtLeast(0)
+                val prefix = "  ".repeat(indentLevel) + "• "
+                blocks.add(
+                    MarkdownBlock.LineBlock(
+                        text = prefix + nestedBulletMatch.groupValues[3],
+                        style = bodyStyle,
+                        isQuote = false
+                    )
+                )
+            }
+            nestedOrderedMatch != null -> {
+                val indentLevel = (nestedOrderedMatch.groupValues[1].length / 2).coerceAtLeast(0)
+                val prefix = "  ".repeat(indentLevel) + "${nestedOrderedMatch.groupValues[2]}. "
+                blocks.add(
+                    MarkdownBlock.LineBlock(
+                        text = prefix + nestedOrderedMatch.groupValues[3],
+                        style = bodyStyle,
+                        isQuote = false
+                    )
+                )
+            }
+            else -> {
+                blocks.add(
+                    MarkdownBlock.LineBlock(
+                        text = rawLine.trimEnd(),
+                        style = bodyStyle,
+                        isQuote = false
+                    )
+                )
+            }
+        }
+        i += 1
+    }
+
+    return blocks
+}
+
 @Composable
 private fun MarkdownDescriptionText(
     markdown: String,
@@ -1539,78 +1685,123 @@ private fun MarkdownDescriptionText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip
 ) {
-    val lines = remember(markdown) {
-        markdown.replace("\r\n", "\n").split("\n")
+    val heading1Style = MaterialTheme.typography.titleMedium
+    val heading2Style = MaterialTheme.typography.titleSmall
+    val heading3Style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+    val bodyStyle = MaterialTheme.typography.bodyMedium
+
+    val blocks = remember(markdown) {
+        parseMarkdownBlocks(
+            markdown = markdown,
+            heading1Style = heading1Style,
+            heading2Style = heading2Style,
+            heading3Style = heading3Style,
+            bodyStyle = bodyStyle
+        )
+    }
+
+    val visibleBlocks = remember(blocks, maxLines) {
+        if (maxLines == Int.MAX_VALUE) blocks else blocks.take(maxLines * 2)
     }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
     ) {
-        lines.take(if (maxLines == Int.MAX_VALUE) lines.size else maxLines * 2).forEach { rawLine: String ->
-            val trimmed = rawLine.trimEnd()
-            if (trimmed.isBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                return@forEach
-            }
-
-            val headingMatch = Regex("""^(#{1,6})\s+(.*)$""").find(trimmed)
-            val quoteMatch = Regex("""^>\s?(.*)$""").find(trimmed)
-            val bulletMatch = Regex("""^[-*+]\s+(.*)$""").find(trimmed)
-            val orderedMatch = Regex("""^(\d+)\.\s+(.*)$""").find(trimmed)
-
-            val displayText: String
-            val style: TextStyle
-            val isQuote: Boolean
-
-            when {
-                headingMatch != null -> {
-                    val level = headingMatch.groupValues[1].length
-                    displayText = headingMatch.groupValues[2]
-                    style = when (level) {
-                        1 -> MaterialTheme.typography.titleMedium
-                        2 -> MaterialTheme.typography.titleSmall
-                        else -> MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+        visibleBlocks.forEach { block ->
+            when (block) {
+                is MarkdownBlock.HorizontalRule -> {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                }
+                is MarkdownBlock.CodeBlock -> {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(8.dp)
+                        ) {
+                            if (block.language.isNotBlank()) {
+                                Text(
+                                    text = block.language,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = block.code,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                maxLines = if (maxLines == Int.MAX_VALUE) Int.MAX_VALUE else 6,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                            )
+                        }
                     }
-                    isQuote = false
                 }
-                quoteMatch != null -> {
-                    displayText = "« ${quoteMatch.groupValues[1]} »"
-                    style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic)
-                    isQuote = true
+                is MarkdownBlock.TableBlock -> {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(8.dp)
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                block.headers.forEach { header ->
+                                    Text(
+                                        text = parseInlineMarkdown(header),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            HorizontalDivider()
+                            block.rows.take(if (maxLines == Int.MAX_VALUE) block.rows.size else 4).forEach { rowCells ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    rowCells.forEach { cell ->
+                                        Text(
+                                            text = parseInlineMarkdown(cell),
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                bulletMatch != null -> {
-                    displayText = "• ${bulletMatch.groupValues[1]}"
-                    style = MaterialTheme.typography.bodyMedium
-                    isQuote = false
-                }
-                orderedMatch != null -> {
-                    displayText = "${orderedMatch.groupValues[1]}. ${orderedMatch.groupValues[2]}"
-                    style = MaterialTheme.typography.bodyMedium
-                    isQuote = false
-                }
-                else -> {
-                    displayText = trimmed
-                    style = MaterialTheme.typography.bodyMedium
-                    isQuote = false
+                is MarkdownBlock.LineBlock -> {
+                    if (block.text.isBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                    } else {
+                        val annotated = remember(block.text) {
+                            parseInlineMarkdown(block.text)
+                        }
+                        Text(
+                            text = annotated,
+                            style = block.style,
+                            color = if (block.isQuote) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = if (maxLines == Int.MAX_VALUE) Int.MAX_VALUE else 3,
+                            overflow = overflow
+                        )
+                    }
                 }
             }
-
-            val annotated = remember(displayText) {
-                parseInlineMarkdown(displayText)
-            }
-
-            Text(
-                text = annotated,
-                style = style,
-                color = if (isQuote) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = if (maxLines == Int.MAX_VALUE) Int.MAX_VALUE else 3,
-                overflow = overflow
-            )
         }
     }
 }
@@ -1620,6 +1811,21 @@ private fun parseInlineMarkdown(text: String): AnnotatedString {
     var i = 0
     while (i < text.length) {
         when {
+            text.startsWith("***", i) -> {
+                val end = text.indexOf("***", i + 3)
+                if (end > i + 3) {
+                    val inner = text.substring(i + 3, end)
+                    val startIdx = builder.length
+                    builder.append(inner)
+                    builder.addStyle(
+                        SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Italic),
+                        startIdx,
+                        builder.length
+                    )
+                    i = end + 3
+                    continue
+                }
+            }
             text.startsWith("**", i) -> {
                 val end = text.indexOf("**", i + 2)
                 if (end > i + 2) {
@@ -1628,6 +1834,21 @@ private fun parseInlineMarkdown(text: String): AnnotatedString {
                     builder.append(inner)
                     builder.addStyle(
                         SpanStyle(fontWeight = FontWeight.Bold),
+                        startIdx,
+                        builder.length
+                    )
+                    i = end + 2
+                    continue
+                }
+            }
+            text.startsWith("~~", i) -> {
+                val end = text.indexOf("~~", i + 2)
+                if (end > i + 2) {
+                    val inner = text.substring(i + 2, end)
+                    val startIdx = builder.length
+                    builder.append(inner)
+                    builder.addStyle(
+                        SpanStyle(textDecoration = TextDecoration.LineThrough),
                         startIdx,
                         builder.length
                     )
