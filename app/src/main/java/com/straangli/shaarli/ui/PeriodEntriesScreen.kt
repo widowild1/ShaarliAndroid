@@ -186,6 +186,7 @@ fun PeriodEntriesScreen(
     initialPeriod: EntryPeriod = EntryPeriod.DAILY,
     autoDateTagPattern: String = "yyyyMMdd",
     isRefreshing: Boolean = false,
+    thumbRefreshKey: Int = 0,
     onRefresh: () -> Unit,
     onBack: () -> Unit,
     onShareLink: (ShaarliLink) -> Unit
@@ -470,63 +471,75 @@ fun PeriodEntriesScreen(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                             )
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(12.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = link.title.ifBlank { link.url },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = link.url,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (link.created.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = link.title.ifBlank { link.url },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
-                                            text = link.created,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = link.url,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                    }
-                                    if (link.tags.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            items(link.tags) { tag ->
-                                                Surface(
-                                                    shape = MaterialTheme.shapes.small,
-                                                    color = MaterialTheme.colorScheme.secondaryContainer
-                                                ) {
-                                                    Text(
-                                                        text = "#$tag",
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                                    )
+                                        if (link.created.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = link.created,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (link.tags.isNotEmpty()) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            LazyRow(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                items(link.tags) { tag ->
+                                                    Surface(
+                                                        shape = MaterialTheme.shapes.small,
+                                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                                    ) {
+                                                        Text(
+                                                            text = "#$tag",
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                    IconButton(onClick = { onShareLink(link) }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = if (isFrench) "Partager" else "Share"
+                                        )
+                                    }
                                 }
-                                IconButton(onClick = { onShareLink(link) }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Share,
-                                        contentDescription = if (isFrench) "Partager" else "Share"
-                                    )
-                                }
+
+                                EntryThumbnail(
+                                    linkUrl = link.url,
+                                    description = link.description,
+                                    height = 130.dp,
+                                    refreshKey = thumbRefreshKey,
+                                    modifier = Modifier.padding(top = 8.dp)
+                                )
                             }
                         }
                     }
