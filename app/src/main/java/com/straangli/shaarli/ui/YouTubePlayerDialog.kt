@@ -9,15 +9,21 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -82,31 +88,58 @@ private fun buildYouTubePlayerHtml(embedUrl: String): String = """
     </html>
 """.trimIndent()
 
+@OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun YouTubePlayerDialog(
+fun YouTubePlayerScreen(
     title: String,
     videoId: String,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onOpenExternal: () -> Unit
 ) {
     val embedUrl = remember(videoId) { buildYouTubeEmbedUrl(videoId) }
     val playerHtml = remember(embedUrl) { buildYouTubePlayerHtml(embedUrl) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = title.ifBlank { "YouTube ($videoId)" },
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = title.ifBlank { "YouTube ($videoId)" },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Retour"
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onOpenExternal) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Ouvrir"
+                        )
+                    }
+                }
             )
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+        }
+    ) { innerPadding ->
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
             ) {
                 AndroidView(
                     factory = { ctx ->
@@ -130,27 +163,15 @@ fun YouTubePlayerDialog(
                             webView.loadDataWithBaseURL(baseUrl, playerHtml, "text/html", "utf-8", null)
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(230.dp)
-                )
-                Text(
-                    text = "Si la lecture intégrée est bloquée par la vidéo, utilisez « Ouvrir ».",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(onClick = onOpenExternal) {
-                    Text("Ouvrir")
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("Fermer")
-                }
-            }
+            Text(
+                text = "Si la lecture intégrée est bloquée par la vidéo, utilisez l'icône d'ouverture externe.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
-    )
+    }
 }
