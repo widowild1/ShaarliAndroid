@@ -1292,6 +1292,15 @@ fun ShaarliApp(
                 scope.launch {
                     snackbarHostState.showSnackbar(aiConfigSavedMsg)
                 }
+            },
+            onImported = {
+                val previousLanguage = config.appLanguage
+                val reloaded = configRepository.loadConfig()
+                config = reloaded
+                if (!previousLanguage.equals(reloaded.appLanguage, ignoreCase = true)) {
+                    applyAppLanguage(context, reloaded.appLanguage)
+                    (context as? Activity)?.recreate()
+                }
             }
         )
     }
