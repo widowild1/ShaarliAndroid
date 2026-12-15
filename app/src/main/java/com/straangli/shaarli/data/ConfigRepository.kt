@@ -3,6 +3,9 @@ package com.straangli.shaarli.data
 import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.straangli.shaarli.ui.AppSettingsBackupManager
+import com.straangli.shaarli.ui.AppSettingsBundle
+import com.straangli.shaarli.ui.LinkAiSummarizer
 
 data class ShaarliConfig(
     val baseUrl: String = DEFAULT_BASE_URL,
@@ -84,6 +87,53 @@ class ConfigRepository(context: Context) {
             .putBoolean(KEY_AUTO_DATE_TAG_ENABLED, config.autoDateTagEnabled)
             .putString(KEY_AUTO_DATE_TAG_PATTERN, cleanDatePattern)
             .commit()
+    }
+
+    fun exportSettingsJson(context: Context): String {
+        val current = loadConfig()
+        val aiState = LinkAiSummarizer.loadConfig(context)
+        val bundle = AppSettingsBundle(
+            instanceUrl = current.baseUrl,
+            shaarliToken = current.apiSecret,
+            aiEngine = aiState.primary.endpoint,
+            aiVersion = aiState.primary.model,
+            aiToken = aiState.primary.apiKey,
+            defaultPrivateLinks = current.defaultPrivateLinks,
+            cacheAllMode = current.cacheAllMode,
+            autoDateTagEnabled = current.autoDateTagEnabled,
+            autoDateTagPattern = current.autoDateTagPattern,
+            appLanguage = current.appLanguage
+        )
+        return AppSettingsBackupManager.exportJson(bundle)
+    }
+
+    fun importSettingsJson(context: Context, rawJson: String): Result<ShaarliConfig> {
+        return AppSettingsBackupManager.importJson(rawJson).map { bundle ->
+            val current = loadConfig()
+            val updatedConfig = ShaarliConfig(
+                baseUrl = bundle.instanceUrl.ifBlank { current.baseUrl },
+                apiSecret = bundle.shaarliToken.ifBlank { current.apiSecret },
+                defaultPrivateLinks = bundle.defaultPrivateLinks,
+                appLanguage = bundle.appLanguage.ifBlank { current.appLanguage },
+                cacheAllMode = bundle.cacheAllMode,
+                autoDateTagEnabled = bundle.autoDateTagEnabled,
+                autoDateTagPattern = bundle.autoDateTagPattern.ifBlank { current.autoDateTagPattern }
+            )
+            saveConfig(updatedConfig)
+
+            val aiState = LinkAiSummarizer.loadConfig(context)
+            LinkAiSummarizer.saveConfig(
+                context = context,
+                state = aiState.copy(
+                    primary = aiState.primary.copy(
+                        endpoint = bundle.aiEngine.ifBlank { aiState.primary.endpoint },
+                        model = bundle.aiVersion.ifBlank { aiState.primary.model },
+                        apiKey = bundle.aiToken.ifBlank { aiState.primary.apiKey }
+                    )
+                )
+            )
+            updatedConfig
+        }
     }
 
     companion object {
