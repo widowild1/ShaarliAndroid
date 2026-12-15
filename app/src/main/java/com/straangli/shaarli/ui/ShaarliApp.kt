@@ -391,7 +391,7 @@ fun ShaarliApp(
         }
     }
 
-    fun applyLocalCacheFallback(
+    suspend fun applyLocalCacheFallback(
         query: String,
         visibility: LinkVisibility,
         tags: List<String>,
@@ -402,14 +402,17 @@ fun ShaarliApp(
             isShowingCachedFallback = useCacheEverything
             return false
         }
-        val filtered = filterCachedLinks(
-            source = combined,
-            query = query,
-            visibility = visibility,
-            tags = tags
-        )
-        totalCount = filtered.size
-        links = filtered.drop(pageOffset).take(limit)
+        val pageItems = withContext(Dispatchers.Default) {
+            val filtered = filterCachedLinks(
+                source = combined,
+                query = query,
+                visibility = visibility,
+                tags = tags
+            )
+            filtered.size to filtered.drop(pageOffset).take(limit)
+        }
+        totalCount = pageItems.first
+        links = pageItems.second
         isShowingCachedFallback = true
         return true
     }
@@ -622,12 +625,14 @@ fun ShaarliApp(
                 }
 
                 if (collected.isNotEmpty()) {
-                    val merged = (collected + existingBeforeSync.filterNot { old ->
-                        collected.any {
-                            it.id == old.id ||
-                                (old.url.isNotBlank() && it.url.isNotBlank() && normalizeComparableUrl(old.url) == normalizeComparableUrl(it.url))
-                        }
-                    }).distinctBy { it.id }
+                    val merged = withContext(Dispatchers.Default) {
+                        (collected + existingBeforeSync.filterNot { old ->
+                            collected.any {
+                                it.id == old.id ||
+                                    (old.url.isNotBlank() && it.url.isNotBlank() && normalizeComparableUrl(old.url) == normalizeComparableUrl(it.url))
+                            }
+                        }).distinctBy { it.id }
+                    }
                     val finalList = if (existingBeforeSync.size > merged.size) existingBeforeSync else merged
                     cache.saveLinks(finalList)
                     allCachedLinksState = finalList
@@ -765,12 +770,14 @@ fun ShaarliApp(
                         )
                     }
                     if (pageOffset == 0 && query.isBlank() && tags.isEmpty() && visibility == LinkVisibility.ALL && mapped.isNotEmpty()) {
-                        val merged = (mapped + allCachedLinksState.filterNot { existing ->
-                            mapped.any {
-                                it.id == existing.id ||
-                                    (existing.url.isNotBlank() && it.url.isNotBlank() && normalizeComparableUrl(existing.url) == normalizeComparableUrl(it.url))
-                            }
-                        }).distinctBy { it.id }
+                        val merged = withContext(Dispatchers.Default) {
+                            (mapped + allCachedLinksState.filterNot { existing ->
+                                mapped.any {
+                                    it.id == existing.id ||
+                                        (existing.url.isNotBlank() && it.url.isNotBlank() && normalizeComparableUrl(existing.url) == normalizeComparableUrl(it.url))
+                                }
+                            }).distinctBy { it.id }
+                        }
                         cache.saveLinks(merged)
                         allCachedLinksState = merged
                     }
@@ -809,14 +816,17 @@ fun ShaarliApp(
                     .onSuccess { fetched ->
                         cache.saveLinks(fetched)
                         allCachedLinksState = fetched
-                        val filtered = filterCachedLinks(
-                            source = fetched,
-                            query = query,
-                            visibility = visibility,
-                            tags = tags
-                        )
-                        totalCount = filtered.size
-                        links = filtered.drop(pageOffset).take(limit)
+                        val pageItems = withContext(Dispatchers.Default) {
+                            val filtered = filterCachedLinks(
+                                source = fetched,
+                                query = query,
+                                visibility = visibility,
+                                tags = tags
+                            )
+                            filtered.size to filtered.drop(pageOffset).take(limit)
+                        }
+                        totalCount = pageItems.first
+                        links = pageItems.second
                         errorMessage = null
                         isShowingCachedFallback = useCacheEverything
                         if (cleanBaseUrl.isNotBlank()) {
@@ -886,7 +896,6 @@ fun ShaarliApp(
                 pageOffset = 0,
                 preferCacheFirst = true
             )
-            linksJob?.join()
             delay(1_500L)
             triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = !useCacheEverything)
             if (useCacheEverything && allCachedLinksState.size < 200) {
@@ -978,6 +987,7 @@ fun ShaarliApp(
                 initialPeriod = EntryPeriod.DAILY,
                 autoDateTagPattern = config.autoDateTagPattern,
                 isRefreshing = isFullSyncing,
+                thumbRefreshKey = globalThumbRefreshTick,
                 onRefresh = {
                     triggerFullLinksCacheSync(
                         notifyOnCompletion = false,
