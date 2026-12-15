@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -44,6 +45,7 @@ fun ShaarliOverflowMenu(
     onOpenImportExport: () -> Unit,
     onOpenAiConfig: () -> Unit = {},
     onOpenDaily: () -> Unit = {},
+    onOpenTags: (() -> Unit)? = null,
     onOpenSyncDialog: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -84,6 +86,22 @@ fun ShaarliOverflowMenu(
                     onClick = {
                         expanded = false
                         onOpenSyncDialog()
+                    }
+                )
+            }
+
+            if (onOpenTags != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.links_manage_tags_cd)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Label,
+                            contentDescription = null
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onOpenTags()
                     }
                 )
             }
