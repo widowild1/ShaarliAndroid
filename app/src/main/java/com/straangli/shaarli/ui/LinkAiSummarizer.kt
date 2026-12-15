@@ -294,7 +294,7 @@ private object PureKotlinArticleExtractor {
 object LinkAiSummarizer {
     private const val PREFS_NAME = "shaarli_ai_summary_prefs"
     private const val DEFAULT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-    private const val DEFAULT_MODEL = "gemini-2.5-flash"
+    private const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
     private fun openPrefs(context: Context) = try {
         val masterKey = MasterKey.Builder(context)
