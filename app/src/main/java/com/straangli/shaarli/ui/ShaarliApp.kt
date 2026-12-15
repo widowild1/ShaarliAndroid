@@ -2,6 +2,7 @@ package com.straangli.shaarli.ui
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -195,6 +196,7 @@ fun ShaarliApp(
 
     var allCachedLinksState by remember { mutableStateOf(initialCachedLinks) }
     var currentScreen by remember { mutableStateOf("links") }
+    var activeYouTubeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var config by remember { mutableStateOf(configRepository.loadConfig()) }
     var links by remember { mutableStateOf(initialCachedLinks.take(20)) }
     var availableTags by remember { mutableStateOf(initialCachedTags) }
@@ -954,6 +956,23 @@ fun ShaarliApp(
         }
     }
 
+    activeYouTubeTarget?.let { (ytTitle, ytId) ->
+        YouTubePlayerScreen(
+            title = ytTitle,
+            videoId = ytId,
+            onBack = { activeYouTubeTarget = null },
+            onOpenExternal = {
+                val watchUrl = "https://www.youtube.com/watch?v=$ytId"
+                activeYouTubeTarget = null
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(watchUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(intent) }
+            }
+        )
+        return
+    }
+
     when (currentScreen) {
         "tags" -> {
             TagsScreen(
@@ -1196,6 +1215,9 @@ fun ShaarliApp(
                 onOpenTagsScreen = { currentScreen = "tags" },
                 onOpenActivityScreen = { currentScreen = "activity" },
                 onOpenDailyScreen = { currentScreen = "daily" },
+                onOpenYouTube = { ytTitle, ytId ->
+                    activeYouTubeTarget = ytTitle to ytId
+                },
                 onOpenBackupDialog = {
                     backupViewModel.clearMessage()
                     showBackupDialog = true
