@@ -1552,7 +1552,6 @@ private fun isTableSeparatorLine(line: String): Boolean {
     return cells.all { cell -> Regex("""^:?-+:?$""").matches(cell.trim()) }
 }
 
-@Composable
 private fun parseMarkdownBlocks(
     markdown: String,
     heading1Style: TextStyle,
