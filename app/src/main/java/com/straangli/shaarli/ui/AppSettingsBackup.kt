@@ -164,6 +164,15 @@ object AppSettingsBackupManager {
         }
     }
 
+    fun buildPreviewSummary(bundle: AppSettingsBundle): String {
+        val urlPart = bundle.instanceUrl.ifBlank { "URL non définie" }
+        val tokenPart = if (bundle.shaarliToken.isNotBlank()) "token Shaarli présent" else "sans token Shaarli"
+        val aiEnginePart = bundle.aiEngine.ifBlank { "moteur IA non défini" }
+        val aiVersionPart = bundle.aiVersion.ifBlank { "version non définie" }
+        val aiTokenPart = if (bundle.aiToken.isNotBlank()) "clé IA présente" else "sans clé IA"
+        return "$urlPart ($tokenPart) • IA : $aiEnginePart / $aiVersionPart ($aiTokenPart)"
+    }
+
     suspend fun writeBundleToUri(
         context: Context,
         uri: Uri,
@@ -202,6 +211,7 @@ fun AppSettingsBackupCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var previewMessage by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -213,6 +223,7 @@ fun AppSettingsBackupCard(
             AppSettingsBackupManager.writeBundleToUri(context, uri, bundle)
                 .onSuccess { bytesWritten ->
                     isError = false
+                    previewMessage = null
                     statusMessage = "Sauvegarde exportée ($bytesWritten octets)"
                 }
                 .onFailure { err ->
@@ -231,14 +242,12 @@ fun AppSettingsBackupCard(
                 .onSuccess { imported ->
                     onApplyImportedBundle(imported)
                     isError = false
-                    val engineSummary = listOf(imported.aiEngine, imported.aiVersion)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" ")
-                        .ifBlank { "non configuré" }
-                    statusMessage = "Paramètres importés (${imported.instanceUrl.ifBlank { "URL vide" }} • IA : $engineSummary)"
+                    previewMessage = "Aperçu : ${AppSettingsBackupManager.buildPreviewSummary(imported)}"
+                    statusMessage = "Paramètres appliqués depuis le fichier"
                 }
                 .onFailure { err ->
                     isError = true
+                    previewMessage = null
                     statusMessage = err.message ?: "Échec de l'importation"
                 }
         }
@@ -305,6 +314,14 @@ fun AppSettingsBackupCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+
+            previewMessage?.let { preview ->
+                Text(
+                    text = preview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             statusMessage?.let { msg ->
