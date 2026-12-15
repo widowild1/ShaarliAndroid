@@ -37,7 +37,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -663,20 +662,9 @@ fun LinksScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenTagsScreen) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Label,
-                            contentDescription = stringResource(R.string.links_manage_tags_cd)
-                        )
-                    }
-                    IconButton(onClick = onRefresh) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = stringResource(R.string.links_refresh_cd)
-                        )
-                    }
                     ShaarliOverflowMenu(
                         onOpenSettings = onOpenSettingsDialog,
+                        onOpenTags = onOpenTagsScreen,
                         onOpenActivity = onOpenActivityScreen,
                         onOpenAbout = onOpenAboutDialog,
                         onOpenImportExport = onOpenBackupDialog,
