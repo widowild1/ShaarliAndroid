@@ -339,7 +339,7 @@ private fun SyncActionsDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = stringResource(R.string.menu_sync_thumbnails),
+                                text = "Toutes les vignettes ($cachedLinksCount)",
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -541,7 +541,8 @@ fun LinksScreen(
                 try {
                     EntryThumbnailResolver.syncThumbnailsForLinks(
                         items = links.map { it.url to it.description },
-                        concurrency = 3
+                        concurrency = 3,
+                        forceReload = false
                     ) { done, total ->
                         syncProgressText = "$done/$total"
                     }
