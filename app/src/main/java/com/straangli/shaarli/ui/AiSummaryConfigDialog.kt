@@ -32,15 +32,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.R
+import com.straangli.shaarli.data.ConfigRepository
 import kotlinx.coroutines.launch
 
 @Composable
 fun AiSummaryConfigDialog(
     onDismiss: () -> Unit,
-    onSaved: () -> Unit = {}
+    onSaved: () -> Unit = {},
+    onImported: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val configRepository = remember(context) { ConfigRepository(context) }
     val initial = remember(context) { LinkAiSummarizer.loadConfig(context) }
 
     var e1Endpoint by remember(initial) { mutableStateOf(initial.primary.endpoint) }
@@ -194,6 +197,59 @@ fun AiSummaryConfigDialog(
                             setTesting = { e3Testing = it },
                             setResult = { e3TestResult = it }
                         )
+                    }
+                )
+
+                AppSettingsBackupCard(
+                    currentBundleProvider = {
+                        val currentCfg = configRepository.loadConfig()
+                        AppSettingsBundle(
+                            instanceUrl = currentCfg.baseUrl,
+                            shaarliToken = currentCfg.apiSecret,
+                            aiEngine = e1Endpoint.trim(),
+                            aiVersion = e1Model.trim(),
+                            aiToken = e1Key.trim(),
+                            defaultPrivateLinks = currentCfg.defaultPrivateLinks,
+                            cacheAllMode = currentCfg.cacheAllMode,
+                            autoDateTagEnabled = currentCfg.autoDateTagEnabled,
+                            autoDateTagPattern = currentCfg.autoDateTagPattern,
+                            appLanguage = currentCfg.appLanguage
+                        )
+                    },
+                    onApplyImportedBundle = { imported ->
+                        val currentCfg = configRepository.loadConfig()
+                        configRepository.saveConfig(
+                            currentCfg.copy(
+                                baseUrl = imported.instanceUrl.ifBlank { currentCfg.baseUrl },
+                                apiSecret = imported.shaarliToken.ifBlank { currentCfg.apiSecret },
+                                defaultPrivateLinks = imported.defaultPrivateLinks,
+                                cacheAllMode = imported.cacheAllMode,
+                                autoDateTagEnabled = imported.autoDateTagEnabled,
+                                autoDateTagPattern = imported.autoDateTagPattern.ifBlank { currentCfg.autoDateTagPattern },
+                                appLanguage = imported.appLanguage.ifBlank { currentCfg.appLanguage }
+                            )
+                        )
+                        if (imported.aiEngine.isNotBlank()) {
+                            e1Endpoint = imported.aiEngine
+                            e1TestResult = null
+                        }
+                        if (imported.aiVersion.isNotBlank()) {
+                            e1Model = imported.aiVersion
+                            e1TestResult = null
+                        }
+                        if (imported.aiToken.isNotBlank()) {
+                            e1Key = imported.aiToken
+                            e1TestResult = null
+                        }
+                        LinkAiSummarizer.saveConfig(
+                            context = context,
+                            state = AiSummaryConfigState(
+                                primary = AiEngineConfig("Moteur 1", e1Endpoint, e1Model, e1Key),
+                                secondary = AiEngineConfig("Moteur 2", e2Endpoint, e2Model, e2Key),
+                                tertiary = AiEngineConfig("Moteur 3", e3Endpoint, e3Model, e3Key)
+                            )
+                        )
+                        onImported()
                     }
                 )
             }
