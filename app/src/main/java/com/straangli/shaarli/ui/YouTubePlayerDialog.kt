@@ -1,7 +1,9 @@
 package com.straangli.shaarli.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Color
 import android.net.Uri
+import android.view.View
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -48,6 +50,38 @@ fun extractYouTubeVideoId(rawUrl: String): String? {
 fun buildYouTubeEmbedUrl(videoId: String): String =
     "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0"
 
+private fun buildYouTubePlayerHtml(embedUrl: String): String = """
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+      <style>
+        html, body {
+          margin: 0;
+          padding: 0;
+          width: 100%;
+          height: 100%;
+          background-color: #000000;
+          overflow: hidden;
+        }
+        iframe {
+          width: 100%;
+          height: 100%;
+          border: 0;
+        }
+      </style>
+    </head>
+    <body>
+      <iframe
+        src="$embedUrl"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        referrerpolicy="strict-origin-when-cross-origin"
+        allowfullscreen>
+      </iframe>
+    </body>
+    </html>
+""".trimIndent()
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun YouTubePlayerDialog(
@@ -57,6 +91,7 @@ fun YouTubePlayerDialog(
     onOpenExternal: () -> Unit
 ) {
     val embedUrl = remember(videoId) { buildYouTubeEmbedUrl(videoId) }
+    val playerHtml = remember(embedUrl) { buildYouTubePlayerHtml(embedUrl) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -75,21 +110,24 @@ fun YouTubePlayerDialog(
             ) {
                 AndroidView(
                     factory = { ctx ->
-                        val headers = mapOf("Referer" to "https://${ctx.packageName}/")
+                        val baseUrl = "https://${ctx.packageName}/"
                         WebView(ctx).apply {
+                            setBackgroundColor(Color.BLACK)
+                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.mediaPlaybackRequiresUserGesture = false
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                             webChromeClient = WebChromeClient()
                             webViewClient = WebViewClient()
-                            loadUrl(embedUrl, headers)
+                            loadDataWithBaseURL(baseUrl, playerHtml, "text/html", "utf-8", null)
                         }
                     },
                     update = { webView ->
-                        val headers = mapOf("Referer" to "https://${webView.context.packageName}/")
-                        if (webView.url != embedUrl) {
-                            webView.loadUrl(embedUrl, headers)
+                        val baseUrl = "https://${webView.context.packageName}/"
+                        if (webView.tag != embedUrl) {
+                            webView.tag = embedUrl
+                            webView.loadDataWithBaseURL(baseUrl, playerHtml, "text/html", "utf-8", null)
                         }
                     },
                     modifier = Modifier
