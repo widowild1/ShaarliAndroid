@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -71,6 +73,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
@@ -79,6 +82,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -519,6 +523,11 @@ fun LinksScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
+    val listState = rememberLazyListState()
+    val showScrollToTop by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 2 }
+    }
+
     var previewLink by remember { mutableStateOf<ShaarliLink?>(null) }
     var showSyncDialog by remember { mutableStateOf(false) }
 
@@ -577,10 +586,25 @@ fun LinksScreen(
         EntryThumbnailResolver.configureBearerTokenProvider { bearerToken }
     }
 
-    val tagSuggestions = remember(tagFilterInput, availableTags, selectedTags) {
+    LaunchedEffect(offset, selectedVisibility, selectedTags, searchQuery) {
+        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+            listState.scrollToItem(0)
+        }
+    }
+
+    val topPopularTags = remember(availableTags, selectedTags) {
+        val selectedSet = selectedTags.map { it.trim().removePrefix("#").lowercase() }.toSet()
+        availableTags
+            .map { it.copy(name = it.name.trim().removePrefix("#")) }
+            .filter { it.name.isNotEmpty() && it.name.lowercase() !in selectedSet }
+            .sortedWith(compareByDescending<ShaarliTagItem> { it.count }.thenBy { it.name.lowercase() })
+            .take(6)
+    }
+
+    val tagSuggestions = remember(tagFilterInput, availableTags, selectedTags, topPopularTags) {
         val query = tagFilterInput.trim().removePrefix("#").lowercase()
         if (query.isEmpty()) {
-            emptyList()
+            topPopularTags
         } else {
             val selectedSet = selectedTags.map { it.trim().removePrefix("#").lowercase() }.toSet()
             val candidates = availableTags
@@ -607,6 +631,7 @@ fun LinksScreen(
     }
     val currentPage = (offset / limit.coerceAtLeast(1)) + 1
     val totalPages = totalCount?.let { ((it - 1) / limit.coerceAtLeast(1)) + 1 }
+    val hasActiveFilter = selectedTags.isNotEmpty() || selectedVisibility != LinkVisibility.ALL || searchQuery.isNotBlank()
 
     Scaffold(
         topBar = {
@@ -676,11 +701,30 @@ fun LinksScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = onOpenAddDialog) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = stringResource(R.string.links_add_cd)
-                )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (showScrollToTop) {
+                    SmallFloatingActionButton(
+                        onClick = {
+                            scope.launch {
+                                listState.animateScrollToItem(0)
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowUp,
+                            contentDescription = "Haut de liste"
+                        )
+                    }
+                }
+                FloatingActionButton(onClick = onOpenAddDialog) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = stringResource(R.string.links_add_cd)
+                    )
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -746,7 +790,7 @@ fun LinksScreen(
                 )
             }
 
-            if (isShowingCachedFallback || cachedLinksCount > 0) {
+            if (isShowingCachedFallback || cachedLinksCount > 0 || totalCount != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -776,6 +820,14 @@ fun LinksScreen(
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    if (hasActiveFilter && totalCount != null) {
+                        Text(
+                            text = "• $totalCount résultat(s)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -845,7 +897,7 @@ fun LinksScreen(
                 }
             }
 
-            if (selectedTags.isNotEmpty() || selectedVisibility != LinkVisibility.ALL || searchQuery.isNotBlank()) {
+            if (hasActiveFilter) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -912,6 +964,7 @@ fun LinksScreen(
                 val pendingSyncLabel = stringResource(R.string.links_badge_pending_sync)
 
                 LazyColumn(
+                    state = listState,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp),
                     modifier = Modifier.fillMaxSize()
