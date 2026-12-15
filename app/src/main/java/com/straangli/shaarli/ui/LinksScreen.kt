@@ -1589,7 +1589,7 @@ private fun parseMarkdownBlocks(
             val headers = splitTableRow(lines[i])
             i += 2
             val rows = mutableListOf<List<String>>()
-            while (i < lines.size && lines[i].trim().contains("|") && !lines[i].trim().isEmpty()) {
+            while (i < lines.size && lines[i].trim().contains("|") && lines[i].trim().isNotEmpty()) {
                 rows.add(splitTableRow(lines[i]))
                 i += 1
             }
