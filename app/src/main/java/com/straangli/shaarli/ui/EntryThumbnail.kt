@@ -61,6 +61,8 @@ object EntryThumbnailResolver {
     private const val MAX_PICTURE_WALL_CHARS = 1_500_000
     private const val PICTURE_WALL_CACHE_TTL_MS = 30 * 60 * 1000L
     private const val PAGE_META_CACHE_TTL_MS = 60 * 60 * 1000L
+    private const val EMPTY_META_CACHE_TTL_MS = 10 * 60 * 1000L
+    private const val HTML_READ_TIMEOUT_MS = 3_500
     private const val THUMB_DIR_NAME = "shaarli_thumbs"
     private const val MAX_THUMB_CACHE_BYTES = 50L * 1024L * 1024L
     private const val MAX_THUMB_AGE_MS = 30L * 24L * 60L * 60L * 1000L
@@ -136,10 +138,6 @@ object EntryThumbnailResolver {
 
     private fun putPageMetaCache(pageUrl: String, imageUrl: String) {
         synchronized(cacheLock) {
-            if (imageUrl.isBlank()) {
-                resolvedPageMetaCache.remove(pageUrl)
-                return
-            }
             resolvedPageMetaCache.put(
                 pageUrl,
                 PageMetaCacheEntry(
@@ -153,7 +151,8 @@ object EntryThumbnailResolver {
     private fun getValidPageMetaEntry(pageUrl: String): PageMetaCacheEntry? {
         synchronized(cacheLock) {
             val entry = resolvedPageMetaCache.get(pageUrl) ?: return null
-            if ((System.currentTimeMillis() - entry.cachedAtMs) > PAGE_META_CACHE_TTL_MS) {
+            val ttl = if (entry.imageUrl.isBlank()) EMPTY_META_CACHE_TTL_MS else PAGE_META_CACHE_TTL_MS
+            if ((System.currentTimeMillis() - entry.cachedAtMs) > ttl) {
                 resolvedPageMetaCache.remove(pageUrl)
                 return null
             }
@@ -350,7 +349,11 @@ object EntryThumbnailResolver {
         return cached.imageUrl.ifBlank { null }
     }
 
-    fun isKnownWithoutThumbnail(linkUrl: String): Boolean = false
+    fun isKnownWithoutThumbnail(linkUrl: String): Boolean {
+        val normalizedPage = normalizeHttpUrl(linkUrl) ?: return false
+        val entry = getValidPageMetaEntry(normalizedPage) ?: return false
+        return entry.imageUrl.isBlank()
+    }
 
     private fun canonicalLookupKeys(rawUrl: String): List<String> {
         val normalized = normalizeHttpUrl(rawUrl) ?: return emptyList()
@@ -519,7 +522,7 @@ object EntryThumbnailResolver {
                 connection = (URL(normalizedPage).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 4_000
-                    readTimeout = 6_000
+                    readTimeout = HTML_READ_TIMEOUT_MS
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
                     setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.5")
