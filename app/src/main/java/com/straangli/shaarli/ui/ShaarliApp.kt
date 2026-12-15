@@ -332,19 +332,35 @@ fun ShaarliApp(
     val syncedOfflineLinks by offlineSyncManager.cachedLinks.collectAsState()
     val pendingOperations by offlineSyncManager.pendingOperations.collectAsState()
 
-    val mergedCachedSource by remember(allCachedLinksState, syncedOfflineLinks) {
-        mutableStateOf(
-            if (syncedOfflineLinks.isNotEmpty()) {
-                (syncedOfflineLinks + allCachedLinksState.filterNot { d ->
-                    syncedOfflineLinks.any {
-                        (it.id != 0 && it.id == d.id) ||
-                            (it.url.isNotBlank() && d.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(d.url))
-                    }
-                }).distinctBy { if (it.id != 0) "id:${it.id}" else "url:${normalizeComparableUrl(it.url)}" }
-            } else {
+    var mergedCachedSource by remember { mutableStateOf(initialCachedLinks) }
+
+    LaunchedEffect(allCachedLinksState, syncedOfflineLinks) {
+        mergedCachedSource = withContext(Dispatchers.Default) {
+            if (syncedOfflineLinks.isEmpty()) {
                 allCachedLinksState
+            } else {
+                val seenKeys = HashSet<String>(allCachedLinksState.size + syncedOfflineLinks.size)
+                val combined = ArrayList<ShaarliLink>(allCachedLinksState.size + syncedOfflineLinks.size)
+                for (item in syncedOfflineLinks) {
+                    val key = if (item.id != 0) "id:${item.id}" else "url:${normalizeComparableUrl(item.url)}"
+                    if (seenKeys.add(key)) {
+                        combined.add(item)
+                    }
+                }
+                for (item in allCachedLinksState) {
+                    val idKey = if (item.id != 0) "id:${item.id}" else null
+                    val urlKey = if (item.url.isNotBlank()) "url:${normalizeComparableUrl(item.url)}" else null
+                    if ((idKey != null && idKey in seenKeys) || (urlKey != null && urlKey in seenKeys)) {
+                        continue
+                    }
+                    val key = idKey ?: urlKey.orEmpty()
+                    if (key.isEmpty() || seenKeys.add(key)) {
+                        combined.add(item)
+                    }
+                }
+                combined
             }
-        )
+        }
     }
 
     val cachedLinksCount by remember(mergedCachedSource, isShowingCachedFallback) {
