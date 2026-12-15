@@ -1,6 +1,7 @@
 package com.straangli.shaarli.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,11 +10,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -30,10 +36,71 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.R
 import com.straangli.shaarli.data.ConfigRepository
 import kotlinx.coroutines.launch
+
+private data class AiProviderPreset(
+    val id: String,
+    val label: String,
+    val defaultEndpoint: String,
+    val defaultModel: String
+)
+
+private val AiProviderPresets = listOf(
+    AiProviderPreset(
+        id = "openai",
+        label = "OpenAI",
+        defaultEndpoint = "https://api.openai.com/v1/chat/completions",
+        defaultModel = "gpt-4o-mini"
+    ),
+    AiProviderPreset(
+        id = "anthropic",
+        label = "Anthropic",
+        defaultEndpoint = "https://api.anthropic.com/v1/chat/completions",
+        defaultModel = "claude-sonnet-4-5"
+    ),
+    AiProviderPreset(
+        id = "gemini",
+        label = "Gemini",
+        defaultEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        defaultModel = "gemini-3.5-flash-lite"
+    ),
+    AiProviderPreset(
+        id = "mistral",
+        label = "Mistral",
+        defaultEndpoint = "https://api.mistral.ai/v1/chat/completions",
+        defaultModel = "mistral-small-latest"
+    ),
+    AiProviderPreset(
+        id = "ollama",
+        label = "Ollama",
+        defaultEndpoint = "http://localhost:11434/v1/chat/completions",
+        defaultModel = "llama3.2"
+    ),
+    AiProviderPreset(
+        id = "llamacpp",
+        label = "llama.cpp",
+        defaultEndpoint = "http://localhost:8080/v1/chat/completions",
+        defaultModel = "local-model"
+    )
+)
+
+private fun detectProviderLabel(endpoint: String, model: String): String {
+    val cleanEndpoint = endpoint.trim().lowercase()
+    val cleanModel = model.trim().lowercase()
+    return when {
+        cleanEndpoint.contains("openai.com") || cleanModel.startsWith("gpt-") || cleanModel.startsWith("o1") || cleanModel.startsWith("o3") -> "OpenAI"
+        cleanEndpoint.contains("anthropic.com") || cleanModel.startsWith("claude") -> "Anthropic"
+        cleanEndpoint.contains("generativelanguage.googleapis.com") || cleanModel.startsWith("gemini") -> "Gemini"
+        cleanEndpoint.contains("mistral.ai") || cleanModel.startsWith("mistral") -> "Mistral"
+        cleanEndpoint.contains("11434") || cleanEndpoint.contains("ollama") -> "Ollama"
+        cleanEndpoint.contains("8080") || cleanEndpoint.contains("llama") -> "llama.cpp"
+        else -> "Personnalisé"
+    }
+}
 
 @Composable
 fun AiSummaryConfigDialog(
@@ -53,7 +120,11 @@ fun AiSummaryConfigDialog(
     var e1TestResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     var e2Endpoint by remember(initial) { mutableStateOf(initial.secondary.endpoint) }
-    var e2Model by remember(initial) { mutableStateOf(initial.secondary.model) }
+    var e2Model by remember(initial) {
+        mutableStateOf(
+            initial.secondary.model.ifBlank { "gemini-3.5-flash-lite" }
+        )
+    }
     var e2Key by remember(initial) { mutableStateOf(initial.secondary.apiKey) }
     var e2Testing by remember { mutableStateOf(false) }
     var e2TestResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
@@ -126,6 +197,12 @@ fun AiSummaryConfigDialog(
                     },
                     isTesting = e1Testing,
                     testResult = e1TestResult,
+                    showProviderMenu = true,
+                    onSelectProvider = { preset ->
+                        e1Endpoint = preset.defaultEndpoint
+                        e1Model = preset.defaultModel
+                        e1TestResult = null
+                    },
                     onTestClick = {
                         launchEngineTest(
                             slotName = "Moteur 1",
@@ -157,6 +234,12 @@ fun AiSummaryConfigDialog(
                     },
                     isTesting = e2Testing,
                     testResult = e2TestResult,
+                    showProviderMenu = true,
+                    onSelectProvider = { preset ->
+                        e2Endpoint = preset.defaultEndpoint
+                        e2Model = preset.defaultModel
+                        e2TestResult = null
+                    },
                     onTestClick = {
                         launchEngineTest(
                             slotName = "Moteur 2",
@@ -188,6 +271,7 @@ fun AiSummaryConfigDialog(
                     },
                     isTesting = e3Testing,
                     testResult = e3TestResult,
+                    showProviderMenu = false,
                     onTestClick = {
                         launchEngineTest(
                             slotName = "Moteur 3",
@@ -291,8 +375,15 @@ private fun EngineEditorCard(
     onApiKeyChange: (String) -> Unit,
     isTesting: Boolean,
     testResult: Pair<Boolean, String>?,
+    showProviderMenu: Boolean = false,
+    onSelectProvider: (AiProviderPreset) -> Unit = {},
     onTestClick: () -> Unit
 ) {
+    var providerMenuExpanded by remember { mutableStateOf(false) }
+    val activeProviderLabel = remember(endpoint, model) {
+        detectProviderLabel(endpoint, model)
+    }
+
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
@@ -309,7 +400,8 @@ private fun EngineEditorCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
                 )
                 OutlinedButton(
                     onClick = onTestClick,
@@ -325,6 +417,62 @@ private fun EngineEditorCard(
                     }
                 }
             }
+
+            if (showProviderMenu) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { providerMenuExpanded = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Moteur : $activeProviderLabel",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = null
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = providerMenuExpanded,
+                        onDismissRequest = { providerMenuExpanded = false }
+                    ) {
+                        AiProviderPresets.forEach { preset ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = preset.label,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "${preset.defaultModel} • ${preset.defaultEndpoint}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    providerMenuExpanded = false
+                                    onSelectProvider(preset)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = endpoint,
                 onValueChange = onEndpointChange,
