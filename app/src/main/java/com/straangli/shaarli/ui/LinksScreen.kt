@@ -513,6 +513,7 @@ fun LinksScreen(
     onOpenTagsScreen: () -> Unit = {},
     onOpenActivityScreen: () -> Unit = {},
     onOpenDailyScreen: () -> Unit = {},
+    onOpenYouTube: (String, String) -> Unit = { _, _ -> },
     onOpenBackupDialog: () -> Unit = {},
     onOpenAddDialog: () -> Unit,
     onOpenSettingsDialog: () -> Unit,
@@ -532,7 +533,6 @@ fun LinksScreen(
     }
 
     var previewLink by remember { mutableStateOf<ShaarliLink?>(null) }
-    var activeYouTubeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var activeImageTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showSyncDialog by remember { mutableStateOf(false) }
 
@@ -1023,7 +1023,7 @@ fun LinksScreen(
                                         if (ytVideoId != null) {
                                             IconButton(
                                                 onClick = {
-                                                    activeYouTubeTarget = item.title.ifBlank { item.url } to ytVideoId
+                                                    onOpenYouTube(item.title.ifBlank { item.url }, ytVideoId)
                                                 },
                                                 modifier = Modifier.size(36.dp)
                                             ) {
@@ -1236,27 +1236,6 @@ fun LinksScreen(
         }
     }
 
-    activeYouTubeTarget?.let { (ytTitle, ytId) ->
-        YouTubePlayerDialog(
-            title = ytTitle,
-            videoId = ytId,
-            onDismiss = { activeYouTubeTarget = null },
-            onOpenExternal = {
-                val watchUrl = "https://www.youtube.com/watch?v=$ytId"
-                activeYouTubeTarget = null
-                openLinkInBrowser(
-                    context = context,
-                    rawUrl = watchUrl,
-                    scope = scope,
-                    snackbarHostState = snackbarHostState,
-                    emptyUrlMessage = emptyUrlMsg,
-                    unsupportedSchemeMessage = unsupportedSchemeMsg,
-                    noBrowserMessage = noBrowserMsg
-                )
-            }
-        )
-    }
-
     activeImageTarget?.let { (imgTitle, imgUrl) ->
         ImageViewerDialog(
             title = imgTitle,
@@ -1297,7 +1276,7 @@ fun LinksScreen(
             onDismiss = { previewLink = null },
             onOpenYouTube = { ytTitle, ytId ->
                 previewLink = null
-                activeYouTubeTarget = ytTitle to ytId
+                onOpenYouTube(ytTitle, ytId)
             },
             onOpenImageViewer = { imgTitle, imgUrl ->
                 previewLink = null
