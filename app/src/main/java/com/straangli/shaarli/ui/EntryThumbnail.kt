@@ -59,8 +59,8 @@ object EntryThumbnailResolver {
     private const val DEFAULT_SHAARLI_BASE = "https://shaarli.mojo.ovh"
     private const val MAX_HTML_READ_CHARS = 80_000
     private const val MAX_PICTURE_WALL_CHARS = 1_500_000
-    private const val PICTURE_WALL_CACHE_TTL_MS = 5 * 60 * 1000L
-    private const val PAGE_META_CACHE_TTL_MS = 30 * 1000L
+    private const val PICTURE_WALL_CACHE_TTL_MS = 30 * 60 * 1000L
+    private const val PAGE_META_CACHE_TTL_MS = 60 * 60 * 1000L
     private const val THUMB_DIR_NAME = "shaarli_thumbs"
     private const val MAX_THUMB_CACHE_BYTES = 50L * 1024L * 1024L
     private const val MAX_THUMB_AGE_MS = 30L * 24L * 60L * 60L * 1000L
@@ -464,19 +464,6 @@ object EntryThumbnailResolver {
                     ShaarliDiagLog.diag(
                         "THUMB_PW_OK status=$code auth=$authMode elapsedMs=${elapsedMs}ms entries=${parsed.size}"
                     )
-                    if (parsed.isEmpty()) {
-                        val markerIndex = html.indexOf("picwall", ignoreCase = true)
-                            .takeIf { it >= 0 }
-                            ?: html.indexOf("cache/thumb", ignoreCase = true).takeIf { it >= 0 }
-                        val snippet = if (markerIndex != null) {
-                            val start = (markerIndex - 80).coerceAtLeast(0)
-                            val end = (markerIndex + 260).coerceAtMost(html.length)
-                            html.substring(start, end)
-                        } else {
-                            html.take(260)
-                        }.replace(Regex("""\s+"""), " ").trim()
-                        ShaarliDiagLog.diag("THUMB_PW_HTML len=${html.length} snippet=$snippet")
-                    }
                     parsed
                 } catch (e: Exception) {
                     val elapsedMs = System.currentTimeMillis() - startMs
@@ -497,6 +484,7 @@ object EntryThumbnailResolver {
         val keys = canonicalLookupKeys(linkUrl)
         if (keys.isEmpty()) return null
         val wallMap = getPictureWallThumbnails(forceRefresh = forceRefresh)
+        if (wallMap.isEmpty()) return null
         val matched = keys.firstNotNullOfOrNull { key -> wallMap[key] }
         if (matched != null) {
             ShaarliDiagLog.diag("THUMB_PW_MATCH url=$linkUrl thumb=$matched")
@@ -593,7 +581,7 @@ object EntryThumbnailResolver {
         val candidateUrl = directUrl ?: resolveOrFetchThumbnailUrl(
             linkUrl = linkUrl,
             description = description,
-            forceRefreshPictureWall = forceReload
+            forceRefreshPictureWall = false
         ) ?: return null
 
         if (isSvgImageUrl(candidateUrl)) {
@@ -604,7 +592,9 @@ object EntryThumbnailResolver {
             return null
         }
 
-        if (forceReload) {
+        if (!forceReload) {
+            getCached(candidateUrl)?.let { return candidateUrl }
+        } else {
             val existingCached = getCached(candidateUrl)
             if (existingCached != null) {
                 return candidateUrl
@@ -622,6 +612,7 @@ object EntryThumbnailResolver {
     suspend fun syncThumbnailsForLinks(
         items: List<Pair<String, String>>,
         concurrency: Int = 3,
+        forceReload: Boolean = false,
         onProgress: ((done: Int, total: Int) -> Unit)? = null
     ) {
         val total = items.size
@@ -636,7 +627,7 @@ object EntryThumbnailResolver {
         ShaarliDiagLog.diag("THUMB_SYNC_START total=$total concurrency=$concurrency")
 
         withContext(Dispatchers.IO) {
-            getPictureWallThumbnails(forceRefresh = true)
+            getPictureWallThumbnails(forceRefresh = false)
         }
 
         coroutineScope {
@@ -644,7 +635,7 @@ object EntryThumbnailResolver {
                 async(Dispatchers.IO) {
                     semaphore.acquire()
                     try {
-                        refreshThumbnailForLink(linkUrl = url, description = desc, forceReload = true)
+                        refreshThumbnailForLink(linkUrl = url, description = desc, forceReload = forceReload)
                     } finally {
                         semaphore.release()
                         val nowDone = completed.incrementAndGet()
