@@ -75,6 +75,7 @@ fun YouTubePlayerDialog(
             ) {
                 AndroidView(
                     factory = { ctx ->
+                        val headers = mapOf("Referer" to "https://${ctx.packageName}/")
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
@@ -82,12 +83,13 @@ fun YouTubePlayerDialog(
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                             webChromeClient = WebChromeClient()
                             webViewClient = WebViewClient()
-                            loadUrl(embedUrl)
+                            loadUrl(embedUrl, headers)
                         }
                     },
                     update = { webView ->
+                        val headers = mapOf("Referer" to "https://${webView.context.packageName}/")
                         if (webView.url != embedUrl) {
-                            webView.loadUrl(embedUrl)
+                            webView.loadUrl(embedUrl, headers)
                         }
                     },
                     modifier = Modifier
