@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -56,6 +57,9 @@ fun SettingsDialog(
     onDismiss: () -> Unit,
     onSave: (ShaarliConfig) -> Unit
 ) {
+    val context = LocalContext.current
+    val initialAiConfig = remember(context) { LinkAiSummarizer.loadConfig(context) }
+
     var baseUrl by remember(currentConfig) { mutableStateOf(currentConfig.baseUrl) }
     var apiSecret by remember(currentConfig) { mutableStateOf(currentConfig.apiSecret) }
     var defaultPrivateLinks by remember(currentConfig) { mutableStateOf(currentConfig.defaultPrivateLinks) }
@@ -63,6 +67,9 @@ fun SettingsDialog(
     var autoDateTagEnabled by remember(currentConfig) { mutableStateOf(currentConfig.autoDateTagEnabled) }
     var autoDateTagPattern by remember(currentConfig) { mutableStateOf(currentConfig.autoDateTagPattern) }
     var appLanguage by remember(currentConfig) { mutableStateOf(currentConfig.appLanguage) }
+    var aiEngine by remember(initialAiConfig) { mutableStateOf(initialAiConfig.primary.endpoint) }
+    var aiVersion by remember(initialAiConfig) { mutableStateOf(initialAiConfig.primary.model) }
+    var aiToken by remember(initialAiConfig) { mutableStateOf(initialAiConfig.primary.apiKey) }
     var showSecret by remember { mutableStateOf(false) }
 
     val languageOptions = listOf(
@@ -220,11 +227,74 @@ fun SettingsDialog(
                         }
                     }
                 }
+
+                AppSettingsBackupCard(
+                    currentBundleProvider = {
+                        val latestAi = LinkAiSummarizer.loadConfig(context)
+                        AppSettingsBundle(
+                            instanceUrl = baseUrl.trim(),
+                            shaarliToken = apiSecret.trim(),
+                            aiEngine = aiEngine.trim().ifEmpty { latestAi.primary.endpoint },
+                            aiVersion = aiVersion.trim().ifEmpty { latestAi.primary.model },
+                            aiToken = aiToken.trim().ifEmpty { latestAi.primary.apiKey },
+                            defaultPrivateLinks = defaultPrivateLinks,
+                            cacheAllMode = cacheAllMode,
+                            autoDateTagEnabled = autoDateTagEnabled,
+                            autoDateTagPattern = autoDateTagPattern.trim()
+                                .removePrefix("#")
+                                .ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN },
+                            appLanguage = appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
+                        )
+                    },
+                    onApplyImportedBundle = { imported ->
+                        if (imported.instanceUrl.isNotBlank()) baseUrl = imported.instanceUrl
+                        if (imported.shaarliToken.isNotBlank()) apiSecret = imported.shaarliToken
+                        defaultPrivateLinks = imported.defaultPrivateLinks
+                        cacheAllMode = imported.cacheAllMode
+                        autoDateTagEnabled = imported.autoDateTagEnabled
+                        autoDateTagPattern = imported.autoDateTagPattern.trim()
+                            .removePrefix("#")
+                            .ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
+                        appLanguage = imported.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
+
+                        val currentAi = LinkAiSummarizer.loadConfig(context)
+                        val nextEngine = imported.aiEngine.ifBlank { currentAi.primary.endpoint }
+                        val nextVersion = imported.aiVersion.ifBlank { currentAi.primary.model }
+                        val nextToken = imported.aiToken.ifBlank { currentAi.primary.apiKey }
+                        aiEngine = nextEngine
+                        aiVersion = nextVersion
+                        aiToken = nextToken
+
+                        LinkAiSummarizer.saveConfig(
+                            context = context,
+                            state = currentAi.copy(
+                                primary = currentAi.primary.copy(
+                                    endpoint = nextEngine,
+                                    model = nextVersion,
+                                    apiKey = nextToken
+                                )
+                            )
+                        )
+                    }
+                )
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
+                    val currentAi = LinkAiSummarizer.loadConfig(context)
+                    if (aiEngine.isNotBlank() || aiVersion.isNotBlank() || aiToken.isNotBlank()) {
+                        LinkAiSummarizer.saveConfig(
+                            context = context,
+                            state = currentAi.copy(
+                                primary = currentAi.primary.copy(
+                                    endpoint = aiEngine.trim().ifEmpty { currentAi.primary.endpoint },
+                                    model = aiVersion.trim().ifEmpty { currentAi.primary.model },
+                                    apiKey = aiToken.trim()
+                                )
+                            )
+                        )
+                    }
                     onSave(
                         ShaarliConfig(
                             baseUrl = baseUrl.trim(),
