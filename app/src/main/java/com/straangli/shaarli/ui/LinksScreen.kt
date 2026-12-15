@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -531,6 +532,8 @@ fun LinksScreen(
     }
 
     var previewLink by remember { mutableStateOf<ShaarliLink?>(null) }
+    var activeYouTubeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var activeImageTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showSyncDialog by remember { mutableStateOf(false) }
 
     var isSyncingThumbnails by remember { mutableStateOf(false) }
@@ -975,6 +978,10 @@ fun LinksScreen(
                         val isPendingSync = item.id <= 0 ||
                             item.id in pendingSyncIds ||
                             (item.url.isNotBlank() && item.url.trim() in pendingSyncUrls)
+                        val ytVideoId = remember(item.url) { extractYouTubeVideoId(item.url) }
+                        val resolvedThumbUrl = remember(item.url, item.description, effectiveThumbRefreshTick) {
+                            EntryThumbnailResolver.resolveThumbnailUrl(item.url, item.description)
+                        }
 
                         Card(
                             modifier = Modifier
@@ -1013,6 +1020,35 @@ fun LinksScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (ytVideoId != null) {
+                                            IconButton(
+                                                onClick = {
+                                                    activeYouTubeTarget = item.title.ifBlank { item.url } to ytVideoId
+                                                },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PlayArrow,
+                                                    contentDescription = "Lecteur YouTube",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                        if (!resolvedThumbUrl.isNullOrBlank()) {
+                                            IconButton(
+                                                onClick = {
+                                                    activeImageTarget = item.title.ifBlank { item.url } to resolvedThumbUrl
+                                                },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Image,
+                                                    contentDescription = "Visionneuse d'image",
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
                                         Icon(
                                             imageVector = if (isPendingSync) {
                                                 Icons.Default.Sync
@@ -1200,6 +1236,47 @@ fun LinksScreen(
         }
     }
 
+    activeYouTubeTarget?.let { (ytTitle, ytId) ->
+        YouTubePlayerDialog(
+            title = ytTitle,
+            videoId = ytId,
+            onDismiss = { activeYouTubeTarget = null },
+            onOpenExternal = {
+                val watchUrl = "https://www.youtube.com/watch?v=$ytId"
+                activeYouTubeTarget = null
+                openLinkInBrowser(
+                    context = context,
+                    rawUrl = watchUrl,
+                    scope = scope,
+                    snackbarHostState = snackbarHostState,
+                    emptyUrlMessage = emptyUrlMsg,
+                    unsupportedSchemeMessage = unsupportedSchemeMsg,
+                    noBrowserMessage = noBrowserMsg
+                )
+            }
+        )
+    }
+
+    activeImageTarget?.let { (imgTitle, imgUrl) ->
+        ImageViewerDialog(
+            title = imgTitle,
+            imageUrl = imgUrl,
+            onDismiss = { activeImageTarget = null },
+            onOpenExternal = {
+                activeImageTarget = null
+                openLinkInBrowser(
+                    context = context,
+                    rawUrl = imgUrl,
+                    scope = scope,
+                    snackbarHostState = snackbarHostState,
+                    emptyUrlMessage = emptyUrlMsg,
+                    unsupportedSchemeMessage = unsupportedSchemeMsg,
+                    noBrowserMessage = noBrowserMsg
+                )
+            }
+        )
+    }
+
     if (showSyncDialog) {
         SyncActionsDialog(
             visibleLinksCount = links.size,
@@ -1218,6 +1295,14 @@ fun LinksScreen(
             link = target,
             globalRefreshTick = effectiveThumbRefreshTick,
             onDismiss = { previewLink = null },
+            onOpenYouTube = { ytTitle, ytId ->
+                previewLink = null
+                activeYouTubeTarget = ytTitle to ytId
+            },
+            onOpenImageViewer = { imgTitle, imgUrl ->
+                previewLink = null
+                activeImageTarget = imgTitle to imgUrl
+            },
             onSelectTag = { tag ->
                 ShaarliDiagLog.diag("TAG_FILTER_SELECT source=preview id=${target.id} tag=$tag")
                 previewLink = null
@@ -1270,6 +1355,8 @@ private fun LinkPreviewDialog(
     link: ShaarliLink,
     globalRefreshTick: Int = 0,
     onDismiss: () -> Unit,
+    onOpenYouTube: (String, String) -> Unit = { _, _ -> },
+    onOpenImageViewer: (String, String) -> Unit = { _, _ -> },
     onSelectTag: (String) -> Unit,
     onCopyText: (String, String) -> Unit,
     onPrependSummaryToDescription: (String) -> Unit,
@@ -1285,6 +1372,11 @@ private fun LinkPreviewDialog(
     var summaryText by remember(link.id, link.url) { mutableStateOf<String?>(null) }
     var summaryError by remember(link.id, link.url) { mutableStateOf<String?>(null) }
     var isSummarizing by remember(link.id, link.url) { mutableStateOf(false) }
+
+    val ytVideoId = remember(link.url) { extractYouTubeVideoId(link.url) }
+    val resolvedThumbUrl = remember(link.url, link.description, globalRefreshTick, localThumbRefreshTick) {
+        EntryThumbnailResolver.resolveThumbnailUrl(link.url, link.description)
+    }
 
     val summaryCopiedMsg = stringResource(R.string.links_ai_summary_copied)
     val urlCopiedMsg = stringResource(R.string.links_url_copied)
@@ -1312,12 +1404,58 @@ private fun LinkPreviewDialog(
                     color = MaterialTheme.colorScheme.primary
                 )
 
-                EntryThumbnail(
-                    linkUrl = link.url,
-                    description = link.description,
-                    height = 200.dp,
-                    refreshKey = globalRefreshTick + localThumbRefreshTick
-                )
+                if (ytVideoId != null) {
+                    OutlinedButton(
+                        onClick = { onOpenYouTube(link.title.ifBlank { link.url }, ytVideoId) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(end = 6.dp)
+                        )
+                        Text("Lire dans le lecteur YouTube")
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (!resolvedThumbUrl.isNullOrBlank()) {
+                                Modifier.clickable {
+                                    onOpenImageViewer(link.title.ifBlank { link.url }, resolvedThumbUrl)
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    EntryThumbnail(
+                        linkUrl = link.url,
+                        description = link.description,
+                        height = 200.dp,
+                        refreshKey = globalRefreshTick + localThumbRefreshTick
+                    )
+                }
+
+                if (!resolvedThumbUrl.isNullOrBlank()) {
+                    OutlinedButton(
+                        onClick = { onOpenImageViewer(link.title.ifBlank { link.url }, resolvedThumbUrl) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Image,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(end = 6.dp)
+                        )
+                        Text("Ouvrir dans la visionneuse d'image")
+                    }
+                }
 
                 OutlinedButton(
                     enabled = !isRefreshingThumb && link.url.isNotBlank(),
@@ -1567,7 +1705,6 @@ private fun parseMarkdownBlocks(
         val rawLine = lines[i]
         val trimmed = rawLine.trim()
 
-        // Bloc de code multi-lignes ```lang ... ```
         if (trimmed.startsWith("```")) {
             val lang = trimmed.removePrefix("```").trim()
             val codeLines = mutableListOf<String>()
@@ -1583,7 +1720,6 @@ private fun parseMarkdownBlocks(
             continue
         }
 
-        // Tableau Markdown (ligne d'en-tête avec | suivie d'une ligne séparateur |---|)
         if (trimmed.contains("|") && i + 1 < lines.size && isTableSeparatorLine(lines[i + 1])) {
             val headers = splitTableRow(lines[i])
             i += 2
@@ -1596,7 +1732,6 @@ private fun parseMarkdownBlocks(
             continue
         }
 
-        // Séparateur horizontal
         if (Regex("""^(\*{3,}|-{3,}|_{3,})$""").matches(trimmed)) {
             blocks.add(MarkdownBlock.HorizontalRule)
             i += 1
