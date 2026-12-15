@@ -508,7 +508,9 @@ fun ShaarliApp(
                 isInstanceViable = false
                 return@launch
             }
-            val existingBeforeSync = allCachedLinksState.ifEmpty { cache.loadLinks() }
+            val existingBeforeSync = allCachedLinksState.ifEmpty {
+                withContext(Dispatchers.IO) { cache.loadLinks() }
+            }
 
             isFullSyncing = true
             isSyncingSyncThumbnails = false
@@ -634,7 +636,9 @@ fun ShaarliApp(
                         }).distinctBy { it.id }
                     }
                     val finalList = if (existingBeforeSync.size > merged.size) existingBeforeSync else merged
-                    cache.saveLinks(finalList)
+                    withContext(Dispatchers.IO) {
+                        cache.saveLinks(finalList)
+                    }
                     allCachedLinksState = finalList
                     isInstanceViable = true
                     applyLocalCacheFallback(
@@ -706,7 +710,9 @@ fun ShaarliApp(
             restApi.fetchTags(fetchAllLimit = true)
                 .onSuccess { fetchedTags ->
                     availableTags = fetchedTags
-                    cache.saveTags(fetchedTags)
+                    withContext(Dispatchers.IO) {
+                        cache.saveTags(fetchedTags)
+                    }
                     isInstanceViable = true
                     if (errorMessage?.contains("401", ignoreCase = true) == true) {
                         errorMessage = null
@@ -721,7 +727,7 @@ fun ShaarliApp(
                     if (errMsg.contains("401", ignoreCase = true) && !useCacheEverything) {
                         errorMessage = errMsg
                     }
-                    val cachedTags = cache.loadTags()
+                    val cachedTags = withContext(Dispatchers.IO) { cache.loadTags() }
                     if (cachedTags.isNotEmpty()) {
                         availableTags = cachedTags
                     } else if (reportErrorIfUnavailable && links.isEmpty() && hasNet) {
@@ -778,7 +784,9 @@ fun ShaarliApp(
                                 }
                             }).distinctBy { it.id }
                         }
-                        cache.saveLinks(merged)
+                        withContext(Dispatchers.IO) {
+                            cache.saveLinks(merged)
+                        }
                         allCachedLinksState = merged
                     }
                     if (!useCacheEverything) {
@@ -814,7 +822,9 @@ fun ShaarliApp(
             } else {
                 legacyApiClient.fetchLinks(config, query = query)
                     .onSuccess { fetched ->
-                        cache.saveLinks(fetched)
+                        withContext(Dispatchers.IO) {
+                            cache.saveLinks(fetched)
+                        }
                         allCachedLinksState = fetched
                         val pageItems = withContext(Dispatchers.Default) {
                             val filtered = filterCachedLinks(
@@ -1197,7 +1207,6 @@ fun ShaarliApp(
                     ShaarliDiagLog.diag(
                         "AI_SUMMARY_CACHE_FIRST id=${summaryUpdatedLink.id} url=${summaryUpdatedLink.url}"
                     )
-                    cache.upsertLink(summaryUpdatedLink)
                     allCachedLinksState = listOf(summaryUpdatedLink) + allCachedLinksState.filterNot {
                         it.id == summaryUpdatedLink.id ||
                             (summaryUpdatedLink.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(summaryUpdatedLink.url))
@@ -1214,8 +1223,13 @@ fun ShaarliApp(
                     }
                     isShowingCachedFallback = true
                     scope.launch {
+                        withContext(Dispatchers.IO) {
+                            cache.upsertLink(summaryUpdatedLink)
+                        }
                         val syncedDomain = offlineSyncManager.updateLinkOfflineFirst(summaryUpdatedLink)
-                        cache.upsertLink(syncedDomain)
+                        withContext(Dispatchers.IO) {
+                            cache.upsertLink(syncedDomain)
+                        }
                         allCachedLinksState = listOf(syncedDomain) + allCachedLinksState.filterNot {
                             it.id == syncedDomain.id ||
                                 (syncedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(syncedDomain.url))
@@ -1409,7 +1423,9 @@ fun ShaarliApp(
                             (it.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizedCandidate)
                     }
                     val savedDomain = offlineSyncManager.createLinkOfflineFirst(draftDomain)
-                    cache.upsertLink(savedDomain)
+                    withContext(Dispatchers.IO) {
+                        cache.upsertLink(savedDomain)
+                    }
                     allCachedLinksState = listOf(savedDomain) + allCachedLinksState.filterNot {
                         it.id == savedDomain.id ||
                             it.id == draftDomain.id ||
@@ -1430,7 +1446,7 @@ fun ShaarliApp(
                         isInstanceViable = true
                         offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
                         triggerLinksLoad(pageOffset = 0, preferCacheFirst = true)
-                        triggerTagsRefresh(delayMs = 1_200L)
+                        triggerTagsRefresh(delayMs = 2_000L)
                         snackbarHostState.showSnackbar(linkAddedOnlineMsg)
                     } else {
                         isInstanceViable = false
@@ -1469,7 +1485,9 @@ fun ShaarliApp(
                             existing
                         }
                     }
-                    cache.upsertLink(syncedDomain)
+                    withContext(Dispatchers.IO) {
+                        cache.upsertLink(syncedDomain)
+                    }
                     errorMessage = null
                     editingLink = null
                     if (offlineSyncManager.checkCurrentConnectivity()) {
@@ -1508,7 +1526,9 @@ fun ShaarliApp(
                             offlineSyncManager.deleteLinkOfflineFirst(target)
                             allCachedLinksState = allCachedLinksState.filterNot { it.id == target.id && it.url == target.url }
                             links = links.filterNot { it.id == target.id && it.url == target.url }
-                            cache.removeLink(target.id)
+                            withContext(Dispatchers.IO) {
+                                cache.removeLink(target.id)
+                            }
                             errorMessage = null
                             deletingLink = null
                             if (offlineSyncManager.checkCurrentConnectivity()) {
