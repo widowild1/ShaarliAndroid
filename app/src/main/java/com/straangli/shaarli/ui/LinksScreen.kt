@@ -526,6 +526,7 @@ fun LinksScreen(
     onOpenTagsScreen: () -> Unit = {},
     onOpenActivityScreen: () -> Unit = {},
     onOpenDailyScreen: () -> Unit = {},
+    onOpenDebug: (() -> Unit)? = null,
     onOpenYouTube: (String, String) -> Unit = { _, _ -> },
     onOpenBackupDialog: () -> Unit = {},
     onOpenAddDialog: () -> Unit,
@@ -742,7 +743,8 @@ fun LinksScreen(
                         onOpenImportExport = onOpenBackupDialog,
                         onOpenAiConfig = onOpenAiConfigDialog,
                         onOpenDaily = onOpenDailyScreen,
-                        onOpenSyncDialog = { showSyncDialog = true }
+                        onOpenSyncDialog = { showSyncDialog = true },
+                        onOpenDebug = onOpenDebug
                     )
                 }
             )
