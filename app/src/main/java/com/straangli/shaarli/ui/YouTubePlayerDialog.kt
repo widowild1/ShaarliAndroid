@@ -3,11 +3,12 @@ package com.straangli.shaarli.ui
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.net.Uri
-import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +94,20 @@ private fun buildYouTubePlayerHtml(embedUrl: String): String = """
     </html>
 """.trimIndent()
 
+private fun destroyWebViewSafely(webView: WebView?) {
+    val view = webView ?: return
+    runCatching {
+        view.stopLoading()
+        view.webChromeClient = null
+        view.loadUrl("about:blank")
+        view.onPause()
+        view.pauseTimers()
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.removeAllViews()
+        view.destroy()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -104,6 +120,24 @@ fun YouTubePlayerScreen(
     val embedUrl = remember(videoId) { buildYouTubeEmbedUrl(videoId) }
     val playerHtml = remember(embedUrl) { buildYouTubePlayerHtml(embedUrl) }
     var reloadNonce by remember(videoId) { mutableIntStateOf(0) }
+    var webViewRef by remember(videoId) { mutableIntStateOf(0) }
+    var activeWebView by remember(videoId) { mutableIntStateOf(0) }
+    val currentWebView = remember(videoId) { arrayOfNulls<WebView>(1) }
+
+    val handleBack: () -> Unit = {
+        destroyWebViewSafely(currentWebView[0])
+        currentWebView[0] = null
+        onBack()
+    }
+
+    BackHandler(onBack = handleBack)
+
+    DisposableEffect(videoId) {
+        onDispose {
+            destroyWebViewSafely(currentWebView[0])
+            currentWebView[0] = null
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -117,7 +151,7 @@ fun YouTubePlayerScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = handleBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Retour"
@@ -131,7 +165,13 @@ fun YouTubePlayerScreen(
                             contentDescription = "Recharger"
                         )
                     }
-                    IconButton(onClick = onOpenExternal) {
+                    IconButton(
+                        onClick = {
+                            destroyWebViewSafely(currentWebView[0])
+                            currentWebView[0] = null
+                            onOpenExternal()
+                        }
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                             contentDescription = "Ouvrir"
@@ -156,9 +196,9 @@ fun YouTubePlayerScreen(
                     factory = { ctx ->
                         val baseUrl = "https://${ctx.packageName}/"
                         WebView(ctx).apply {
+                            currentWebView[0] = this
                             tag = "$embedUrl#$reloadNonce"
                             setBackgroundColor(Color.BLACK)
-                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.mediaPlaybackRequiresUserGesture = false
@@ -169,12 +209,19 @@ fun YouTubePlayerScreen(
                         }
                     },
                     update = { webView ->
+                        currentWebView[0] = webView
                         val baseUrl = "https://${webView.context.packageName}/"
                         val loadKey = "$embedUrl#$reloadNonce"
                         if (webView.tag != loadKey) {
                             webView.tag = loadKey
                             webView.loadDataWithBaseURL(baseUrl, playerHtml, "text/html", "utf-8", null)
                         }
+                    },
+                    onRelease = { webView ->
+                        if (currentWebView[0] === webView) {
+                            currentWebView[0] = null
+                        }
+                        destroyWebViewSafely(webView)
                     },
                     modifier = Modifier.fillMaxSize()
                 )
