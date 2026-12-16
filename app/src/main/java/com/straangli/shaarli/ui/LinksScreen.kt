@@ -125,6 +125,19 @@ import kotlinx.coroutines.launch
 
 private val ViableGreen = Color(0xFF2E7D32)
 
+private enum class QuickMediaFilter {
+    NONE,
+    YOUTUBE,
+    WITH_THUMBNAIL,
+    PENDING_SYNC
+}
+
+private enum class LinksSortOrder {
+    DEFAULT,
+    TITLE_ASC,
+    WITH_DESC_FIRST
+}
+
 private fun parseSyncRatio(progressText: String?): Float? {
     if (progressText.isNullOrBlank()) return null
     val match = Regex("""(\d+)\s*/\s*(\d+)""").find(progressText) ?: return null
@@ -535,6 +548,8 @@ fun LinksScreen(
     var previewLink by remember { mutableStateOf<ShaarliLink?>(null) }
     var activeImageTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showSyncDialog by remember { mutableStateOf(false) }
+    var quickMediaFilter by remember { mutableStateOf(QuickMediaFilter.NONE) }
+    var sortOrder by remember { mutableStateOf(LinksSortOrder.DEFAULT) }
 
     var isSyncingThumbnails by remember { mutableStateOf(false) }
     var syncProgressText by remember { mutableStateOf<String?>(null) }
@@ -591,9 +606,33 @@ fun LinksScreen(
         EntryThumbnailResolver.configureBearerTokenProvider { bearerToken }
     }
 
-    LaunchedEffect(offset, selectedVisibility, selectedTags, searchQuery) {
+    LaunchedEffect(offset, selectedVisibility, selectedTags, searchQuery, quickMediaFilter, sortOrder) {
         if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
             listState.scrollToItem(0)
+        }
+    }
+
+    val displayedLinks = remember(links, quickMediaFilter, sortOrder, pendingSyncIds, pendingSyncUrls, effectiveThumbRefreshTick) {
+        val filtered = when (quickMediaFilter) {
+            QuickMediaFilter.NONE -> links
+            QuickMediaFilter.YOUTUBE -> links.filter { extractYouTubeVideoId(it.url) != null }
+            QuickMediaFilter.WITH_THUMBNAIL -> links.filter {
+                !EntryThumbnailResolver.resolveThumbnailUrl(it.url, it.description).isNullOrBlank()
+            }
+            QuickMediaFilter.PENDING_SYNC -> links.filter { item ->
+                item.id <= 0 ||
+                    item.id in pendingSyncIds ||
+                    (item.url.isNotBlank() && item.url.trim() in pendingSyncUrls)
+            }
+        }
+        when (sortOrder) {
+            LinksSortOrder.DEFAULT -> filtered
+            LinksSortOrder.TITLE_ASC -> filtered.sortedBy {
+                it.title.ifBlank { it.url }.lowercase()
+            }
+            LinksSortOrder.WITH_DESC_FIRST -> filtered.sortedByDescending {
+                it.description.isNotBlank()
+            }
         }
     }
 
@@ -636,7 +675,10 @@ fun LinksScreen(
     }
     val currentPage = (offset / limit.coerceAtLeast(1)) + 1
     val totalPages = totalCount?.let { ((it - 1) / limit.coerceAtLeast(1)) + 1 }
-    val hasActiveFilter = selectedTags.isNotEmpty() || selectedVisibility != LinkVisibility.ALL || searchQuery.isNotBlank()
+    val hasActiveFilter = selectedTags.isNotEmpty() ||
+        selectedVisibility != LinkVisibility.ALL ||
+        searchQuery.isNotBlank() ||
+        quickMediaFilter != QuickMediaFilter.NONE
 
     Scaffold(
         topBar = {
@@ -769,6 +811,7 @@ fun LinksScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(top = 6.dp)
             ) {
                 FilterChip(
@@ -785,6 +828,58 @@ fun LinksScreen(
                     selected = selectedVisibility == LinkVisibility.PRIVATE,
                     onClick = { onVisibilityChange(LinkVisibility.PRIVATE) },
                     label = { Text(stringResource(R.string.links_filter_private)) }
+                )
+                FilterChip(
+                    selected = quickMediaFilter == QuickMediaFilter.YOUTUBE,
+                    onClick = {
+                        quickMediaFilter = if (quickMediaFilter == QuickMediaFilter.YOUTUBE) {
+                            QuickMediaFilter.NONE
+                        } else {
+                            QuickMediaFilter.YOUTUBE
+                        }
+                    },
+                    label = { Text("YouTube") }
+                )
+                FilterChip(
+                    selected = quickMediaFilter == QuickMediaFilter.WITH_THUMBNAIL,
+                    onClick = {
+                        quickMediaFilter = if (quickMediaFilter == QuickMediaFilter.WITH_THUMBNAIL) {
+                            QuickMediaFilter.NONE
+                        } else {
+                            QuickMediaFilter.WITH_THUMBNAIL
+                        }
+                    },
+                    label = { Text("Vignette") }
+                )
+                FilterChip(
+                    selected = quickMediaFilter == QuickMediaFilter.PENDING_SYNC,
+                    onClick = {
+                        quickMediaFilter = if (quickMediaFilter == QuickMediaFilter.PENDING_SYNC) {
+                            QuickMediaFilter.NONE
+                        } else {
+                            QuickMediaFilter.PENDING_SYNC
+                        }
+                    },
+                    label = { Text("En attente") }
+                )
+                FilterChip(
+                    selected = sortOrder != LinksSortOrder.DEFAULT,
+                    onClick = {
+                        sortOrder = when (sortOrder) {
+                            LinksSortOrder.DEFAULT -> LinksSortOrder.TITLE_ASC
+                            LinksSortOrder.TITLE_ASC -> LinksSortOrder.WITH_DESC_FIRST
+                            LinksSortOrder.WITH_DESC_FIRST -> LinksSortOrder.DEFAULT
+                        }
+                    },
+                    label = {
+                        Text(
+                            when (sortOrder) {
+                                LinksSortOrder.DEFAULT -> "Tri : défaut"
+                                LinksSortOrder.TITLE_ASC -> "Tri : A-Z"
+                                LinksSortOrder.WITH_DESC_FIRST -> "Tri : résumé"
+                            }
+                        )
+                    }
                 )
             }
 
@@ -930,6 +1025,8 @@ fun LinksScreen(
                     AssistChip(
                         onClick = {
                             ShaarliDiagLog.diag("FILTERS_CLEAR")
+                            quickMediaFilter = QuickMediaFilter.NONE
+                            sortOrder = LinksSortOrder.DEFAULT
                             onClearAllFilters()
                         },
                         label = { Text(stringResource(R.string.links_reset_filters)) }
@@ -949,14 +1046,14 @@ fun LinksScreen(
                 )
             }
 
-            if (isLoading && links.isEmpty()) {
+            if (isLoading && displayedLinks.isEmpty()) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize()
                 ) {
                     CircularProgressIndicator()
                 }
-            } else if (links.isEmpty()) {
+            } else if (displayedLinks.isEmpty()) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize()
@@ -974,7 +1071,7 @@ fun LinksScreen(
                     contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(links, key = { "${it.id}-${it.url}" }) { item ->
+                    items(displayedLinks, key = { "${it.id}-${it.url}" }) { item ->
                         val isPendingSync = item.id <= 0 ||
                             item.id in pendingSyncIds ||
                             (item.url.isNotBlank() && item.url.trim() in pendingSyncUrls)
