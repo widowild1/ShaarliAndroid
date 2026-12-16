@@ -52,7 +52,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.data.ShaarliLink
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -75,9 +77,32 @@ private data class ParsedDateInfo(
     val monthKey: String
 )
 
+private val ISO_DATE_PATTERNS = listOf(
+    "yyyy-MM-dd'T'HH:mm:ssXXX",
+    "yyyy-MM-dd'T'HH:mm:ss.SSSX",
+    "yyyy-MM-dd'T'HH:mm:ssZ",
+    "yyyy-MM-dd'T'HH:mm:ss",
+    "yyyy-MM-dd HH:mm:ss",
+    "yyyy-MM-dd"
+)
+
+private val threadLocalFormatters = object : ThreadLocal<MutableMap<String, SimpleDateFormat>>() {
+    override fun initialValue(): MutableMap<String, SimpleDateFormat> = HashMap()
+}
+
+private fun getFormatter(pattern: String, timeZone: TimeZone): SimpleDateFormat {
+    val key = "$pattern|${timeZone.id}"
+    val map = threadLocalFormatters.get()!!
+    return map.getOrPut(key) {
+        SimpleDateFormat(pattern, Locale.US).apply {
+            this.timeZone = timeZone
+        }
+    }
+}
+
 private fun buildParsedDateInfo(date: Date, timeZone: TimeZone = TimeZone.getDefault()): ParsedDateInfo {
-    val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { this.timeZone = timeZone }
-    val monthFmt = SimpleDateFormat("yyyy-MM", Locale.US).apply { this.timeZone = timeZone }
+    val dayFmt = getFormatter("yyyy-MM-dd", timeZone)
+    val monthFmt = getFormatter("yyyy-MM", timeZone)
     val cal = Calendar.getInstance(timeZone).apply {
         this.time = date
         firstDayOfWeek = Calendar.MONDAY
@@ -93,39 +118,61 @@ private fun buildParsedDateInfo(date: Date, timeZone: TimeZone = TimeZone.getDef
     )
 }
 
-private fun parseDateFromTag(tags: List<String>, patternStr: String): Date? {
+private data class TagDateSpec(
+    val pattern: Pattern,
+    val yearIdx: Int,
+    val monthIdx: Int,
+    val dayIdx: Int,
+    val orderedFields: List<Int> // 0=year, 1=month, 2=day
+)
+
+private fun compileTagDateSpec(patternStr: String): TagDateSpec {
     val cleanPattern = patternStr.trim().removePrefix("#").ifEmpty { "yyyyMMdd" }
     val regexStr = cleanPattern
         .replace("yyyy", "(\\d{4})")
         .replace("MM", "(\\d{2})")
         .replace("dd", "(\\d{2})")
-    val matcher = Pattern.compile("\\b$regexStr\\b").matcher(tags.joinToString(" "))
-    if (!matcher.find()) return null
+    val compiled = Pattern.compile("\\b$regexStr\\b")
 
     val yearIdx = cleanPattern.indexOf("yyyy")
     val monthIdx = cleanPattern.indexOf("MM")
     val dayIdx = cleanPattern.indexOf("dd")
 
-    val tokens = mutableListOf<Pair<Int, String>>()
-    var groupIndex = 1
-    if (yearIdx >= 0) tokens.add(yearIdx to matcher.group(groupIndex++).orEmpty())
-    if (monthIdx >= 0) tokens.add(monthIdx to matcher.group(groupIndex++).orEmpty())
-    if (dayIdx >= 0) tokens.add(dayIdx to matcher.group(groupIndex++).orEmpty())
+    val tokens = ArrayList<Pair<Int, Int>>(3)
+    if (yearIdx >= 0) tokens.add(yearIdx to 0)
+    if (monthIdx >= 0) tokens.add(monthIdx to 1)
+    if (dayIdx >= 0) tokens.add(dayIdx to 2)
+    tokens.sortBy { it.first }
 
-    val byPos = tokens.sortedBy { it.first }.map { it.second }
+    return TagDateSpec(
+        pattern = compiled,
+        yearIdx = yearIdx,
+        monthIdx = monthIdx,
+        dayIdx = dayIdx,
+        orderedFields = tokens.map { it.second }
+    )
+}
+
+private fun parseDateFromTag(tags: List<String>, spec: TagDateSpec): Date? {
+    if (tags.isEmpty()) return null
+    val matcher = spec.pattern.matcher(tags.joinToString(" "))
+    if (!matcher.find()) return null
+
     var year = 0
     var month = 1
     var day = 1
-    var pos = 0
-    if (yearIdx >= 0) {
-        year = byPos.getOrNull(pos++)?.toIntOrNull() ?: return null
+    var groupPos = 1
+
+    for (field in spec.orderedFields) {
+        val rawGroup = matcher.group(groupPos++) ?: return null
+        val value = rawGroup.toIntOrNull() ?: return null
+        when (field) {
+            0 -> year = value
+            1 -> month = value
+            2 -> day = value
+        }
     }
-    if (monthIdx >= 0) {
-        month = byPos.getOrNull(pos++)?.toIntOrNull() ?: return null
-    }
-    if (dayIdx >= 0) {
-        day = byPos.getOrNull(pos++)?.toIntOrNull() ?: return null
-    }
+
     if (month !in 1..12 || day !in 1..31) return null
 
     val cal = Calendar.getInstance().apply {
@@ -143,20 +190,10 @@ private fun parseIsoOrFallbackDate(raw: String): Date? {
         .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
         ?: return null
 
-    val patterns = listOf(
-        "yyyy-MM-dd'T'HH:mm:ssXXX",
-        "yyyy-MM-dd'T'HH:mm:ss.SSSX",
-        "yyyy-MM-dd'T'HH:mm:ssZ",
-        "yyyy-MM-dd'T'HH:mm:ss",
-        "yyyy-MM-dd HH:mm:ss",
-        "yyyy-MM-dd"
-    )
-    for (p in patterns) {
-        val sdf = SimpleDateFormat(p, Locale.US).apply {
-            if (!p.endsWith("X") && !p.endsWith("Z")) {
-                timeZone = TimeZone.getDefault()
-            }
-        }
+    val defaultTz = TimeZone.getDefault()
+    for (p in ISO_DATE_PATTERNS) {
+        val tz = if (p.endsWith("X") || p.endsWith("Z")) TimeZone.getTimeZone("UTC") else defaultTz
+        val sdf = getFormatter(p, tz)
         val parsed = runCatching { sdf.parse(cleaned) }.getOrNull()
         if (parsed != null) return parsed
     }
@@ -171,9 +208,9 @@ private fun parseIsoOrFallbackDate(raw: String): Date? {
 
 private fun resolveEntryDateInfo(
     link: ShaarliLink,
-    autoDateTagPattern: String
+    tagSpec: TagDateSpec
 ): ParsedDateInfo? {
-    parseDateFromTag(link.tags, autoDateTagPattern)?.let { return buildParsedDateInfo(it) }
+    parseDateFromTag(link.tags, tagSpec)?.let { return buildParsedDateInfo(it) }
     parseIsoOrFallbackDate(link.created)?.let { return buildParsedDateInfo(it) }
     parseIsoOrFallbackDate(link.updated)?.let { return buildParsedDateInfo(it) }
     return null
@@ -218,34 +255,59 @@ fun PeriodEntriesScreen(
         }.time
     }
     val targetInfo = remember(targetDate) { buildParsedDateInfo(targetDate) }
+    val tagSpec = remember(autoDateTagPattern) { compileTagDateSpec(autoDateTagPattern) }
 
-    val parsedEntries = remember(links, autoDateTagPattern) {
-        links.mapNotNull { link ->
-            resolveEntryDateInfo(link, autoDateTagPattern)?.let { info -> link to info }
+    var parsedEntries by remember { mutableStateOf<List<Pair<ShaarliLink, ParsedDateInfo>>>(emptyList()) }
+    LaunchedEffect(links, tagSpec) {
+        parsedEntries = withContext(Dispatchers.Default) {
+            links.mapNotNull { link ->
+                resolveEntryDateInfo(link, tagSpec)?.let { info -> link to info }
+            }
         }
     }
 
-    val dailyCount = remember(parsedEntries, targetInfo.dayKey) {
-        parsedEntries.count { it.second.dayKey == targetInfo.dayKey }
-    }
-    val weeklyCount = remember(parsedEntries, targetInfo.weekKey) {
-        parsedEntries.count { it.second.weekKey == targetInfo.weekKey }
-    }
-    val monthlyCount = remember(parsedEntries, targetInfo.monthKey) {
-        parsedEntries.count { it.second.monthKey == targetInfo.monthKey }
-    }
+    var dailyCount by remember { mutableIntStateOf(0) }
+    var weeklyCount by remember { mutableIntStateOf(0) }
+    var monthlyCount by remember { mutableIntStateOf(0) }
+    var filteredLinks by remember { mutableStateOf<List<ShaarliLink>>(emptyList()) }
 
-    val filteredLinks = remember(parsedEntries, selectedPeriod, targetInfo) {
-        parsedEntries
-            .filter { (_, info) ->
-                when (selectedPeriod) {
-                    EntryPeriod.DAILY -> info.dayKey == targetInfo.dayKey
-                    EntryPeriod.WEEKLY -> info.weekKey == targetInfo.weekKey
-                    EntryPeriod.MONTHLY -> info.monthKey == targetInfo.monthKey
+    LaunchedEffect(parsedEntries, selectedPeriod, targetInfo) {
+        val computed = withContext(Dispatchers.Default) {
+            var dCount = 0
+            var wCount = 0
+            var mCount = 0
+            val matching = ArrayList<Pair<ShaarliLink, Long>>()
+
+            for ((link, info) in parsedEntries) {
+                val isDay = info.dayKey == targetInfo.dayKey
+                val isWeek = info.weekKey == targetInfo.weekKey
+                val isMonth = info.monthKey == targetInfo.monthKey
+                if (isDay) dCount += 1
+                if (isWeek) wCount += 1
+                if (isMonth) mCount += 1
+
+                val inSelected = when (selectedPeriod) {
+                    EntryPeriod.DAILY -> isDay
+                    EntryPeriod.WEEKLY -> isWeek
+                    EntryPeriod.MONTHLY -> isMonth
+                }
+                if (inSelected) {
+                    matching.add(link to info.date.time)
                 }
             }
-            .sortedByDescending { it.second.date.time }
-            .map { it.first }
+
+            matching.sortByDescending { it.second }
+            QuadResult(
+                daily = dCount,
+                weekly = wCount,
+                monthly = mCount,
+                links = matching.map { it.first }
+            )
+        }
+        dailyCount = computed.daily
+        weeklyCount = computed.weekly
+        monthlyCount = computed.monthly
+        filteredLinks = computed.links
     }
 
     val dayChipLabel: (Int) -> String = { offsetVal ->
@@ -548,3 +610,10 @@ fun PeriodEntriesScreen(
         }
     }
 }
+
+private data class QuadResult(
+    val daily: Int,
+    val weekly: Int,
+    val monthly: Int,
+    val links: List<ShaarliLink>
+)
