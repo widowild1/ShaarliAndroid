@@ -190,6 +190,35 @@ private fun buildIndexedLinks(source: List<ShaarliLink>): List<IndexedLink> =
         )
     }
 
+private fun mergeListsFast(
+    primary: List<ShaarliLink>,
+    secondary: List<ShaarliLink>
+): List<ShaarliLink> {
+    if (secondary.isEmpty()) return primary
+    if (primary.isEmpty()) return secondary
+    val seenIds = HashSet<Int>(primary.size + secondary.size)
+    val seenUrls = HashSet<String>(primary.size + secondary.size)
+    val out = ArrayList<ShaarliLink>(primary.size + secondary.size)
+
+    for (item in primary) {
+        val normUrl = if (item.url.isNotBlank()) normalizeComparableUrl(item.url) else ""
+        val idOk = item.id == 0 || seenIds.add(item.id)
+        val urlOk = normUrl.isEmpty() || seenUrls.add(normUrl)
+        if (idOk && urlOk) {
+            out.add(item)
+        }
+    }
+    for (item in secondary) {
+        if (item.id != 0 && item.id in seenIds) continue
+        val normUrl = if (item.url.isNotBlank()) normalizeComparableUrl(item.url) else ""
+        if (normUrl.isNotEmpty() && normUrl in seenUrls) continue
+        if (item.id != 0) seenIds.add(item.id)
+        if (normUrl.isNotEmpty()) seenUrls.add(normUrl)
+        out.add(item)
+    }
+    return out
+}
+
 private fun filterIndexedLinks(
     indexedSource: List<IndexedLink>,
     query: String,
@@ -426,37 +455,15 @@ fun ShaarliApp(
     var indexedCachedSource by remember { mutableStateOf(buildIndexedLinks(initialCachedLinks)) }
 
     LaunchedEffect(allCachedLinksState, syncedOfflineLinks) {
-        val nextMerged = withContext(Dispatchers.Default) {
-            if (syncedOfflineLinks.isEmpty()) {
-                allCachedLinksState
-            } else {
-                val seenKeys = HashSet<String>(allCachedLinksState.size + syncedOfflineLinks.size)
-                val combined = ArrayList<ShaarliLink>(allCachedLinksState.size + syncedOfflineLinks.size)
-                for (item in syncedOfflineLinks) {
-                    val key = if (item.id != 0) "id:${item.id}" else "url:${normalizeComparableUrl(item.url)}"
-                    if (seenKeys.add(key)) {
-                        combined.add(item)
-                    }
-                }
-                for (item in allCachedLinksState) {
-                    val idKey = if (item.id != 0) "id:${item.id}" else null
-                    val urlKey = if (item.url.isNotBlank()) "url:${normalizeComparableUrl(item.url)}" else null
-                    if ((idKey != null && idKey in seenKeys) || (urlKey != null && urlKey in seenKeys)) {
-                        continue
-                    }
-                    val key = idKey ?: urlKey.orEmpty()
-                    if (key.isEmpty() || seenKeys.add(key)) {
-                        combined.add(item)
-                    }
-                }
-                combined
-            }
+        val computed = withContext(Dispatchers.Default) {
+            val merged = mergeListsFast(syncedOfflineLinks, allCachedLinksState)
+            val indexed = buildIndexedLinks(merged)
+            merged to indexed
         }
-        val nextIndexed = withContext(Dispatchers.Default) {
-            buildIndexedLinks(nextMerged)
+        if (computed.first !== mergedCachedSource) {
+            mergedCachedSource = computed.first
+            indexedCachedSource = computed.second
         }
-        mergedCachedSource = nextMerged
-        indexedCachedSource = nextIndexed
     }
 
     val cachedLinksCount by remember(mergedCachedSource, isShowingCachedFallback) {
@@ -644,7 +651,7 @@ fun ShaarliApp(
                 val safePageSize = pageSize.coerceIn(1, 100)
                 val safeSpacingMs = pageSpacingMs.coerceAtLeast(0L)
                 var currentOffset = resumeOffset
-                val collected = mutableListOf<ShaarliLink>()
+                val collected = ArrayList<ShaarliLink>()
                 var expectedTotal: Int? = null
                 var consecutiveFailedPages = 0
                 var completedAllPages = false
@@ -761,20 +768,12 @@ fun ShaarliApp(
 
                 if (collected.isNotEmpty()) {
                     val merged = withContext(Dispatchers.Default) {
-                        (collected + existingBeforeSync.filterNot { old ->
-                            collected.any {
-                                it.id == old.id ||
-                                    (old.url.isNotBlank() && it.url.isNotBlank() && normalizeComparableUrl(old.url) == normalizeComparableUrl(it.url))
-                            }
-                        }).distinctBy { it.id }
+                        mergeListsFast(collected, existingBeforeSync)
                     }
                     val finalList = if (!completedAllPages && existingBeforeSync.size > merged.size) {
                         existingBeforeSync
                     } else {
                         merged
-                    }
-                    withContext(Dispatchers.IO) {
-                        cache.saveLinks(finalList)
                     }
                     allCachedLinksState = finalList
                     isInstanceViable = true
@@ -784,6 +783,9 @@ fun ShaarliApp(
                         tags = selectedTags,
                         pageOffset = offset
                     )
+                    scope.launch(Dispatchers.IO) {
+                        cache.saveLinks(finalList)
+                    }
 
                     val finalCount = finalList.size
                     val cachedCandidates = withContext(Dispatchers.Default) {
@@ -921,17 +923,12 @@ fun ShaarliApp(
                     }
                     if (pageOffset == 0 && query.isBlank() && tags.isEmpty() && visibility == LinkVisibility.ALL && mapped.isNotEmpty()) {
                         val merged = withContext(Dispatchers.Default) {
-                            (mapped + allCachedLinksState.filterNot { existing ->
-                                mapped.any {
-                                    it.id == existing.id ||
-                                        (existing.url.isNotBlank() && it.url.isNotBlank() && normalizeComparableUrl(existing.url) == normalizeComparableUrl(it.url))
-                                }
-                            }).distinctBy { it.id }
-                        }
-                        withContext(Dispatchers.IO) {
-                            cache.saveLinks(merged)
+                            mergeListsFast(mapped, allCachedLinksState)
                         }
                         allCachedLinksState = merged
+                        scope.launch(Dispatchers.IO) {
+                            cache.saveLinks(merged)
+                        }
                     }
                     if (!useCacheEverything) {
                         links = mapped
@@ -966,10 +963,10 @@ fun ShaarliApp(
             } else {
                 legacyApiClient.fetchLinks(config, query = query)
                     .onSuccess { fetched ->
-                        withContext(Dispatchers.IO) {
+                        allCachedLinksState = fetched
+                        scope.launch(Dispatchers.IO) {
                             cache.saveLinks(fetched)
                         }
-                        allCachedLinksState = fetched
                         val pageItems = withContext(Dispatchers.Default) {
                             val filtered = filterCachedLinks(
                                 source = fetched,
@@ -1144,9 +1141,7 @@ fun ShaarliApp(
         }
         "daily" -> {
             val allPeriodSourceLinks = remember(links, mergedCachedSource, isFullSyncing, currentScreen) {
-                val merged = (mergedCachedSource + links).distinctBy { item ->
-                    if (item.id != 0) "id:${item.id}" else "url:${item.url.trim()}|created:${item.created}"
-                }
+                val merged = mergeListsFast(mergedCachedSource, links)
                 Log.d(
                     "ShaarliPeriodDiag",
                     "period_source cache=${mergedCachedSource.size} page=${links.size} total=${merged.size} syncing=$isFullSyncing"
