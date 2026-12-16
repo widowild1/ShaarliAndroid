@@ -479,6 +479,20 @@ private fun prependSummaryToDescription(summary: String, existingDescription: St
     return "$cleanSummary\n\n$existingDescription"
 }
 
+private fun appendSummaryToDescription(summary: String, existingDescription: String): String {
+    val cleanSummary = summary.trim()
+    val cleanExisting = existingDescription.trim()
+    if (cleanSummary.isEmpty()) return existingDescription
+    if (cleanExisting.isEmpty()) return cleanSummary
+    if (cleanExisting.endsWith(cleanSummary)) return existingDescription
+    return "$existingDescription\n\n$cleanSummary"
+}
+
+private fun replaceDescriptionWithSummary(summary: String, existingDescription: String): String {
+    val cleanSummary = summary.trim()
+    return if (cleanSummary.isEmpty()) existingDescription else cleanSummary
+}
+
 @OptIn(
     ExperimentalMaterial3Api::class,
     ExperimentalLayoutApi::class,
@@ -1369,6 +1383,24 @@ fun LinksScreen(
     }
 
     previewLink?.let { target ->
+        val applySummaryMode: (String, String) -> Unit = { summary, mode ->
+            val nextDescription = when (mode) {
+                "append" -> appendSummaryToDescription(summary, target.description)
+                "replace" -> replaceDescriptionWithSummary(summary, target.description)
+                else -> prependSummaryToDescription(summary, target.description)
+            }
+            val updatedLink = target.copy(description = nextDescription)
+            ShaarliDiagLog.diag(
+                "AI_SUMMARY_APPLY mode=$mode id=${target.id} hadDescription=${target.description.isNotBlank()} chars=${summary.length}"
+            )
+            previewLink = null
+            if (onApplySummaryOfflineFirst != null) {
+                onApplySummaryOfflineFirst(updatedLink)
+            } else {
+                onEditLink(updatedLink)
+            }
+        }
+
         LinkPreviewDialog(
             link = target,
             globalRefreshTick = effectiveThumbRefreshTick,
@@ -1394,18 +1426,13 @@ fun LinksScreen(
                 }
             },
             onPrependSummaryToDescription = { summary ->
-                val updatedLink = target.copy(
-                    description = prependSummaryToDescription(summary, target.description)
-                )
-                ShaarliDiagLog.diag(
-                    "AI_SUMMARY_PREPEND id=${target.id} hadDescription=${target.description.isNotBlank()} chars=${summary.length}"
-                )
-                previewLink = null
-                if (onApplySummaryOfflineFirst != null) {
-                    onApplySummaryOfflineFirst(updatedLink)
-                } else {
-                    onEditLink(updatedLink)
-                }
+                applySummaryMode(summary, "prepend")
+            },
+            onAppendSummaryToDescription = { summary ->
+                applySummaryMode(summary, "append")
+            },
+            onReplaceDescriptionWithSummary = { summary ->
+                applySummaryMode(summary, "replace")
             },
             onOpenBrowser = {
                 previewLink = null
@@ -1438,6 +1465,8 @@ private fun LinkPreviewDialog(
     onSelectTag: (String) -> Unit,
     onCopyText: (String, String) -> Unit,
     onPrependSummaryToDescription: (String) -> Unit,
+    onAppendSummaryToDescription: (String) -> Unit = onPrependSummaryToDescription,
+    onReplaceDescriptionWithSummary: (String) -> Unit = onPrependSummaryToDescription,
     onOpenBrowser: () -> Unit,
     onEdit: () -> Unit
 ) {
@@ -1682,19 +1711,32 @@ private fun LinkPreviewDialog(
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TextButton(
-                                        onClick = {
-                                            onCopyText(summary, summaryCopiedMsg)
-                                        }
-                                    ) {
-                                        Text(stringResource(R.string.links_copy))
+                                TextButton(
+                                    onClick = {
+                                        onCopyText(summary, summaryCopiedMsg)
                                     }
-                                    TextButton(
-                                        onClick = { onPrependSummaryToDescription(summary) }
-                                    ) {
-                                        Text(stringResource(R.string.links_prepend_summary))
-                                    }
+                                ) {
+                                    Text(stringResource(R.string.links_copy))
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                TextButton(
+                                    onClick = { onPrependSummaryToDescription(summary) }
+                                ) {
+                                    Text(stringResource(R.string.links_prepend_summary))
+                                }
+                                TextButton(
+                                    onClick = { onAppendSummaryToDescription(summary) }
+                                ) {
+                                    Text("Ajouter en fin")
+                                }
+                                TextButton(
+                                    onClick = { onReplaceDescriptionWithSummary(summary) }
+                                ) {
+                                    Text("Remplacer")
                                 }
                             }
                             MarkdownDescriptionText(markdown = summary)
