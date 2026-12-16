@@ -1,5 +1,6 @@
 package com.straangli.shaarli.ui
 
+import android.content.Intent
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -8,7 +9,8 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +35,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +45,7 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ImageViewerDialog(
     title: String,
@@ -47,9 +53,13 @@ fun ImageViewerDialog(
     onDismiss: () -> Unit,
     onOpenExternal: () -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+
     var bitmap by remember(imageUrl) { mutableStateOf<ImageBitmap?>(null) }
     var isLoading by remember(imageUrl) { mutableStateOf(true) }
     var errorText by remember(imageUrl) { mutableStateOf<String?>(null) }
+    var copied by remember(imageUrl) { mutableStateOf(false) }
 
     var scale by remember(imageUrl) { mutableFloatStateOf(1f) }
     var offset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
@@ -174,7 +184,36 @@ fun ImageViewerDialog(
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TextButton(
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(imageUrl))
+                        copied = true
+                    }
+                ) {
+                    Text(if (copied) "Copié" else "Copier")
+                }
+                TextButton(
+                    onClick = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            if (title.isNotBlank()) {
+                                putExtra(Intent.EXTRA_SUBJECT, title)
+                            }
+                            putExtra(Intent.EXTRA_TEXT, imageUrl)
+                        }
+                        context.startActivity(
+                            Intent.createChooser(shareIntent, title.ifBlank { "Partager l'image" }).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    }
+                ) {
+                    Text("Partager")
+                }
                 TextButton(onClick = onOpenExternal) {
                     Text("Ouvrir")
                 }
