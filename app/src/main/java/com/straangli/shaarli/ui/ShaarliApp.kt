@@ -1100,6 +1100,11 @@ fun ShaarliApp(
                 }
             )
         }
+        "debug" -> {
+            DebugLogScreen(
+                onBack = { currentScreen = "links" }
+            )
+        }
         else -> {
             LinksScreen(
                 instanceLabel = cleanBaseUrl,
@@ -1256,6 +1261,7 @@ fun ShaarliApp(
                 onOpenTagsScreen = { currentScreen = "tags" },
                 onOpenActivityScreen = { currentScreen = "activity" },
                 onOpenDailyScreen = { currentScreen = "daily" },
+                onOpenDebug = { currentScreen = "debug" },
                 onOpenYouTube = { ytTitle, ytId ->
                     activeYouTubeTarget = ytTitle to ytId
                 },
@@ -1457,6 +1463,11 @@ fun ShaarliApp(
     }
 
     if (showAddDialog) {
+        val existingDuplicateUrls = remember(links, allCachedLinksState, syncedOfflineLinks) {
+            (links + allCachedLinksState + syncedOfflineLinks)
+                .mapNotNull { item -> item.url.trim().takeIf { it.isNotEmpty() } }
+                .toSet()
+        }
         AddLinkDialog(
             instanceUrl = cleanBaseUrl,
             initialUrl = draftUrl,
@@ -1465,6 +1476,7 @@ fun ShaarliApp(
             autoDateTagEnabled = config.autoDateTagEnabled,
             autoDateTagPattern = config.autoDateTagPattern,
             availableTags = availableTags,
+            existingUrls = existingDuplicateUrls,
             pluginAlreadyHandlesDate = pluginAlreadyHandlesDate,
             isSubmitting = isCreatingLink,
             errorMessage = addLinkError,
@@ -1477,8 +1489,8 @@ fun ShaarliApp(
             },
             onSubmit = { newEditableLink ->
                 val normalizedCandidate = normalizeComparableUrl(newEditableLink.url)
-                val knownUrls = (links + allCachedLinksState + syncedOfflineLinks)
-                    .mapNotNull { item -> normalizeComparableUrl(item.url).takeIf { it.isNotEmpty() } }
+                val knownUrls = existingDuplicateUrls
+                    .mapNotNull { raw -> normalizeComparableUrl(raw).takeIf { it.isNotEmpty() } }
                     .toSet()
 
                 if (normalizedCandidate.isNotEmpty() && normalizedCandidate in knownUrls && lastWarnedDuplicateUrl != normalizedCandidate) {
