@@ -1,5 +1,6 @@
 package com.straangli.shaarli.ui
 
+import android.content.Context
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,24 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+object ThumbnailPrefs {
+    private const val PREFS_NAME = "shaarli_thumbnail_prefs"
+    private const val KEY_WIFI_ONLY = "wifi_only_thumbnails"
+
+    fun isWifiOnly(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_WIFI_ONLY, false)
+
+    fun setWifiOnly(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_WIFI_ONLY, enabled)
+            .apply()
+    }
+}
+
 private fun previewDateTag(pattern: String): String {
     val cleanPattern = pattern.trim().removePrefix("#").ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
     return runCatching {
@@ -64,6 +83,7 @@ fun SettingsDialog(
     var apiSecret by remember(currentConfig) { mutableStateOf(currentConfig.apiSecret) }
     var defaultPrivateLinks by remember(currentConfig) { mutableStateOf(currentConfig.defaultPrivateLinks) }
     var cacheAllMode by remember(currentConfig) { mutableStateOf(currentConfig.cacheAllMode) }
+    var wifiOnlyThumbnails by remember(context) { mutableStateOf(ThumbnailPrefs.isWifiOnly(context)) }
     var autoDateTagEnabled by remember(currentConfig) { mutableStateOf(currentConfig.autoDateTagEnabled) }
     var autoDateTagPattern by remember(currentConfig) { mutableStateOf(currentConfig.autoDateTagPattern) }
     var appLanguage by remember(currentConfig) { mutableStateOf(currentConfig.appLanguage) }
@@ -208,6 +228,36 @@ fun SettingsDialog(
                     )
                 }
 
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { wifiOnlyThumbnails = !wifiOnlyThumbnails }
+                        .padding(vertical = 4.dp)
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = "Vignettes sur Wi-Fi uniquement",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "Évite le téléchargement réseau des vignettes en données mobiles.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = wifiOnlyThumbnails,
+                        onCheckedChange = { wifiOnlyThumbnails = it }
+                    )
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = stringResource(R.string.settings_language_label),
@@ -282,6 +332,7 @@ fun SettingsDialog(
         confirmButton = {
             TextButton(
                 onClick = {
+                    ThumbnailPrefs.setWifiOnly(context, wifiOnlyThumbnails)
                     val currentAi = LinkAiSummarizer.loadConfig(context)
                     if (aiEngine.isNotBlank() || aiVersion.isNotBlank() || aiToken.isNotBlank()) {
                         LinkAiSummarizer.saveConfig(
