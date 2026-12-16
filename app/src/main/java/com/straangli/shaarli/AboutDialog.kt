@@ -38,34 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.data.ClientBookmarkCache
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-private object AboutDiagHistory {
-    private const val MAX_LINES = 250
-    private val entries = ArrayDeque<String>(MAX_LINES)
-    private val lock = Any()
-
-    fun record(message: String) {
-        val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
-        synchronized(lock) {
-            if (entries.size >= MAX_LINES) {
-                entries.removeFirst()
-            }
-            entries.addLast("$stamp $message")
-        }
-    }
-
-    fun exportText(): String {
-        val snapshot = synchronized(lock) { entries.toList() }
-        return if (snapshot.isEmpty()) {
-            "Aucun log diagnostique enregistré dans cette session."
-        } else {
-            snapshot.joinToString("\n")
-        }
-    }
-}
 
 @Composable
 fun AppBrandLogo(
@@ -121,7 +93,7 @@ fun AboutDialog(
     }
 
     LaunchedEffect(baseUrl, apiSecret) {
-        AboutDiagHistory.record("ABOUT_OPEN version=$versionLabel instance=${baseUrl.ifBlank { "none" }}")
+        ShaarliDiagLog.diag("ABOUT_OPEN version=$versionLabel instance=${baseUrl.ifBlank { "none" }}")
         if (baseUrl.isBlank() || apiSecret.isBlank()) {
             isLoading = false
             return@LaunchedEffect
@@ -136,7 +108,7 @@ fun AboutDialog(
             .onSuccess { fetched ->
                 remoteVersion = fetched
                 versionError = null
-                AboutDiagHistory.record("SHAARLI_VERSION_OK version=$fetched")
+                ShaarliDiagLog.diag("SHAARLI_VERSION_OK version=$fetched")
                 val currentInfo = cache.loadInstanceInfo()
                 cache.saveInstanceInfo(
                     ShaarliInstanceInfo(
@@ -151,7 +123,7 @@ fun AboutDialog(
             }
             .onFailure { err ->
                 val errMsg = err.message ?: "Erreur réseau"
-                AboutDiagHistory.record("SHAARLI_VERSION_ERR err=$errMsg")
+                ShaarliDiagLog.diag("SHAARLI_VERSION_ERR err=$errMsg")
                 if (remoteVersion.isNullOrBlank()) {
                     versionError = errMsg
                 }
@@ -235,7 +207,7 @@ fun AboutDialog(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            val dump = AboutDiagHistory.exportText()
+                            val dump = ShaarliDiagLog.exportRecentText()
                             clipboardManager.setText(AnnotatedString(dump))
                             diagCopied = true
                         },
@@ -246,7 +218,7 @@ fun AboutDialog(
 
                     OutlinedButton(
                         onClick = {
-                            val dump = AboutDiagHistory.exportText()
+                            val dump = ShaarliDiagLog.exportRecentText()
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_SUBJECT, "ShaarliAndroid - Diagnostic")
