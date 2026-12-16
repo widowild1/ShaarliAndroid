@@ -53,6 +53,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+private data class IndexedLink(
+    val link: ShaarliLink,
+    val normalizedUrl: String,
+    val searchableText: String,
+    val lowerTags: Set<String>
+)
+
 private fun ShaarliLink.toEditableLink(instanceUrl: String = ""): EditableLink = EditableLink(
     id = id.toLong(),
     url = url,
@@ -109,8 +116,29 @@ private fun normalizeComparableUrl(rawUrl: String): String =
         .trimEnd('/')
         .lowercase()
 
-private fun filterCachedLinks(
-    source: List<ShaarliLink>,
+private fun buildIndexedLinks(source: List<ShaarliLink>): List<IndexedLink> =
+    source.map { item ->
+        val searchable = buildString(item.title.length + item.url.length + item.description.length + 32) {
+            append(item.title.lowercase())
+            append(' ')
+            append(item.url.lowercase())
+            append(' ')
+            append(item.description.lowercase())
+            item.tags.forEach { tag ->
+                append(' ')
+                append(tag.lowercase())
+            }
+        }
+        IndexedLink(
+            link = item,
+            normalizedUrl = normalizeComparableUrl(item.url),
+            searchableText = searchable,
+            lowerTags = item.tags.map { it.lowercase() }.toSet()
+        )
+    }
+
+private fun filterIndexedLinks(
+    indexedSource: List<IndexedLink>,
     query: String,
     visibility: LinkVisibility,
     tags: List<String>
@@ -118,26 +146,33 @@ private fun filterCachedLinks(
     val cleanQuery = query.trim().lowercase()
     val cleanTags = tags.map { it.trim().removePrefix("#").lowercase() }.filter { it.isNotEmpty() }
 
-    return source.filter { item ->
-        val matchesVisibility = when (visibility) {
-            LinkVisibility.ALL -> true
-            LinkVisibility.PUBLIC -> !item.isPrivate
-            LinkVisibility.PRIVATE -> item.isPrivate
+    return indexedSource.asSequence()
+        .filter { entry ->
+            val item = entry.link
+            val matchesVisibility = when (visibility) {
+                LinkVisibility.ALL -> true
+                LinkVisibility.PUBLIC -> !item.isPrivate
+                LinkVisibility.PRIVATE -> item.isPrivate
+            }
+            val matchesQuery = cleanQuery.isEmpty() || entry.searchableText.contains(cleanQuery)
+            val matchesTags = cleanTags.isEmpty() || cleanTags.all { it in entry.lowerTags }
+            matchesVisibility && matchesQuery && matchesTags
         }
-        val matchesQuery = cleanQuery.isEmpty() ||
-            item.title.lowercase().contains(cleanQuery) ||
-            item.url.lowercase().contains(cleanQuery) ||
-            item.description.lowercase().contains(cleanQuery) ||
-            item.tags.any { it.lowercase().contains(cleanQuery) }
-        val matchesTags = if (cleanTags.isEmpty()) {
-            true
-        } else {
-            val itemTags = item.tags.map { it.lowercase() }.toSet()
-            cleanTags.all { it in itemTags }
-        }
-        matchesVisibility && matchesQuery && matchesTags
-    }
+        .map { it.link }
+        .toList()
 }
+
+private fun filterCachedLinks(
+    source: List<ShaarliLink>,
+    query: String,
+    visibility: LinkVisibility,
+    tags: List<String>
+): List<ShaarliLink> = filterIndexedLinks(
+    indexedSource = buildIndexedLinks(source),
+    query = query,
+    visibility = visibility,
+    tags = tags
+)
 
 private suspend fun checkAutotagDatePluginEnabled(
     baseUrl: String,
@@ -335,9 +370,10 @@ fun ShaarliApp(
     val pendingOperations by offlineSyncManager.pendingOperations.collectAsState()
 
     var mergedCachedSource by remember { mutableStateOf(initialCachedLinks) }
+    var indexedCachedSource by remember { mutableStateOf(buildIndexedLinks(initialCachedLinks)) }
 
     LaunchedEffect(allCachedLinksState, syncedOfflineLinks) {
-        mergedCachedSource = withContext(Dispatchers.Default) {
+        val nextMerged = withContext(Dispatchers.Default) {
             if (syncedOfflineLinks.isEmpty()) {
                 allCachedLinksState
             } else {
@@ -363,6 +399,11 @@ fun ShaarliApp(
                 combined
             }
         }
+        val nextIndexed = withContext(Dispatchers.Default) {
+            buildIndexedLinks(nextMerged)
+        }
+        mergedCachedSource = nextMerged
+        indexedCachedSource = nextIndexed
     }
 
     val cachedLinksCount by remember(mergedCachedSource, isShowingCachedFallback) {
@@ -415,14 +456,14 @@ fun ShaarliApp(
         tags: List<String>,
         pageOffset: Int
     ): Boolean {
-        val combined = mergedCachedSource
-        if (combined.isEmpty()) {
+        val currentIndexed = indexedCachedSource
+        if (currentIndexed.isEmpty()) {
             isShowingCachedFallback = useCacheEverything
             return false
         }
         val pageItems = withContext(Dispatchers.Default) {
-            val filtered = filterCachedLinks(
-                source = combined,
+            val filtered = filterIndexedLinks(
+                indexedSource = currentIndexed,
                 query = query,
                 visibility = visibility,
                 tags = tags
