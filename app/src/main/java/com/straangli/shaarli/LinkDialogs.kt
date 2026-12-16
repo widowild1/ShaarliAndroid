@@ -62,6 +62,13 @@ data class LinkPageMeta(
     val description: String = ""
 )
 
+private fun normalizeDuplicateCandidate(rawUrl: String): String =
+    rawUrl.trim()
+        .removePrefix("https://")
+        .removePrefix("http://")
+        .trimEnd('/')
+        .lowercase()
+
 private fun formatConfiguredDateTag(pattern: String): String {
     val cleanPattern = pattern.trim().removePrefix("#").ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
     val formatted = runCatching {
@@ -459,6 +466,7 @@ fun AddLinkDialog(
     autoDateTagEnabled: Boolean = false,
     autoDateTagPattern: String = ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN,
     availableTags: List<ShaarliTagItem> = emptyList(),
+    existingUrls: Set<String> = emptySet(),
     pluginAlreadyHandlesDate: Boolean = false,
     isSubmitting: Boolean = false,
     errorMessage: String? = null,
@@ -488,6 +496,14 @@ fun AddLinkDialog(
     var isGeneratingAi by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
 
+    val normalizedExistingUrls = remember(existingUrls) {
+        existingUrls.mapNotNull { normalizeDuplicateCandidate(it).takeIf { s -> s.isNotEmpty() } }.toSet()
+    }
+    val isLiveDuplicate = remember(url, normalizedExistingUrls) {
+        val candidate = normalizeDuplicateCandidate(url)
+        candidate.isNotEmpty() && candidate in normalizedExistingUrls
+    }
+
     fun addTagFromInput() {
         val clean = tagInput.trim().removePrefix("#")
         if (clean.isNotEmpty() && tags.none { it.equals(clean, ignoreCase = true) }) {
@@ -513,6 +529,14 @@ fun AddLinkDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (isLiveDuplicate) {
+                    Text(
+                        text = stringResource(R.string.links_duplicate_url_warning),
+                        color = MaterialTheme.colorScheme.tertiary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
 
                 OutlinedTextField(
                     value = title,
