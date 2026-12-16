@@ -455,6 +455,7 @@ fun ShaarliApp(
     var indexedCachedSource by remember { mutableStateOf(buildIndexedLinks(initialCachedLinks)) }
 
     LaunchedEffect(allCachedLinksState, syncedOfflineLinks) {
+        delay(120L)
         val computed = withContext(Dispatchers.Default) {
             val merged = mergeListsFast(syncedOfflineLinks, allCachedLinksState)
             val indexed = buildIndexedLinks(merged)
@@ -777,12 +778,14 @@ fun ShaarliApp(
                     }
                     allCachedLinksState = finalList
                     isInstanceViable = true
-                    applyLocalCacheFallback(
-                        query = searchQuery,
-                        visibility = selectedVisibility,
-                        tags = selectedTags,
-                        pageOffset = offset
-                    )
+                    if (currentScreen == "links" && activeYouTubeTarget == null) {
+                        applyLocalCacheFallback(
+                            query = searchQuery,
+                            visibility = selectedVisibility,
+                            tags = selectedTags,
+                            pageOffset = offset
+                        )
+                    }
                     scope.launch(Dispatchers.IO) {
                         cache.saveLinks(finalList)
                     }
@@ -934,7 +937,7 @@ fun ShaarliApp(
                         links = mapped
                         totalCount = page.totalCount
                         isShowingCachedFallback = false
-                    } else {
+                    } else if (currentScreen == "links" && activeYouTubeTarget == null) {
                         applyLocalCacheFallback(
                             query = query,
                             visibility = visibility,
@@ -1025,8 +1028,9 @@ fun ShaarliApp(
         }
     }
 
-    LaunchedEffect(syncedOfflineLinks, pendingOperations, useCacheEverything) {
-        if ((syncedOfflineLinks.isNotEmpty() || useCacheEverything) && !isLoading) {
+    LaunchedEffect(syncedOfflineLinks, pendingOperations, useCacheEverything, currentScreen, activeYouTubeTarget) {
+        if (currentScreen == "links" && activeYouTubeTarget == null && (syncedOfflineLinks.isNotEmpty() || useCacheEverything) && !isLoading) {
+            delay(120L)
             applyLocalCacheFallback(
                 query = searchQuery,
                 visibility = selectedVisibility,
