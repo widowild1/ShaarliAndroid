@@ -47,6 +47,7 @@ fun ShaarliOverflowMenu(
     onOpenDaily: () -> Unit = {},
     onOpenTags: (() -> Unit)? = null,
     onOpenSyncDialog: (() -> Unit)? = null,
+    onOpenDebug: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -189,6 +190,22 @@ fun ShaarliOverflowMenu(
                     onOpenAbout()
                 }
             )
+
+            if (onOpenDebug != null) {
+                DropdownMenuItem(
+                    text = { Text("Debug") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.BugReport,
+                            contentDescription = null
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onOpenDebug()
+                    }
+                )
+            }
 
             HorizontalDivider()
 
