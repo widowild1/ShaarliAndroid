@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,7 +26,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,6 +103,7 @@ fun YouTubePlayerScreen(
 ) {
     val embedUrl = remember(videoId) { buildYouTubeEmbedUrl(videoId) }
     val playerHtml = remember(embedUrl) { buildYouTubePlayerHtml(embedUrl) }
+    var reloadNonce by remember(videoId) { mutableIntStateOf(0) }
 
     Scaffold(
         topBar = {
@@ -120,6 +125,12 @@ fun YouTubePlayerScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { reloadNonce += 1 }) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Recharger"
+                        )
+                    }
                     IconButton(onClick = onOpenExternal) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
@@ -145,6 +156,7 @@ fun YouTubePlayerScreen(
                     factory = { ctx ->
                         val baseUrl = "https://${ctx.packageName}/"
                         WebView(ctx).apply {
+                            tag = "$embedUrl#$reloadNonce"
                             setBackgroundColor(Color.BLACK)
                             setLayerType(View.LAYER_TYPE_HARDWARE, null)
                             settings.javaScriptEnabled = true
@@ -158,8 +170,9 @@ fun YouTubePlayerScreen(
                     },
                     update = { webView ->
                         val baseUrl = "https://${webView.context.packageName}/"
-                        if (webView.tag != embedUrl) {
-                            webView.tag = embedUrl
+                        val loadKey = "$embedUrl#$reloadNonce"
+                        if (webView.tag != loadKey) {
+                            webView.tag = loadKey
                             webView.loadDataWithBaseURL(baseUrl, playerHtml, "text/html", "utf-8", null)
                         }
                     },
