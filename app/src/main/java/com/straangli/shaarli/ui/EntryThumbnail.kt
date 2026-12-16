@@ -2,6 +2,8 @@ package com.straangli.shaarli.ui
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -125,6 +127,20 @@ object EntryThumbnailResolver {
         """(?:/cache/thumb/[A-Za-z0-9]+/[A-Za-z0-9._-]+|https?://[^\s"'<>)]+/cache/thumb/[^\s"'<>)]+)""",
         RegexOption.IGNORE_CASE
     )
+
+    private fun isConnectedToWifi(): Boolean {
+        val ctx = appContext ?: return true
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val activeNetwork = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
+    private fun canUseNetworkForThumbnails(): Boolean {
+        val ctx = appContext ?: return true
+        if (!ThumbnailPrefs.isWifiOnly(ctx)) return true
+        return isConnectedToWifi()
+    }
 
     private fun activeBaseUrl(): String =
         instanceBaseUrl.trim().trimEnd('/').ifEmpty { DEFAULT_SHAARLI_BASE }
@@ -414,6 +430,10 @@ object EntryThumbnailResolver {
         if (!forceRefresh && existing != null && (now - pictureWallFetchedAtMs) < PICTURE_WALL_CACHE_TTL_MS) {
             return existing
         }
+        if (!canUseNetworkForThumbnails()) {
+            ShaarliDiagLog.diag("THUMB_PW_SKIP_WIFI_ONLY")
+            return existing ?: emptyMap()
+        }
 
         return withContext(Dispatchers.IO) {
             pictureWallMutex.withLock {
@@ -513,6 +533,11 @@ object EntryThumbnailResolver {
         findPictureWallThumbnail(normalizedPage, forceRefresh = forceRefreshPictureWall)?.let { pwThumb ->
             putPageMetaCache(normalizedPage, pwThumb)
             return pwThumb
+        }
+
+        if (!canUseNetworkForThumbnails()) {
+            ShaarliDiagLog.diag("THUMB_META_SKIP_WIFI_ONLY url=$normalizedPage")
+            return null
         }
 
         return withContext(Dispatchers.IO) {
@@ -742,6 +767,11 @@ object EntryThumbnailResolver {
         return withContext(Dispatchers.IO) {
             readDiskBitmap(imageUrl)?.let { diskBitmap ->
                 return@withContext diskBitmap
+            }
+
+            if (!canUseNetworkForThumbnails()) {
+                ShaarliDiagLog.diag("THUMB_SKIP_WIFI_ONLY url=$imageUrl")
+                return@withContext null
             }
 
             val startMs = System.currentTimeMillis()
