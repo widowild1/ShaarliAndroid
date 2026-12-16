@@ -44,8 +44,11 @@ object ShaarliLocalLogFile {
         }
     }
 
-    fun logFile(context: Context = requireNotNull(appContext)): File {
-        val dir = File(context.filesDir, LOG_DIR_NAME).apply {
+    fun logFile(context: Context? = null): File {
+        val ctx = (context ?: appContext)?.applicationContext
+            ?: error("ShaarliLocalLogFile non initialisé")
+        appContext = ctx
+        val dir = File(ctx.filesDir, LOG_DIR_NAME).apply {
             if (!exists()) mkdirs()
         }
         return File(dir, LOG_FILE_NAME)
@@ -65,13 +68,13 @@ object ShaarliLocalLogFile {
         }
     }
 
-    fun readLogContent(context: Context = requireNotNull(appContext)): String {
+    fun readLogContent(context: Context? = null): String {
         val file = logFile(context)
         if (!file.exists()) return ""
         return runCatching { file.readText(Charsets.UTF_8) }.getOrDefault("")
     }
 
-    fun clearLogFile(context: Context = requireNotNull(appContext)) {
+    fun clearLogFile(context: Context? = null) {
         runCatching {
             val file = logFile(context)
             if (file.exists()) {
