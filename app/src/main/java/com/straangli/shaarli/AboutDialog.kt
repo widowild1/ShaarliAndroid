@@ -1,5 +1,6 @@
 package com.straangli.shaarli
 
+import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,13 +29,43 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.data.ClientBookmarkCache
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private object AboutDiagHistory {
+    private const val MAX_LINES = 250
+    private val entries = ArrayDeque<String>(MAX_LINES)
+    private val lock = Any()
+
+    fun record(message: String) {
+        val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
+        synchronized(lock) {
+            if (entries.size >= MAX_LINES) {
+                entries.removeFirst()
+            }
+            entries.addLast("$stamp $message")
+        }
+    }
+
+    fun exportText(): String {
+        val snapshot = synchronized(lock) { entries.toList() }
+        return if (snapshot.isEmpty()) {
+            "Aucun log diagnostique enregistré dans cette session."
+        } else {
+            snapshot.joinToString("\n")
+        }
+    }
+}
 
 @Composable
 fun AppBrandLogo(
@@ -65,12 +97,14 @@ fun AboutDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val cache = remember(context) { ClientBookmarkCache(context) }
     val cachedVersion = remember { cache.loadInstanceInfo()?.version?.ifBlank { null } }
 
     var remoteVersion by remember { mutableStateOf(cachedVersion) }
     var isLoading by remember { mutableStateOf(cachedVersion == null) }
     var versionError by remember { mutableStateOf<String?>(null) }
+    var diagCopied by remember { mutableStateOf(false) }
 
     val versionLabel = remember(context, appVersionName, appVersionCode) {
         val pkgInfo = runCatching {
@@ -87,6 +121,7 @@ fun AboutDialog(
     }
 
     LaunchedEffect(baseUrl, apiSecret) {
+        AboutDiagHistory.record("ABOUT_OPEN version=$versionLabel instance=${baseUrl.ifBlank { "none" }}")
         if (baseUrl.isBlank() || apiSecret.isBlank()) {
             isLoading = false
             return@LaunchedEffect
@@ -101,6 +136,7 @@ fun AboutDialog(
             .onSuccess { fetched ->
                 remoteVersion = fetched
                 versionError = null
+                AboutDiagHistory.record("SHAARLI_VERSION_OK version=$fetched")
                 val currentInfo = cache.loadInstanceInfo()
                 cache.saveInstanceInfo(
                     ShaarliInstanceInfo(
@@ -114,8 +150,10 @@ fun AboutDialog(
                 )
             }
             .onFailure { err ->
+                val errMsg = err.message ?: "Erreur réseau"
+                AboutDiagHistory.record("SHAARLI_VERSION_ERR err=$errMsg")
                 if (remoteVersion.isNullOrBlank()) {
-                    versionError = err.message ?: "Erreur réseau"
+                    versionError = errMsg
                 }
             }
         isLoading = false
@@ -187,6 +225,43 @@ fun AboutDialog(
                         text = stringResource(R.string.about_developer_name),
                         fontWeight = FontWeight.Medium
                     )
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val dump = AboutDiagHistory.exportText()
+                            clipboardManager.setText(AnnotatedString(dump))
+                            diagCopied = true
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (diagCopied) "Logs copiés" else "Copier logs")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val dump = AboutDiagHistory.exportText()
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "ShaarliAndroid - Diagnostic")
+                                putExtra(Intent.EXTRA_TEXT, dump)
+                            }
+                            context.startActivity(
+                                Intent.createChooser(sendIntent, "Partager les logs").apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Partager logs")
+                    }
                 }
             }
         },
