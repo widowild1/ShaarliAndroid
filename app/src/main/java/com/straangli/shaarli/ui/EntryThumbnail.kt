@@ -59,12 +59,17 @@ import java.util.concurrent.atomic.AtomicInteger
 
 object EntryThumbnailResolver {
     private const val DEFAULT_SHAARLI_BASE = "https://shaarli.mojo.ovh"
-    private const val MAX_HTML_READ_CHARS = 80_000
+    private const val MAX_HTML_READ_CHARS = 64_000
     private const val MAX_PICTURE_WALL_CHARS = 1_500_000
     private const val PICTURE_WALL_CACHE_TTL_MS = 30 * 60 * 1000L
     private const val PAGE_META_CACHE_TTL_MS = 60 * 60 * 1000L
-    private const val EMPTY_META_CACHE_TTL_MS = 10 * 60 * 1000L
-    private const val HTML_READ_TIMEOUT_MS = 3_500
+    private const val EMPTY_META_CACHE_TTL_MS = 15 * 60 * 1000L
+    private const val META_CONNECT_TIMEOUT_MS = 2_500
+    private const val HTML_READ_TIMEOUT_MS = 2_800
+    private const val PW_CONNECT_TIMEOUT_MS = 3_000
+    private const val PW_READ_TIMEOUT_MS = 4_500
+    private const val IMG_CONNECT_TIMEOUT_MS = 3_000
+    private const val IMG_READ_TIMEOUT_MS = 5_000
     private const val THUMB_DIR_NAME = "shaarli_thumbs"
     private const val MAX_THUMB_CACHE_BYTES = 50L * 1024L * 1024L
     private const val MAX_THUMB_AGE_MS = 30L * 24L * 60L * 60L * 1000L
@@ -450,8 +455,8 @@ object EntryThumbnailResolver {
                 try {
                     connection = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
-                        connectTimeout = 4_000
-                        readTimeout = 7_000
+                        connectTimeout = PW_CONNECT_TIMEOUT_MS
+                        readTimeout = PW_READ_TIMEOUT_MS
                         instanceFollowRedirects = true
                         setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
                         setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.5")
@@ -546,7 +551,7 @@ object EntryThumbnailResolver {
             try {
                 connection = (URL(normalizedPage).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 4_000
+                    connectTimeout = META_CONNECT_TIMEOUT_MS
                     readTimeout = HTML_READ_TIMEOUT_MS
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
@@ -778,8 +783,8 @@ object EntryThumbnailResolver {
             var connection: HttpURLConnection? = null
             try {
                 connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5_000
-                    readTimeout = 8_000
+                    connectTimeout = IMG_CONNECT_TIMEOUT_MS
+                    readTimeout = IMG_READ_TIMEOUT_MS
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
                     setRequestProperty("Accept", "image/*,*/*;q=0.8")
