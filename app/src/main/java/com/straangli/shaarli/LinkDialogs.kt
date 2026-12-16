@@ -20,6 +20,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -40,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.ui.LinkAiSummarizer
@@ -336,6 +339,75 @@ private fun mergeSummaryIntoDescription(summary: String, existingDescription: St
     return "$cleanSummary\n\n$existingDescription"
 }
 
+private fun appendSummaryToDialogDescription(summary: String, existingDescription: String): String {
+    val cleanSummary = summary.trim()
+    val cleanExisting = existingDescription.trim()
+    if (cleanSummary.isEmpty()) return existingDescription
+    if (cleanExisting.isEmpty()) return cleanSummary
+    if (cleanExisting.endsWith(cleanSummary)) return existingDescription
+    return "$cleanExisting\n\n$cleanSummary"
+}
+
+private fun replaceDialogDescriptionWithSummary(summary: String, existingDescription: String): String {
+    val cleanSummary = summary.trim()
+    return if (cleanSummary.isEmpty()) existingDescription else cleanSummary
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DialogAiSummaryCard(
+    summary: String,
+    onPrepend: () -> Unit,
+    onAppend: () -> Unit,
+    onReplace: () -> Unit,
+    onDismissSummary: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(10.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.links_ai_summary_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                TextButton(onClick = onDismissSummary) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                TextButton(onClick = onPrepend) {
+                    Text(stringResource(R.string.links_prepend_summary))
+                }
+                TextButton(onClick = onAppend) {
+                    Text("Ajouter en fin")
+                }
+                TextButton(onClick = onReplace) {
+                    Text("Remplacer")
+                }
+            }
+        }
+    }
+}
+
 suspend fun fetchLinkPageMeta(rawUrl: String): Result<LinkPageMeta> = withContext(Dispatchers.IO) {
     runCatching {
         val trimmed = rawUrl.trim()
@@ -494,6 +566,7 @@ fun AddLinkDialog(
     var isPrivate by remember(defaultPrivate) { mutableStateOf(defaultPrivate) }
     var isFetchingMeta by remember { mutableStateOf(false) }
     var isGeneratingAi by remember { mutableStateOf(false) }
+    var generatedAiSummary by remember { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
 
     val normalizedExistingUrls = remember(existingUrls) {
@@ -609,7 +682,12 @@ fun AddLinkDialog(
                                     title = title.trim(),
                                     description = description
                                 ).onSuccess { generated ->
-                                    description = mergeSummaryIntoDescription(generated, description)
+                                    if (!hadExistingDesc) {
+                                        description = mergeSummaryIntoDescription(generated, description)
+                                        generatedAiSummary = null
+                                    } else {
+                                        generatedAiSummary = generated
+                                    }
                                 }.onFailure { err ->
                                     actionError = err.message ?: "Échec du résumé IA"
                                 }
@@ -637,6 +715,25 @@ fun AddLinkDialog(
                             Text("Résumé IA", maxLines = 1)
                         }
                     }
+                }
+
+                generatedAiSummary?.let { summary ->
+                    DialogAiSummaryCard(
+                        summary = summary,
+                        onPrepend = {
+                            description = mergeSummaryIntoDescription(summary, description)
+                            generatedAiSummary = null
+                        },
+                        onAppend = {
+                            description = appendSummaryToDialogDescription(summary, description)
+                            generatedAiSummary = null
+                        },
+                        onReplace = {
+                            description = replaceDialogDescriptionWithSummary(summary, description)
+                            generatedAiSummary = null
+                        },
+                        onDismissSummary = { generatedAiSummary = null }
+                    )
                 }
 
                 DescriptionNoteComposer(
@@ -842,6 +939,7 @@ fun EditLinkDialog(
     var isSaving by remember { mutableStateOf(false) }
     var isFetchingMeta by remember { mutableStateOf(false) }
     var isGeneratingAi by remember { mutableStateOf(false) }
+    var generatedAiSummary by remember(link.id) { mutableStateOf<String?>(null) }
     var saveError by remember { mutableStateOf<String?>(null) }
 
     val effectiveInstanceUrl = remember(instanceUrl, link.instanceUrl) {
@@ -945,7 +1043,12 @@ fun EditLinkDialog(
                                     title = title.trim(),
                                     description = description
                                 ).onSuccess { generated ->
-                                    description = mergeSummaryIntoDescription(generated, description)
+                                    if (!hadExistingDesc) {
+                                        description = mergeSummaryIntoDescription(generated, description)
+                                        generatedAiSummary = null
+                                    } else {
+                                        generatedAiSummary = generated
+                                    }
                                 }.onFailure { err ->
                                     saveError = err.message ?: "Échec du résumé IA"
                                 }
@@ -973,6 +1076,25 @@ fun EditLinkDialog(
                             Text("Résumé IA", maxLines = 1)
                         }
                     }
+                }
+
+                generatedAiSummary?.let { summary ->
+                    DialogAiSummaryCard(
+                        summary = summary,
+                        onPrepend = {
+                            description = mergeSummaryIntoDescription(summary, description)
+                            generatedAiSummary = null
+                        },
+                        onAppend = {
+                            description = appendSummaryToDialogDescription(summary, description)
+                            generatedAiSummary = null
+                        },
+                        onReplace = {
+                            description = replaceDialogDescriptionWithSummary(summary, description)
+                            generatedAiSummary = null
+                        },
+                        onDismissSummary = { generatedAiSummary = null }
+                    )
                 }
 
                 DescriptionNoteComposer(
