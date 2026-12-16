@@ -1,6 +1,7 @@
 package com.straangli.shaarli.ui
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
@@ -53,12 +54,64 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+private const val FULL_SYNC_PREFS_NAME = "shaarli_full_sync_checkpoint"
+private const val KEY_RESUME_OFFSET = "resume_offset"
+private const val KEY_RESUME_BASE_URL = "resume_base_url"
+
 private data class IndexedLink(
     val link: ShaarliLink,
     val normalizedUrl: String,
     val searchableText: String,
     val lowerTags: Set<String>
 )
+
+private fun loadResumeOffset(context: Context, baseUrl: String): Int {
+    val prefs = context.applicationContext.getSharedPreferences(FULL_SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+    val savedBase = prefs.getString(KEY_RESUME_BASE_URL, "").orEmpty()
+    if (!savedBase.equals(baseUrl.trim().trimEnd('/'), ignoreCase = true)) {
+        return 0
+    }
+    return prefs.getInt(KEY_RESUME_OFFSET, 0).coerceAtLeast(0)
+}
+
+private fun saveResumeOffset(context: Context, baseUrl: String, offsetValue: Int) {
+    val prefs = context.applicationContext.getSharedPreferences(FULL_SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit()
+        .putString(KEY_RESUME_BASE_URL, baseUrl.trim().trimEnd('/'))
+        .putInt(KEY_RESUME_OFFSET, offsetValue.coerceAtLeast(0))
+        .apply()
+}
+
+private fun clearResumeOffset(context: Context) {
+    val prefs = context.applicationContext.getSharedPreferences(FULL_SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+    prefs.edit()
+        .remove(KEY_RESUME_OFFSET)
+        .remove(KEY_RESUME_BASE_URL)
+        .apply()
+}
+
+private fun prependSummaryToDescription(summary: String, existingDescription: String): String {
+    val cleanSummary = summary.trim()
+    val cleanExisting = existingDescription.trim()
+    if (cleanSummary.isEmpty()) return existingDescription
+    if (cleanExisting.isEmpty()) return cleanSummary
+    if (cleanExisting.startsWith(cleanSummary)) return existingDescription
+    return "$cleanSummary\n\n$existingDescription"
+}
+
+private fun appendSummaryToDescription(summary: String, existingDescription: String): String {
+    val cleanSummary = summary.trim()
+    val cleanExisting = existingDescription.trim()
+    if (cleanSummary.isEmpty()) return existingDescription
+    if (cleanExisting.isEmpty()) return cleanSummary
+    if (cleanExisting.endsWith(cleanSummary)) return existingDescription
+    return "$existingDescription\n\n$cleanSummary"
+}
+
+private fun replaceDescriptionWithSummary(summary: String, existingDescription: String): String {
+    val cleanSummary = summary.trim()
+    return if (cleanSummary.isEmpty()) existingDescription else cleanSummary
+}
 
 private fun ShaarliLink.toEditableLink(instanceUrl: String = ""): EditableLink = EditableLink(
     id = id.toLong(),
@@ -529,7 +582,11 @@ fun ShaarliApp(
                 isInstanceViable = false
                 return@launch
             }
-            val allTargets = mergedCachedSource.filter { it.url.isNotBlank() }
+            val allTargets = withContext(Dispatchers.Default) {
+                mergedCachedSource.filter {
+                    it.url.isNotBlank() && !EntryThumbnailResolver.isKnownWithoutThumbnail(it.url)
+                }
+            }
             if (allTargets.isEmpty()) return@launch
 
             isFullSyncing = true
@@ -570,18 +627,23 @@ fun ShaarliApp(
             val existingBeforeSync = allCachedLinksState.ifEmpty {
                 withContext(Dispatchers.IO) { cache.loadLinks() }
             }
+            val resumeOffset = if (forceFullScan && !incremental) {
+                loadResumeOffset(context, cleanBaseUrl)
+            } else {
+                0
+            }
 
             isFullSyncing = true
             isSyncingSyncThumbnails = false
             fullSyncProgressText = formatFullSyncProgress(
                 collectedCount = 0,
-                currentOffset = 0,
+                currentOffset = resumeOffset,
                 expectedTotal = existingBeforeSync.size.takeIf { it > 0 }
             )
             try {
                 val safePageSize = pageSize.coerceIn(1, 100)
                 val safeSpacingMs = pageSpacingMs.coerceAtLeast(0L)
-                var currentOffset = 0
+                var currentOffset = resumeOffset
                 val collected = mutableListOf<ShaarliLink>()
                 var expectedTotal: Int? = null
                 var consecutiveFailedPages = 0
@@ -623,6 +685,11 @@ fun ShaarliApp(
                             errorMessage = null
                             val pageData = res.getOrNull()
                             if (pageData == null || pageData.items.isEmpty()) {
+                                if (currentOffset > 0 && collected.isEmpty()) {
+                                    clearResumeOffset(context)
+                                    currentOffset = 0
+                                    continue
+                                }
                                 reachedEnd = true
                                 completedAllPages = true
                                 break
@@ -685,6 +752,13 @@ fun ShaarliApp(
                     }
                 }
 
+                if (completedAllPages) {
+                    clearResumeOffset(context)
+                } else if (currentOffset > 0) {
+                    saveResumeOffset(context, cleanBaseUrl, currentOffset)
+                    ShaarliDiagLog.diag("FULL_SYNC_CHECKPOINT_SAVED resumeOffset=$currentOffset collected=${collected.size}")
+                }
+
                 if (collected.isNotEmpty()) {
                     val merged = withContext(Dispatchers.Default) {
                         (collected + existingBeforeSync.filterNot { old ->
@@ -694,7 +768,11 @@ fun ShaarliApp(
                             }
                         }).distinctBy { it.id }
                     }
-                    val finalList = if (existingBeforeSync.size > merged.size) existingBeforeSync else merged
+                    val finalList = if (!completedAllPages && existingBeforeSync.size > merged.size) {
+                        existingBeforeSync
+                    } else {
+                        merged
+                    }
                     withContext(Dispatchers.IO) {
                         cache.saveLinks(finalList)
                     }
@@ -708,13 +786,20 @@ fun ShaarliApp(
                     )
 
                     val finalCount = finalList.size
-                    val cachedCandidates = finalList
-                        .filter {
-                            it.url.isNotBlank() &&
-                                EntryThumbnailResolver.resolveThumbnailUrl(it.url, it.description) == null
-                        }
-                        .take(150)
-                    val syncTargets = if (cachedCandidates.isNotEmpty()) cachedCandidates else links
+                    val cachedCandidates = withContext(Dispatchers.Default) {
+                        finalList
+                            .filter {
+                                it.url.isNotBlank() &&
+                                    !EntryThumbnailResolver.isKnownWithoutThumbnail(it.url) &&
+                                    EntryThumbnailResolver.resolveThumbnailUrl(it.url, it.description) == null
+                            }
+                            .take(150)
+                    }
+                    val syncTargets = if (cachedCandidates.isNotEmpty()) {
+                        cachedCandidates
+                    } else {
+                        links.filter { it.url.isNotBlank() && !EntryThumbnailResolver.isKnownWithoutThumbnail(it.url) }
+                    }
                     if (syncTargets.isNotEmpty() && offlineSyncManager.checkCurrentConnectivity()) {
                         isSyncingSyncThumbnails = true
                         fullSyncProgressText = formatThumbnailSyncProgress(
