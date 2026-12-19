@@ -374,12 +374,7 @@ fun ShaarliApp(
     val cleanSecret = config.apiSecret.trim()
     val useCacheEverything = config.cacheAllMode
 
-    val todayTag = remember {
-        SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-    }
-    val pluginAlreadyHandlesDate = remember(autotagDateEnabled, availableTags, todayTag) {
-        autotagDateEnabled || availableTags.any { it.name.trim().removePrefix("#") == todayTag }
-    }
+    val pluginAlreadyHandlesDate = autotagDateEnabled
 
     val restApi = remember(cleanBaseUrl, cleanSecret) {
         ShaarliRestApiV1(
