@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -552,16 +553,31 @@ fun AddLinkDialog(
     var title by remember(initialTitle) { mutableStateOf(initialTitle) }
     var description by remember { mutableStateOf("") }
     var tagInput by remember { mutableStateOf("") }
-    var tags by remember(availableTags, autoDateTagEnabled, autoDateTagPattern, pluginAlreadyHandlesDate) {
+    var tags by remember(initialUrl, autoDateTagEnabled, autoDateTagPattern) {
         mutableStateOf(
             resolveDateTagIfNeeded(
                 existingTags = emptyList(),
-                availableTags = availableTags,
+                availableTags = emptyList(),
                 autoDateTagEnabled = autoDateTagEnabled,
                 autoDateTagPattern = autoDateTagPattern,
                 pluginAlreadyHandlesDate = pluginAlreadyHandlesDate
             )
         )
+    }
+
+    LaunchedEffect(autoDateTagEnabled, autoDateTagPattern, pluginAlreadyHandlesDate) {
+        if (autoDateTagEnabled && !pluginAlreadyHandlesDate) {
+            val resolved = resolveDateTagIfNeeded(
+                existingTags = tags,
+                availableTags = emptyList(),
+                autoDateTagEnabled = autoDateTagEnabled,
+                autoDateTagPattern = autoDateTagPattern,
+                pluginAlreadyHandlesDate = pluginAlreadyHandlesDate
+            )
+            if (resolved != tags) {
+                tags = resolved
+            }
+        }
     }
     var isPrivate by remember(defaultPrivate) { mutableStateOf(defaultPrivate) }
     var isFetchingMeta by remember { mutableStateOf(false) }
