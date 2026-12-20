@@ -138,6 +138,21 @@ private enum class LinksSortOrder {
     WITH_DESC_FIRST
 }
 
+private fun filterHiddenTagLinks(
+    source: List<ShaarliLink>,
+    hiddenTagEnabled: Boolean,
+    hiddenTagName: String
+): List<ShaarliLink> {
+    if (!hiddenTagEnabled) return source
+    val cleanHiddenTag = hiddenTagName.trim().removePrefix("#").lowercase()
+    if (cleanHiddenTag.isEmpty()) return source
+    return source.filterNot { item ->
+        item.tags.any { tag ->
+            tag.trim().removePrefix("#").equals(cleanHiddenTag, ignoreCase = true)
+        }
+    }
+}
+
 private fun parseSyncRatio(progressText: String?): Float? {
     if (progressText.isNullOrBlank()) return null
     val match = Regex("""(\d+)\s*/\s*(\d+)""").find(progressText) ?: return null
@@ -513,6 +528,8 @@ fun LinksScreen(
     availableTags: List<ShaarliTagItem> = emptyList(),
     pendingSyncIds: Set<Int> = emptySet(),
     pendingSyncUrls: Set<String> = emptySet(),
+    hiddenTagEnabled: Boolean = false,
+    hiddenTagName: String = "",
     searchQuery: String,
     selectedVisibility: LinkVisibility = LinkVisibility.ALL,
     selectedTags: List<String> = emptyList(),
@@ -576,14 +593,19 @@ fun LinksScreen(
     val unsupportedSchemeMsg = stringResource(R.string.links_error_unsupported_scheme)
     val noBrowserMsg = stringResource(R.string.links_error_no_browser)
 
+    val cleanHiddenTag = remember(hiddenTagEnabled, hiddenTagName) {
+        if (hiddenTagEnabled) hiddenTagName.trim().removePrefix("#") else ""
+    }
+
     val triggerVisibleThumbnailsSync: () -> Unit = {
-        if (!isSyncingThumbnails && links.isNotEmpty()) {
+        val visibleForSync = filterHiddenTagLinks(links, hiddenTagEnabled, hiddenTagName)
+        if (!isSyncingThumbnails && visibleForSync.isNotEmpty()) {
             scope.launch {
                 isSyncingThumbnails = true
-                syncProgressText = "0/${links.size}"
+                syncProgressText = "0/${visibleForSync.size}"
                 try {
                     EntryThumbnailResolver.syncThumbnailsForLinks(
-                        items = links.map { it.url to it.description },
+                        items = visibleForSync.map { it.url to it.description },
                         concurrency = 3,
                         forceReload = false
                     ) { done, total ->
@@ -621,20 +643,39 @@ fun LinksScreen(
         EntryThumbnailResolver.configureBearerTokenProvider { bearerToken }
     }
 
-    LaunchedEffect(offset, selectedVisibility, selectedTags, searchQuery, quickMediaFilter, sortOrder) {
+    LaunchedEffect(
+        offset,
+        selectedVisibility,
+        selectedTags,
+        searchQuery,
+        quickMediaFilter,
+        sortOrder,
+        hiddenTagEnabled,
+        hiddenTagName
+    ) {
         if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
             listState.scrollToItem(0)
         }
     }
 
-    val displayedLinks = remember(links, quickMediaFilter, sortOrder, pendingSyncIds, pendingSyncUrls, effectiveThumbRefreshTick) {
+    val displayedLinks = remember(
+        links,
+        quickMediaFilter,
+        sortOrder,
+        pendingSyncIds,
+        pendingSyncUrls,
+        effectiveThumbRefreshTick,
+        hiddenTagEnabled,
+        hiddenTagName
+    ) {
+        val guardFiltered = filterHiddenTagLinks(links, hiddenTagEnabled, hiddenTagName)
         val filtered = when (quickMediaFilter) {
-            QuickMediaFilter.NONE -> links
-            QuickMediaFilter.YOUTUBE -> links.filter { extractYouTubeVideoId(it.url) != null }
-            QuickMediaFilter.WITH_THUMBNAIL -> links.filter {
+            QuickMediaFilter.NONE -> guardFiltered
+            QuickMediaFilter.YOUTUBE -> guardFiltered.filter { extractYouTubeVideoId(it.url) != null }
+            QuickMediaFilter.WITH_THUMBNAIL -> guardFiltered.filter {
                 !EntryThumbnailResolver.resolveThumbnailUrl(it.url, it.description).isNullOrBlank()
             }
-            QuickMediaFilter.PENDING_SYNC -> links.filter { item ->
+            QuickMediaFilter.PENDING_SYNC -> guardFiltered.filter { item ->
                 item.id <= 0 ||
                     item.id in pendingSyncIds ||
                     (item.url.isNotBlank() && item.url.trim() in pendingSyncUrls)
@@ -906,12 +947,13 @@ fun LinksScreen(
                 )
             }
 
-            if (isShowingCachedFallback || cachedLinksCount > 0 || totalCount != null) {
+            if (isShowingCachedFallback || cachedLinksCount > 0 || totalCount != null || cleanHiddenTag.isNotEmpty()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(top = 6.dp)
                 ) {
                     if (isShowingCachedFallback) {
@@ -944,6 +986,13 @@ fun LinksScreen(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (cleanHiddenTag.isNotEmpty()) {
+                        Text(
+                            text = "• Masqué : #$cleanHiddenTag",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.tertiary
                         )
                     }
                 }
@@ -1371,8 +1420,8 @@ fun LinksScreen(
 
     if (showSyncDialog) {
         SyncActionsDialog(
-            visibleLinksCount = links.size,
-            cachedLinksCount = cachedLinksCount.coerceAtLeast(links.size),
+            visibleLinksCount = displayedLinks.size,
+            cachedLinksCount = cachedLinksCount.coerceAtLeast(displayedLinks.size),
             isSyncingThumbnails = isSyncingThumbnails,
             isFullSyncing = isFullSyncing,
             onDismiss = { showSyncDialog = false },
