@@ -15,6 +15,8 @@ object ShaarliLocalLogFile {
     private const val LOG_FILE_NAME = "shaarli_diagnostic_full.log"
     private const val MAX_FILE_BYTES = 8L * 1024L * 1024L // 8 Mo max en local
 
+    private val fileLock = Any()
+
     @Volatile
     private var appContext: Context? = null
 
@@ -58,35 +60,46 @@ object ShaarliLocalLogFile {
         if (!isEnabled && tag != "LOCAL_LOG") return
         val ctx = appContext ?: return
         runCatching {
-            val file = logFile(ctx)
-            if (file.exists() && file.length() > MAX_FILE_BYTES) {
-                val keepTail = file.readText(Charsets.UTF_8).takeLast(2 * 1024 * 1024)
-                file.writeText(keepTail, Charsets.UTF_8)
+            synchronized(fileLock) {
+                val file = logFile(ctx)
+                if (file.exists() && file.length() > MAX_FILE_BYTES) {
+                    val keepTail = file.readText(Charsets.UTF_8).takeLast(2 * 1024 * 1024)
+                    file.writeText(keepTail, Charsets.UTF_8)
+                }
+                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+                file.appendText("$ts [$tag] $message\n", Charsets.UTF_8)
             }
-            val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
-            file.appendText("$ts [$tag] $message\n", Charsets.UTF_8)
         }
     }
 
     fun readLogContent(context: Context? = null): String {
         val file = logFile(context)
         if (!file.exists()) return ""
-        return runCatching { file.readText(Charsets.UTF_8) }.getOrDefault("")
+        return runCatching {
+            synchronized(fileLock) {
+                file.readText(Charsets.UTF_8)
+            }
+        }.getOrDefault("")
     }
 
     fun clearLogFile(context: Context? = null) {
         runCatching {
-            val file = logFile(context)
-            if (file.exists()) {
-                file.writeText("", Charsets.UTF_8)
+            synchronized(fileLock) {
+                val file = logFile(context)
+                if (file.exists()) {
+                    file.writeText("", Charsets.UTF_8)
+                }
             }
         }
     }
 
     fun shareLogFile(context: Context, chooserTitle: String = "Partager le fichier .log") {
-        val file = logFile(context)
-        if (!file.exists()) {
-            file.writeText("", Charsets.UTF_8)
+        val file = synchronized(fileLock) {
+            val target = logFile(context)
+            if (!target.exists()) {
+                target.writeText("", Charsets.UTF_8)
+            }
+            target
         }
         val authority = "${context.packageName}.fileprovider"
         val uri = FileProvider.getUriForFile(context, authority, file)
