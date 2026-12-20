@@ -35,6 +35,12 @@ object ShaarliDiagLog {
         }
     }
 
+    fun clearMemory() {
+        synchronized(memoryLock) {
+            memoryEntries.clear()
+        }
+    }
+
     fun exportRecentText(maxLines: Int = MAX_MEMORY_LINES): String {
         val lines = recentLines(maxLines)
         return if (lines.isEmpty()) {
