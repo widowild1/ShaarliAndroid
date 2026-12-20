@@ -58,7 +58,7 @@ import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
 object EntryThumbnailResolver {
-    private const val DEFAULT_SHAARLI_BASE = "https://shaarli.mojo.ovh"
+    private const val DEFAULT_SHAARLI_BASE = "https://shaarli.example.org"
     private const val MAX_HTML_READ_CHARS = 64_000
     private const val MAX_PICTURE_WALL_CHARS = 1_500_000
     private const val PICTURE_WALL_CACHE_TTL_MS = 30 * 60 * 1000L
