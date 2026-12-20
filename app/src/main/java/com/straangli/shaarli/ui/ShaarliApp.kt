@@ -223,14 +223,21 @@ private fun filterIndexedLinks(
     indexedSource: List<IndexedLink>,
     query: String,
     visibility: LinkVisibility,
-    tags: List<String>
+    tags: List<String>,
+    hiddenTagEnabled: Boolean = false,
+    hiddenTag: String = ""
 ): List<ShaarliLink> {
     val cleanQuery = query.trim().lowercase()
     val cleanTags = tags.map { it.trim().removePrefix("#").lowercase() }.filter { it.isNotEmpty() }
+    val cleanHiddenTag = hiddenTag.trim().removePrefix("#").lowercase()
+    val shouldHideTag = hiddenTagEnabled && cleanHiddenTag.isNotEmpty()
 
     return indexedSource.asSequence()
         .filter { entry ->
             val item = entry.link
+            if (shouldHideTag && cleanHiddenTag in entry.lowerTags) {
+                return@filter false
+            }
             val matchesVisibility = when (visibility) {
                 LinkVisibility.ALL -> true
                 LinkVisibility.PUBLIC -> !item.isPrivate
@@ -248,12 +255,16 @@ private fun filterCachedLinks(
     source: List<ShaarliLink>,
     query: String,
     visibility: LinkVisibility,
-    tags: List<String>
+    tags: List<String>,
+    hiddenTagEnabled: Boolean = false,
+    hiddenTag: String = ""
 ): List<ShaarliLink> = filterIndexedLinks(
     indexedSource = buildIndexedLinks(source),
     query = query,
     visibility = visibility,
-    tags = tags
+    tags = tags,
+    hiddenTagEnabled = hiddenTagEnabled,
+    hiddenTag = hiddenTag
 )
 
 private suspend fun checkAutotagDatePluginEnabled(
@@ -522,7 +533,9 @@ fun ShaarliApp(
                 indexedSource = currentIndexed,
                 query = query,
                 visibility = visibility,
-                tags = tags
+                tags = tags,
+                hiddenTagEnabled = config.hiddenTagEnabled,
+                hiddenTag = config.hiddenTagName
             )
             filtered.size to filtered.drop(pageOffset).take(limit)
         }
@@ -929,7 +942,18 @@ fun ShaarliApp(
                         }
                     }
                     if (!useCacheEverything) {
-                        links = mapped
+                        val cleanHiddenTag = if (config.hiddenTagEnabled) {
+                            config.hiddenTagName.trim().removePrefix("#").lowercase()
+                        } else {
+                            ""
+                        }
+                        links = if (cleanHiddenTag.isNotEmpty()) {
+                            mapped.filterNot { item ->
+                                item.tags.any { it.trim().removePrefix("#").equals(cleanHiddenTag, ignoreCase = true) }
+                            }
+                        } else {
+                            mapped
+                        }
                         totalCount = page.totalCount
                         isShowingCachedFallback = false
                     } else if (currentScreen == "links" && activeYouTubeTarget == null) {
@@ -970,7 +994,9 @@ fun ShaarliApp(
                                 source = fetched,
                                 query = query,
                                 visibility = visibility,
-                                tags = tags
+                                tags = tags,
+                                hiddenTagEnabled = config.hiddenTagEnabled,
+                                hiddenTag = config.hiddenTagName
                             )
                             filtered.size to filtered.drop(pageOffset).take(limit)
                         }
@@ -1508,6 +1534,8 @@ fun ShaarliApp(
                     autoDateTagPattern = updated.autoDateTagPattern.trim()
                         .removePrefix("#")
                         .ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN },
+                    hiddenTagEnabled = updated.hiddenTagEnabled,
+                    hiddenTagName = updated.hiddenTagName.trim().removePrefix("#"),
                     appLanguage = updated.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
                 )
                 configRepository.saveConfig(normalized)
