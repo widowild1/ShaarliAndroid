@@ -14,7 +14,9 @@ data class ShaarliConfig(
     val appLanguage: String = DEFAULT_APP_LANGUAGE,
     val cacheAllMode: Boolean = false,
     val autoDateTagEnabled: Boolean = false,
-    val autoDateTagPattern: String = DEFAULT_AUTO_DATE_TAG_PATTERN
+    val autoDateTagPattern: String = DEFAULT_AUTO_DATE_TAG_PATTERN,
+    val hiddenTagEnabled: Boolean = false,
+    val hiddenTagName: String = ""
 ) {
     companion object {
         const val DEFAULT_BASE_URL = "https://shaarli.example.org"
@@ -63,6 +65,11 @@ class ConfigRepository(context: Context) {
             ?.trim()
             ?.ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
             ?: ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN
+        val hiddenTagEnabled = prefs.getBoolean(KEY_HIDDEN_TAG_ENABLED, false)
+        val hiddenTagName = prefs.getString(KEY_HIDDEN_TAG_NAME, "")
+            ?.trim()
+            ?.removePrefix("#")
+            .orEmpty()
         return ShaarliConfig(
             baseUrl = url,
             apiSecret = secret,
@@ -70,7 +77,9 @@ class ConfigRepository(context: Context) {
             appLanguage = language,
             cacheAllMode = cacheAll,
             autoDateTagEnabled = autoDateTag,
-            autoDateTagPattern = autoDatePattern
+            autoDateTagPattern = autoDatePattern,
+            hiddenTagEnabled = hiddenTagEnabled,
+            hiddenTagName = hiddenTagName
         )
     }
 
@@ -78,6 +87,7 @@ class ConfigRepository(context: Context) {
         val cleanUrl = normalizeBaseUrl(config.baseUrl)
         val cleanLanguage = config.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
         val cleanDatePattern = config.autoDateTagPattern.trim().ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
+        val cleanHiddenTag = config.hiddenTagName.trim().removePrefix("#")
         prefs.edit()
             .putString(KEY_BASE_URL, cleanUrl)
             .putString(KEY_API_SECRET, config.apiSecret.trim())
@@ -86,6 +96,8 @@ class ConfigRepository(context: Context) {
             .putBoolean(KEY_CACHE_ALL_MODE, config.cacheAllMode)
             .putBoolean(KEY_AUTO_DATE_TAG_ENABLED, config.autoDateTagEnabled)
             .putString(KEY_AUTO_DATE_TAG_PATTERN, cleanDatePattern)
+            .putBoolean(KEY_HIDDEN_TAG_ENABLED, config.hiddenTagEnabled)
+            .putString(KEY_HIDDEN_TAG_NAME, cleanHiddenTag)
             .commit()
     }
 
@@ -117,7 +129,9 @@ class ConfigRepository(context: Context) {
                 appLanguage = bundle.appLanguage.ifBlank { current.appLanguage },
                 cacheAllMode = bundle.cacheAllMode,
                 autoDateTagEnabled = bundle.autoDateTagEnabled,
-                autoDateTagPattern = bundle.autoDateTagPattern.ifBlank { current.autoDateTagPattern }
+                autoDateTagPattern = bundle.autoDateTagPattern.ifBlank { current.autoDateTagPattern },
+                hiddenTagEnabled = current.hiddenTagEnabled,
+                hiddenTagName = current.hiddenTagName
             )
             saveConfig(updatedConfig)
 
@@ -144,5 +158,7 @@ class ConfigRepository(context: Context) {
         private const val KEY_CACHE_ALL_MODE = "cache_all_mode"
         private const val KEY_AUTO_DATE_TAG_ENABLED = "auto_date_tag_enabled"
         private const val KEY_AUTO_DATE_TAG_PATTERN = "auto_date_tag_pattern"
+        private const val KEY_HIDDEN_TAG_ENABLED = "hidden_tag_enabled"
+        private const val KEY_HIDDEN_TAG_NAME = "hidden_tag_name"
     }
 }
