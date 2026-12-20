@@ -86,6 +86,8 @@ fun SettingsDialog(
     var wifiOnlyThumbnails by remember(context) { mutableStateOf(ThumbnailPrefs.isWifiOnly(context)) }
     var autoDateTagEnabled by remember(currentConfig) { mutableStateOf(currentConfig.autoDateTagEnabled) }
     var autoDateTagPattern by remember(currentConfig) { mutableStateOf(currentConfig.autoDateTagPattern) }
+    var hiddenTagEnabled by remember(currentConfig) { mutableStateOf(currentConfig.hiddenTagEnabled) }
+    var hiddenTagName by remember(currentConfig) { mutableStateOf(currentConfig.hiddenTagName) }
     var appLanguage by remember(currentConfig) { mutableStateOf(currentConfig.appLanguage) }
     var aiEngine by remember(initialAiConfig) { mutableStateOf(initialAiConfig.primary.endpoint) }
     var aiVersion by remember(initialAiConfig) { mutableStateOf(initialAiConfig.primary.model) }
@@ -194,6 +196,37 @@ fun SettingsDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 16.dp)
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { hiddenTagEnabled = !hiddenTagEnabled }
+                    ) {
+                        Checkbox(
+                            checked = hiddenTagEnabled,
+                            onCheckedChange = { hiddenTagEnabled = it }
+                        )
+                        Text(
+                            text = "Masquer les liens avec un tag spécifique",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+
+                    if (hiddenTagEnabled) {
+                        OutlinedTextField(
+                            value = hiddenTagName,
+                            onValueChange = { hiddenTagName = it.removePrefix("#") },
+                            label = { Text("Tag à masquer") },
+                            placeholder = { Text("ex. archive, brouillon") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp)
                         )
                     }
                 }
@@ -356,7 +389,9 @@ fun SettingsDialog(
                             autoDateTagEnabled = autoDateTagEnabled,
                             autoDateTagPattern = autoDateTagPattern.trim()
                                 .removePrefix("#")
-                                .ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
+                                .ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN },
+                            hiddenTagEnabled = hiddenTagEnabled,
+                            hiddenTagName = hiddenTagName.trim().removePrefix("#")
                         )
                     )
                 }
