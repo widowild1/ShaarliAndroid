@@ -66,7 +66,13 @@ fun DebugLogScreen(
         val file = runCatching { ShaarliLocalLogFile.logFile(context) }.getOrNull()
         logPath = file?.absolutePath.orEmpty()
         logSizeBytes = if (file?.exists() == true) file.length() else 0L
-        logContent = runCatching { ShaarliLocalLogFile.readLogContent(context) }.getOrDefault("")
+        val fileText = runCatching { ShaarliLocalLogFile.readLogContent(context) }.getOrDefault("")
+        val memoryLines = ShaarliDiagLog.recentLines()
+        logContent = when {
+            fileText.isNotBlank() -> fileText
+            memoryLines.isNotEmpty() -> memoryLines.joinToString("\n")
+            else -> ""
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -188,6 +194,7 @@ fun DebugLogScreen(
             ) {
                 OutlinedButton(
                     onClick = {
+                        ShaarliDiagLog.clearMemory()
                         ShaarliLocalLogFile.clearLogFile(context)
                         refreshState()
                     },
