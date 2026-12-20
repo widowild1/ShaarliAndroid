@@ -1061,6 +1061,17 @@ fun ShaarliApp(
         }
     }
 
+    LaunchedEffect(config.hiddenTagEnabled, config.hiddenTagName) {
+        if (currentScreen == "links" && activeYouTubeTarget == null && !isLoading) {
+            applyLocalCacheFallback(
+                query = searchQuery,
+                visibility = selectedVisibility,
+                tags = selectedTags,
+                pageOffset = offset
+            )
+        }
+    }
+
     LaunchedEffect(cleanBaseUrl, cleanSecret, useCacheEverything) {
         if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
             isInstanceViable = offlineSyncManager.checkCurrentConnectivity()
@@ -1225,6 +1236,8 @@ fun ShaarliApp(
                 availableTags = availableTags,
                 pendingSyncIds = pendingSyncIds,
                 pendingSyncUrls = pendingSyncUrls,
+                hiddenTagEnabled = config.hiddenTagEnabled,
+                hiddenTagName = config.hiddenTagName,
                 searchQuery = searchQuery,
                 selectedVisibility = selectedVisibility,
                 selectedTags = selectedTags,
