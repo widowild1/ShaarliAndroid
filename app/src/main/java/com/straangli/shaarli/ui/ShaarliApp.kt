@@ -343,6 +343,7 @@ fun ShaarliApp(
 
     var isLoading by remember { mutableStateOf(false) }
     var isFullSyncing by remember { mutableStateOf(false) }
+    var isRefreshingRecentLinks by remember { mutableStateOf(false) }
     var isSyncingSyncThumbnails by remember { mutableStateOf(false) }
     var fullSyncProgressText by remember { mutableStateOf<String?>(null) }
     var globalThumbRefreshTick by remember { mutableIntStateOf(0) }
@@ -594,6 +595,74 @@ fun ShaarliApp(
             total,
             pct
         )
+    }
+
+    suspend fun triggerRecentLinksRefresh(
+        recentLimit: Int = 30,
+        notifyOnCompletion: Boolean = true
+    ) {
+        if (cleanBaseUrl.isBlank() || cleanSecret.isBlank() || isFullSyncing) return
+        if (!offlineSyncManager.checkCurrentConnectivity()) {
+            isInstanceViable = false
+            if (notifyOnCompletion) {
+                snackbarHostState.showSnackbar("Hors ligne : impossible de rafraîchir les dernières entrées")
+            }
+            return
+        }
+        isLoading = true
+        errorMessage = null
+        try {
+            offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+            val res = restApi.fetchLinks(
+                offset = 0,
+                limit = recentLimit.coerceIn(1, 100),
+                searchTerm = "",
+                searchTags = emptyList(),
+                visibility = LinkVisibility.ALL
+            )
+            res.onSuccess { page ->
+                val mapped = page.items.mapIndexed { idx, editable ->
+                    editable.toDomainLink(
+                        originalId = editable.id.toInt().takeIf { it != 0 } ?: (idx + 1),
+                        createdLabel = editable.created.ifBlank { editable.updated },
+                        updatedLabel = editable.updated
+                    )
+                }
+                if (mapped.isNotEmpty()) {
+                    val merged = withContext(Dispatchers.Default) {
+                        mergeListsFast(mapped, allCachedLinksState)
+                    }
+                    allCachedLinksState = merged
+                    mergedCachedSource = merged
+                    indexedCachedSource = withContext(Dispatchers.Default) {
+                        buildIndexedLinks(merged)
+                    }
+                    withContext(Dispatchers.IO) {
+                        cache.saveLinks(merged)
+                    }
+                    if (currentScreen == "links" && activeYouTubeTarget == null) {
+                        applyLocalCacheFallback(
+                            query = searchQuery,
+                            visibility = selectedVisibility,
+                            tags = selectedTags,
+                            pageOffset = offset
+                        )
+                    }
+                }
+                isInstanceViable = true
+                if (notifyOnCompletion) {
+                    snackbarHostState.showSnackbar("Dernières entrées mises à jour (${mapped.size})")
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "Erreur lors du rafraîchissement"
+                errorMessage = msg
+                if (notifyOnCompletion) {
+                    snackbarHostState.showSnackbar(msg)
+                }
+            }
+        } finally {
+            isLoading = false
+        }
     }
 
     fun triggerAllCachedThumbnailsSync() {
@@ -1504,6 +1573,21 @@ fun ShaarliApp(
                 ShaarliBackupSection(
                     config = config.copy(baseUrl = cleanBaseUrl, apiSecret = cleanSecret),
                     viewModel = backupViewModel,
+                    isRefreshingRecent = isRefreshingRecentLinks,
+                    onRefreshRecentLinks = {
+                        if (!isRefreshingRecentLinks && !isFullSyncing) {
+                            isRefreshingRecentLinks = true
+                            scope.launch {
+                                try {
+                                    triggerRecentLinksRefresh(recentLimit = 30, notifyOnCompletion = true)
+                                    delay(300L)
+                                    triggerTagsRefresh(delayMs = 0L)
+                                } finally {
+                                    isRefreshingRecentLinks = false
+                                }
+                            }
+                        }
+                    },
                     onRefreshAfterImport = {
                         scope.launch {
                             triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
