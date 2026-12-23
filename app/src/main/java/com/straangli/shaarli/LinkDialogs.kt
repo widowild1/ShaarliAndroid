@@ -73,6 +73,31 @@ private fun normalizeDuplicateCandidate(rawUrl: String): String =
         .trimEnd('/')
         .lowercase()
 
+private fun isNoteTitlePrefix(title: String): Boolean {
+    val clean = title.trim()
+    return clean.startsWith("Note:", ignoreCase = true) ||
+        clean.startsWith("Note :", ignoreCase = true)
+}
+
+private fun isShaarliNoteUrl(rawUrl: String, instanceUrl: String = ""): Boolean {
+    val clean = rawUrl.trim().trimEnd('/').lowercase()
+    if (clean.isEmpty()) return true
+    if (clean.contains("/shaare/")) return true
+    val cleanInstance = instanceUrl.trim().trimEnd('/').lowercase()
+    return cleanInstance.isNotEmpty() && clean == cleanInstance
+}
+
+private fun isNoteEntryDraft(
+    url: String,
+    title: String,
+    description: String,
+    instanceUrl: String = ""
+): Boolean {
+    val cleanUrl = url.trim()
+    if (cleanUrl.isNotEmpty() && !isShaarliNoteUrl(cleanUrl, instanceUrl)) return false
+    return isNoteTitlePrefix(title) || description.trim().isNotEmpty()
+}
+
 private fun formatConfiguredDateTag(pattern: String): String {
     val cleanPattern = pattern.trim().removePrefix("#").ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
     val formatted = runCatching {
@@ -585,12 +610,24 @@ fun AddLinkDialog(
     var generatedAiSummary by remember { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
 
-    val normalizedExistingUrls = remember(existingUrls) {
-        existingUrls.mapNotNull { normalizeDuplicateCandidate(it).takeIf { s -> s.isNotEmpty() } }.toSet()
+    val normalizedExistingUrls = remember(existingUrls, instanceUrl) {
+        existingUrls
+            .filterNot { isShaarliNoteUrl(it, instanceUrl) }
+            .mapNotNull { normalizeDuplicateCandidate(it).takeIf { s -> s.isNotEmpty() } }
+            .toSet()
     }
-    val isLiveDuplicate = remember(url, normalizedExistingUrls) {
-        val candidate = normalizeDuplicateCandidate(url)
-        candidate.isNotEmpty() && candidate in normalizedExistingUrls
+    val isLiveDuplicate = remember(url, title, description, instanceUrl, normalizedExistingUrls) {
+        if (isNoteEntryDraft(url, title, description, instanceUrl)) {
+            false
+        } else {
+            val candidate = normalizeDuplicateCandidate(url)
+            candidate.isNotEmpty() && candidate in normalizedExistingUrls
+        }
+    }
+    val canSubmitAdd = remember(url, title, description, instanceUrl, isSubmitting) {
+        val cleanUrl = url.trim()
+        val isNote = isNoteEntryDraft(cleanUrl, title, description, instanceUrl)
+        !isSubmitting && (cleanUrl.isNotEmpty() || isNote)
     }
 
     fun addTagFromInput() {
@@ -879,7 +916,7 @@ fun AddLinkDialog(
         },
         confirmButton = {
             Button(
-                enabled = !isSubmitting && url.trim().isNotEmpty(),
+                enabled = canSubmitAdd,
                 onClick = {
                     val pendingTag = tagInput.trim().removePrefix("#")
                     val withPending = if (
@@ -897,11 +934,22 @@ fun AddLinkDialog(
                         autoDateTagPattern = autoDateTagPattern,
                         pluginAlreadyHandlesDate = pluginAlreadyHandlesDate
                     )
+                    val cleanUrl = url.trim()
+                    val cleanTitle = title.trim()
+                    val resolvedTitle = if (
+                        cleanUrl.isEmpty() &&
+                        description.trim().isNotEmpty() &&
+                        !isNoteTitlePrefix(cleanTitle)
+                    ) {
+                        if (cleanTitle.isEmpty()) "Note:" else "Note: $cleanTitle"
+                    } else {
+                        cleanTitle
+                    }
                     onSubmit(
                         EditableLink(
                             id = 0L,
-                            url = url.trim(),
-                            title = title.trim(),
+                            url = cleanUrl,
+                            title = resolvedTitle,
                             description = description,
                             tags = finalTags,
                             isPrivate = isPrivate,
@@ -960,6 +1008,11 @@ fun EditLinkDialog(
 
     val effectiveInstanceUrl = remember(instanceUrl, link.instanceUrl) {
         InstanceNoteBuilder.normalizeInstanceUrl(instanceUrl.ifBlank { link.instanceUrl })
+    }
+    val canSubmitEdit = remember(url, title, description, effectiveInstanceUrl, isSaving) {
+        val cleanUrl = url.trim()
+        val isNote = isNoteEntryDraft(cleanUrl, title, description, effectiveInstanceUrl)
+        !isSaving && (cleanUrl.isNotEmpty() || isNote)
     }
 
     fun addTagFromInput() {
@@ -1241,7 +1294,7 @@ fun EditLinkDialog(
         },
         confirmButton = {
             Button(
-                enabled = !isSaving && url.trim().isNotEmpty(),
+                enabled = canSubmitEdit,
                 onClick = {
                     val pendingTag = tagInput.trim().removePrefix("#")
                     val withPending = if (
