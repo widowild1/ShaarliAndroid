@@ -1309,6 +1309,7 @@ fun ShaarliApp(
                 isShowingCachedFallback = isShowingCachedFallback,
                 cachedLinksCount = cachedLinksCount,
                 isFullSyncing = isFullSyncing,
+                isRefreshingRecent = isRefreshingRecentLinks,
                 isSyncingSyncThumbnails = isSyncingSyncThumbnails,
                 fullSyncProgressText = fullSyncProgressText,
                 externalThumbRefreshTick = globalThumbRefreshTick,
@@ -1408,6 +1409,20 @@ fun ShaarliApp(
                         linksJob?.join()
                         delay(1_200L)
                         triggerTagsRefresh(delayMs = 0L)
+                    }
+                },
+                onRefreshRecentLinks = {
+                    if (!isRefreshingRecentLinks && !isFullSyncing) {
+                        isRefreshingRecentLinks = true
+                        scope.launch {
+                            try {
+                                triggerRecentLinksRefresh(recentLimit = 30, notifyOnCompletion = true)
+                                delay(300L)
+                                triggerTagsRefresh(delayMs = 0L)
+                            } finally {
+                                isRefreshingRecentLinks = false
+                            }
+                        }
                     }
                 },
                 onForceFullSync = {
