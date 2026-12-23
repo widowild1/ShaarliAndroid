@@ -101,12 +101,6 @@ class ShaarliApiClient {
                         val body = stream?.let {
                             BufferedReader(InputStreamReader(it)).use { reader -> reader.readText() }
                         }.orEmpty()
-                        if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
-                            error("Erreur HTTP 401 : $body")
-                        }
-                        if (code !in 200..299) {
-                            error("Erreur HTTP $code : $body")
-                        }
                         code to body
                     } finally {
                         conn.disconnect()
@@ -227,12 +221,6 @@ class ShaarliApiClient {
                         val body = stream?.let {
                             BufferedReader(InputStreamReader(it)).use { reader -> reader.readText() }
                         }.orEmpty()
-                        if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
-                            error("Erreur HTTP 401 : $body")
-                        }
-                        if (code !in 200..299 && code != HttpURLConnection.HTTP_CONFLICT) {
-                            error("Erreur HTTP $code : $body")
-                        }
                         code to body
                     } finally {
                         conn.disconnect()
@@ -320,7 +308,7 @@ class ShaarliApiClient {
         runCatching {
             val existingKeys: MutableSet<String> = if (skipExistingSameUrlAndDescription) {
                 fetchAllLinks(config = config)
-                    .getOrDefault(emptyList())
+                    .getOrThrow()
                     .map { "${it.url.trim()}|${it.description.trim()}" }
                     .toHashSet()
             } else {
