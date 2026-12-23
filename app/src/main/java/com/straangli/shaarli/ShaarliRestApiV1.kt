@@ -95,8 +95,9 @@ class ShaarliRestApiV1(
 
     private fun extractHttpErrorCodeAndBody(throwable: Throwable): Pair<Int?, String> {
         val msg = throwable.message.orEmpty()
-        val codeMatch = Regex("""\b(4\d\d|5\d\d)\b""").find(msg)
-        val code = codeMatch?.value?.toIntOrNull()
+        val prefixMatch = Regex("""Erreur HTTP\s+(4\d\d|5\d\d)\b""").find(msg)
+        val codeMatch = prefixMatch ?: Regex("""\b(4\d\d|5\d\d)\b""").find(msg)
+        val code = codeMatch?.groupValues?.lastOrNull()?.toIntOrNull()
         val jsonStart = msg.indexOf('{')
         val body = if (jsonStart >= 0) msg.substring(jsonStart) else msg
         return code to body
@@ -136,7 +137,7 @@ class ShaarliRestApiV1(
                     }
 
                     try {
-                        val reqProps = connection.requestProperties
+                        val reqProps = ShaarliJwtGate.sanitizeRequestHeadersForLog(connection.requestProperties)
 
                         if (jsonBody != null) {
                             OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
@@ -163,11 +164,8 @@ class ShaarliRestApiV1(
                             body
                         }
                         ShaarliDiagLog.http(
-                            "$method ${connection.url} reqProps=$reqProps -> code=$code body=$enrichedBody"
+                            "$method ${connection.url} reqProps=$reqProps -> code=$code body=${ShaarliJwtGate.compactForLog(enrichedBody)}"
                         )
-                        if (code !in 200..299) {
-                            error("Erreur HTTP $code : $enrichedBody")
-                        }
                         code to enrichedBody
                     } finally {
                         connection.disconnect()
@@ -365,7 +363,7 @@ class ShaarliRestApiV1(
                     title = link.title.trim().ifBlank { existing.title },
                     description = link.description.ifBlank { existing.description },
                     tags = mergedTags,
-                    isPrivate = link.isPrivate
+                    isPrivate = existing.isPrivate
                 )
                 ShaarliDiagLog.diag("CREATE_409_UPDATE existingId=${existing.id} tags=$mergedTags")
                 return updateLink(mergedLink)
