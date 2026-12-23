@@ -36,11 +36,14 @@ fun ShaarliBackupSection(
     config: ShaarliConfig,
     modifier: Modifier = Modifier,
     viewModel: ShaarliBackupViewModel = viewModel(),
+    isRefreshingRecent: Boolean = false,
+    onRefreshRecentLinks: (() -> Unit)? = null,
     onRefreshAfterImport: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsState()
     var pendingExportContent by remember { mutableStateOf<String?>(null) }
+    val isAnyOperationRunning = state.isBusy || isRefreshingRecent
 
     val createJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -117,12 +120,28 @@ fun ShaarliBackupSection(
                 style = MaterialTheme.typography.titleMedium
             )
 
+            if (onRefreshRecentLinks != null) {
+                Button(
+                    enabled = !isAnyOperationRunning,
+                    onClick = onRefreshRecentLinks,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (isRefreshingRecent) {
+                            "Rafraîchissement des dernières entrées…"
+                        } else {
+                            "Rafraîchir les dernières entrées"
+                        }
+                    )
+                }
+            }
+
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    enabled = !state.isBusy,
+                    enabled = !isAnyOperationRunning,
                     onClick = {
                         viewModel.exportJson(config) { json ->
                             pendingExportContent = json
@@ -134,7 +153,7 @@ fun ShaarliBackupSection(
                 }
 
                 OutlinedButton(
-                    enabled = !state.isBusy,
+                    enabled = !isAnyOperationRunning,
                     onClick = {
                         viewModel.exportHtml(config) { html ->
                             pendingExportContent = html
@@ -146,7 +165,7 @@ fun ShaarliBackupSection(
                 }
 
                 OutlinedButton(
-                    enabled = !state.isBusy,
+                    enabled = !isAnyOperationRunning,
                     onClick = {
                         viewModel.exportRss(config) { rss ->
                             pendingExportContent = rss
@@ -158,7 +177,7 @@ fun ShaarliBackupSection(
                 }
 
                 OutlinedButton(
-                    enabled = !state.isBusy,
+                    enabled = !isAnyOperationRunning,
                     onClick = {
                         openJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                     }
@@ -167,7 +186,7 @@ fun ShaarliBackupSection(
                 }
 
                 OutlinedButton(
-                    enabled = !state.isBusy,
+                    enabled = !isAnyOperationRunning,
                     onClick = {
                         openHtmlLauncher.launch(arrayOf("text/html", "*/*"))
                     }
@@ -176,7 +195,13 @@ fun ShaarliBackupSection(
                 }
             }
 
-            if (state.isBusy) {
+            if (isRefreshingRecent) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = "Récupération rapide des dernières entrées depuis l'instance…",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            } else if (state.isBusy) {
                 val total = state.totalLinksCount
                 if (total != null && total > 0) {
                     val progress = (state.fetchedLinksCount.toFloat() / total.toFloat()).coerceIn(0f, 1f)
