@@ -50,12 +50,33 @@ data class AppSettingsBundle(
     val cacheAllMode: Boolean = false,
     val autoDateTagEnabled: Boolean = false,
     val autoDateTagPattern: String = "yyyyMMdd",
+    val hiddenTagEnabled: Boolean = false,
+    val hiddenTagName: String = "",
     val appLanguage: String = "system"
 )
 
 object AppSettingsBackupManager {
     private const val FORMAT_NAME = "shaarli_android_app_settings"
-    private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = 2
+
+    private fun JSONObject?.optNonBlankString(key: String): String? {
+        if (this == null || !has(key) || isNull(key)) return null
+        val value = optString(key, "").trim()
+        return value.takeIf { it.isNotEmpty() }
+    }
+
+    private fun firstNonBlank(vararg candidates: String?): String =
+        candidates.firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+
+    private fun JSONObject?.optBooleanAny(vararg keys: String, default: Boolean = false): Boolean {
+        if (this == null) return default
+        for (key in keys) {
+            if (has(key) && !isNull(key)) {
+                return optBoolean(key, default)
+            }
+        }
+        return default
+    }
 
     fun defaultFileName(): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
@@ -84,6 +105,8 @@ object AppSettingsBackupManager {
         prefsObj.put("cache_all_mode", bundle.cacheAllMode)
         prefsObj.put("auto_date_tag_enabled", bundle.autoDateTagEnabled)
         prefsObj.put("auto_date_tag_pattern", bundle.autoDateTagPattern.trim().ifEmpty { "yyyyMMdd" })
+        prefsObj.put("hidden_tag_enabled", bundle.hiddenTagEnabled)
+        prefsObj.put("hidden_tag_name", bundle.hiddenTagName.trim().removePrefix("#"))
         prefsObj.put("app_language", bundle.appLanguage.trim().ifEmpty { "system" })
         root.put("preferences", prefsObj)
 
@@ -102,52 +125,68 @@ object AppSettingsBackupManager {
             val aiObj = root.optJSONObject("ai")
             val prefsObj = root.optJSONObject("preferences")
 
-            val instanceUrl = (
-                instanceObj?.optString("url")
-                    ?: root.optString("instanceUrl")
-                    ?: root.optString("baseUrl")
-                ).orEmpty().trim()
+            val instanceUrl = firstNonBlank(
+                instanceObj.optNonBlankString("url"),
+                root.optNonBlankString("instanceUrl"),
+                root.optNonBlankString("baseUrl")
+            )
 
-            val shaarliToken = (
-                instanceObj?.optString("token")
-                    ?: root.optString("shaarliToken")
-                    ?: root.optString("apiSecret")
-                ).orEmpty().trim()
+            val shaarliToken = firstNonBlank(
+                instanceObj.optNonBlankString("token"),
+                root.optNonBlankString("shaarliToken"),
+                root.optNonBlankString("apiSecret")
+            )
 
-            val aiEngine = (
-                aiObj?.optString("engine")
-                    ?: aiObj?.optString("provider")
-                    ?: root.optString("aiEngine")
-                ).orEmpty().trim()
+            val aiEngine = firstNonBlank(
+                aiObj.optNonBlankString("engine"),
+                aiObj.optNonBlankString("provider"),
+                root.optNonBlankString("aiEngine")
+            )
 
-            val aiVersion = (
-                aiObj?.optString("version")
-                    ?: aiObj?.optString("model")
-                    ?: root.optString("aiVersion")
-                ).orEmpty().trim()
+            val aiVersion = firstNonBlank(
+                aiObj.optNonBlankString("version"),
+                aiObj.optNonBlankString("model"),
+                root.optNonBlankString("aiVersion")
+            )
 
-            val aiToken = (
-                aiObj?.optString("token")
-                    ?: aiObj?.optString("apiKey")
-                    ?: root.optString("aiToken")
-                ).orEmpty().trim()
+            val aiToken = firstNonBlank(
+                aiObj.optNonBlankString("token"),
+                aiObj.optNonBlankString("apiKey"),
+                root.optNonBlankString("aiToken")
+            )
 
-            val defaultPrivateLinks = prefsObj?.optBoolean("default_private_links", false)
-                ?: root.optBoolean("defaultPrivateLinks", false)
-            val cacheAllMode = prefsObj?.optBoolean("cache_all_mode", false)
-                ?: root.optBoolean("cacheAllMode", false)
-            val autoDateTagEnabled = prefsObj?.optBoolean("auto_date_tag_enabled", false)
-                ?: root.optBoolean("autoDateTagEnabled", false)
-            val autoDateTagPattern = (
-                prefsObj?.optString("auto_date_tag_pattern")
-                    ?: root.optString("autoDateTagPattern")
-                    ?: "yyyyMMdd"
-                ).trim().ifEmpty { "yyyyMMdd" }
-            val appLanguage = (
-                prefsObj?.optString("app_language")
-                    ?: root.optString("appLanguage")
-                    ?: "system"
-                ).trim().ifEmpty { "system" }
+            val defaultPrivateLinks = prefsObj.optBooleanAny(
+                "default_private_links",
+                default = root.optBooleanAny("defaultPrivateLinks", default = false)
+            )
+            val cacheAllMode = prefsObj.optBooleanAny(
+                "cache_all_mode",
+                default = root.optBooleanAny("cacheAllMode", default = false)
+            )
+            val autoDateTagEnabled = prefsObj.optBooleanAny(
+                "auto_date_tag_enabled",
+                default = root.optBooleanAny("autoDateTagEnabled", default = false)
+            )
+            val autoDateTagPattern = firstNonBlank(
+                prefsObj.optNonBlankString("auto_date_tag_pattern"),
+                root.optNonBlankString("autoDateTagPattern"),
+                "yyyyMMdd"
+            ).removePrefix("#").ifEmpty { "yyyyMMdd" }
+
+            val hiddenTagEnabled = prefsObj.optBooleanAny(
+                "hidden_tag_enabled",
+                default = root.optBooleanAny("hiddenTagEnabled", default = false)
+            )
+            val hiddenTagName = firstNonBlank(
+                prefsObj.optNonBlankString("hidden_tag_name"),
+                root.optNonBlankString("hiddenTagName")
+            ).removePrefix("#")
+
+            val appLanguage = firstNonBlank(
+                prefsObj.optNonBlankString("app_language"),
+                root.optNonBlankString("appLanguage"),
+                "system"
+            )
 
             AppSettingsBundle(
                 instanceUrl = instanceUrl,
@@ -159,6 +198,8 @@ object AppSettingsBackupManager {
                 cacheAllMode = cacheAllMode,
                 autoDateTagEnabled = autoDateTagEnabled,
                 autoDateTagPattern = autoDateTagPattern,
+                hiddenTagEnabled = hiddenTagEnabled,
+                hiddenTagName = hiddenTagName,
                 appLanguage = appLanguage
             )
         }
@@ -170,7 +211,12 @@ object AppSettingsBackupManager {
         val aiEnginePart = bundle.aiEngine.ifBlank { "moteur IA non défini" }
         val aiVersionPart = bundle.aiVersion.ifBlank { "version non définie" }
         val aiTokenPart = if (bundle.aiToken.isNotBlank()) "clé IA présente" else "sans clé IA"
-        return "$urlPart ($tokenPart) • IA : $aiEnginePart / $aiVersionPart ($aiTokenPart)"
+        val hiddenPart = if (bundle.hiddenTagEnabled && bundle.hiddenTagName.isNotBlank()) {
+            "tag masqué #${bundle.hiddenTagName}"
+        } else {
+            "tag masqué inactif"
+        }
+        return "$urlPart ($tokenPart) • IA : $aiEnginePart / $aiVersionPart ($aiTokenPart) • $hiddenPart"
     }
 
     suspend fun writeBundleToUri(
@@ -269,7 +315,7 @@ fun AppSettingsBackupCard(
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Exporte ou importe l'URL de l'instance, le token Shaarli et la configuration IA (moteur, version, token).",
+                text = "Exporte ou importe l'URL de l'instance, le token Shaarli, les préférences (dont le tag masqué) et la configuration IA. Attention : le fichier JSON contient les tokens en clair.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
