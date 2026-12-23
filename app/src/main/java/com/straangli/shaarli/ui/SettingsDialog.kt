@@ -326,6 +326,8 @@ fun SettingsDialog(
                             autoDateTagPattern = autoDateTagPattern.trim()
                                 .removePrefix("#")
                                 .ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN },
+                            hiddenTagEnabled = hiddenTagEnabled,
+                            hiddenTagName = hiddenTagName.trim().removePrefix("#"),
                             appLanguage = appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
                         )
                     },
@@ -338,26 +340,14 @@ fun SettingsDialog(
                         autoDateTagPattern = imported.autoDateTagPattern.trim()
                             .removePrefix("#")
                             .ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
+                        hiddenTagEnabled = imported.hiddenTagEnabled
+                        hiddenTagName = imported.hiddenTagName.trim().removePrefix("#")
                         appLanguage = imported.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
 
                         val currentAi = LinkAiSummarizer.loadConfig(context)
-                        val nextEngine = imported.aiEngine.ifBlank { currentAi.primary.endpoint }
-                        val nextVersion = imported.aiVersion.ifBlank { currentAi.primary.model }
-                        val nextToken = imported.aiToken.ifBlank { currentAi.primary.apiKey }
-                        aiEngine = nextEngine
-                        aiVersion = nextVersion
-                        aiToken = nextToken
-
-                        LinkAiSummarizer.saveConfig(
-                            context = context,
-                            state = currentAi.copy(
-                                primary = currentAi.primary.copy(
-                                    endpoint = nextEngine,
-                                    model = nextVersion,
-                                    apiKey = nextToken
-                                )
-                            )
-                        )
+                        aiEngine = imported.aiEngine.ifBlank { currentAi.primary.endpoint }
+                        aiVersion = imported.aiVersion.ifBlank { currentAi.primary.model }
+                        aiToken = imported.aiToken.ifBlank { currentAi.primary.apiKey }
                     }
                 )
             }
