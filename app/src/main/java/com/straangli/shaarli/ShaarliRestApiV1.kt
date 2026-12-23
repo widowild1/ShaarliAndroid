@@ -63,6 +63,38 @@ class ShaarliRestApiV1(
     private val cleanSecret: String
         get() = apiSecret.trim()
 
+    private fun isNoteTitle(title: String): Boolean {
+        val t = title.trim()
+        return t.startsWith("Note:", ignoreCase = true) ||
+            t.startsWith("Note :", ignoreCase = true)
+    }
+
+    private fun isNoteDraft(link: EditableLink): Boolean {
+        val trimmedUrl = link.url.trim()
+        return trimmedUrl.isEmpty() && (isNoteTitle(link.title) || link.description.isNotBlank())
+    }
+
+    private fun isShaarliNoteUrl(url: String): Boolean {
+        val clean = url.trim().lowercase()
+        return clean.contains("/shaare/") || (cleanBase.isNotEmpty() && clean == cleanBase.lowercase())
+    }
+
+    private fun resolveLinkUrl(rawUrl: String, shorturl: String, fallbackUrl: String): String {
+        val clean = rawUrl.trim()
+        if (clean.isNotEmpty() && !clean.equals("null", ignoreCase = true)) {
+            return clean
+        }
+        val cleanShort = shorturl.trim().trim('/')
+        if (cleanShort.isNotEmpty() && cleanBase.isNotEmpty()) {
+            return if (cleanShort.startsWith("shaare/")) {
+                "$cleanBase/$cleanShort"
+            } else {
+                "$cleanBase/shaare/$cleanShort"
+            }
+        }
+        return fallbackUrl.trim()
+    }
+
     private fun JSONObject.optCleanString(key: String, fallback: String = ""): String {
         val cleanFallback = fallback.trim().takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
         if (!has(key) || isNull(key)) return cleanFallback
@@ -337,9 +369,11 @@ class ShaarliRestApiV1(
             .map { it.trim().removePrefix("#") }
             .filter { it.isNotEmpty() }
             .distinct()
+        val isNote = isNoteDraft(link)
+        val outgoingUrl = if (isNote || isShaarliNoteUrl(link.url)) "" else link.url.trim()
 
         val payload = JSONObject()
-            .put("url", link.url.trim())
+            .put("url", outgoingUrl)
             .put("title", link.title.trim())
             .put("description", link.description)
             .put("tags", JSONArray(cleanTags))
@@ -351,8 +385,8 @@ class ShaarliRestApiV1(
             method = "POST",
             jsonBody = payload
         ) { body ->
-            if (body.isBlank()) link.copy(tags = cleanTags)
-            else parseSingleLink(body, fallback = link.copy(tags = cleanTags))
+            if (body.isBlank()) link.copy(url = outgoingUrl, tags = cleanTags)
+            else parseSingleLink(body, fallback = link.copy(url = outgoingUrl, tags = cleanTags))
         }
 
         if (postResult.isSuccess) {
@@ -362,10 +396,14 @@ class ShaarliRestApiV1(
         val err = postResult.exceptionOrNull() ?: return postResult
         val (statusCode, errorBody) = extractHttpErrorCodeAndBody(err)
         if (statusCode == 409) {
+            if (isNote) {
+                ShaarliDiagLog.diag("CREATE_409_NOTE_SKIP_MERGE body=${ShaarliJwtGate.compactForLog(errorBody)}")
+                return postResult
+            }
             val existing = runCatching {
                 parseSingleLink(errorBody, fallback = link.copy(tags = cleanTags))
             }.getOrNull()
-            if (existing != null && existing.id > 0L) {
+            if (existing != null && existing.id > 0L && !isShaarliNoteUrl(existing.url)) {
                 val mergedTags = (existing.tags + cleanTags).distinct()
                 val mergedLink = link.copy(
                     id = existing.id,
@@ -377,7 +415,7 @@ class ShaarliRestApiV1(
                 ShaarliDiagLog.diag("CREATE_409_UPDATE existingId=${existing.id} tags=$mergedTags")
                 return updateLink(mergedLink)
             }
-            if (existing != null && existing.url.isNotBlank()) {
+            if (existing != null && existing.url.isNotBlank() && !isShaarliNoteUrl(existing.url)) {
                 ShaarliDiagLog.diag("CREATE_409_RETURN_EXISTING url=${existing.url}")
                 return Result.success(existing)
             }
@@ -594,10 +632,11 @@ class ShaarliRestApiV1(
         }
 
         val idVal = obj.optLong("id", fallback?.id ?: fallbackId)
-        val urlVal = obj.optCleanString("url", fallback?.url.orEmpty())
+        val shorturlVal = obj.optCleanString("shorturl", fallback?.shorturl.orEmpty())
+        val rawUrlVal = obj.optCleanString("url", "")
+        val urlVal = resolveLinkUrl(rawUrlVal, shorturlVal, fallback?.url.orEmpty())
         val titleVal = obj.optCleanString("title", fallback?.title.orEmpty())
         val descVal = obj.optCleanString("description", fallback?.description.orEmpty())
-        val shorturlVal = obj.optCleanString("shorturl", fallback?.shorturl.orEmpty())
         val createdVal = obj.optCleanString("created", fallback?.created.orEmpty())
         val updatedVal = obj.optCleanString("updated", fallback?.updated.orEmpty())
         val privateVal = if (obj.has("private")) {
