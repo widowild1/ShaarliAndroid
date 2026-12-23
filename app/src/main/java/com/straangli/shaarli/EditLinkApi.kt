@@ -67,11 +67,25 @@ internal object ShaarliJwtGate {
     private const val MAX_401_RETRIES = 3
     private const val RETRY_401_DELAY_MS = 1_200L
     private const val POST_REQUEST_SPACING_MS = 120L
+    private const val MAX_LOG_BODY_CHARS = 240
     private val requestMutex = Mutex()
     private val jwtMutex = Mutex()
 
+    internal fun compactForLog(body: String): String =
+        body.replace(Regex("""\s+"""), " ").trim().take(MAX_LOG_BODY_CHARS)
+
+    internal fun sanitizeRequestHeadersForLog(
+        headers: Map<String, List<String>>
+    ): Map<String, List<String>> = headers.mapValues { (key, values) ->
+        if (key.equals("Authorization", ignoreCase = true)) {
+            listOf("<redacted>")
+        } else {
+            values
+        }
+    }
+
     private fun formatHttpError(code: Int, body: String): String {
-        val compactBody = body.replace(Regex("""\s+"""), " ").trim().take(240)
+        val compactBody = compactForLog(body)
         return when (code) {
             HttpURLConnection.HTTP_UNAUTHORIZED ->
                 "Erreur HTTP 401 (Non autorisé) : vérifiez la clé secrète API ou l'en-tête Bearer. $compactBody".trim()
@@ -91,7 +105,7 @@ internal object ShaarliJwtGate {
             nowEpochSeconds = safeIatSeconds
         )
         ShaarliDiagLog.jwt(
-            "iat=$safeIatSeconds secretLen=${cleanSecret.length} secretPrefix=${cleanSecret.take(4)} bearer=$token"
+            "iat=$safeIatSeconds secretLen=${cleanSecret.length} alg=HS512 bearer=<redacted>"
         )
         token
     }
@@ -168,7 +182,7 @@ class ShaarliRestLinkUpdater(
                     }
 
                     try {
-                        val reqProps = connection.requestProperties
+                        val reqProps = ShaarliJwtGate.sanitizeRequestHeadersForLog(connection.requestProperties)
                         OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
                             writer.write(payload)
                             writer.flush()
@@ -180,11 +194,8 @@ class ShaarliRestLinkUpdater(
                             BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
                         }.orEmpty()
                         ShaarliDiagLog.http(
-                            "PUT ${connection.url} reqProps=$reqProps -> code=$code body=$responseBody"
+                            "PUT ${connection.url} reqProps=$reqProps -> code=$code body=${ShaarliJwtGate.compactForLog(responseBody)}"
                         )
-                        if (code !in 200..299) {
-                            error("Erreur HTTP $code : $responseBody")
-                        }
                         code to responseBody
                     } finally {
                         connection.disconnect()
@@ -222,18 +233,15 @@ class ShaarliRestLinkUpdater(
                     }
 
                     try {
-                        val reqProps = connection.requestProperties
+                        val reqProps = ShaarliJwtGate.sanitizeRequestHeadersForLog(connection.requestProperties)
                         val code = connection.responseCode
                         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                         val body = stream?.let { input ->
                             BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
                         }.orEmpty()
                         ShaarliDiagLog.http(
-                            "DELETE ${connection.url} reqProps=$reqProps -> code=$code body=$body"
+                            "DELETE ${connection.url} reqProps=$reqProps -> code=$code body=${ShaarliJwtGate.compactForLog(body)}"
                         )
-                        if (code !in 200..299) {
-                            error("Erreur HTTP $code : $body")
-                        }
                         code to body
                     } finally {
                         connection.disconnect()
@@ -302,18 +310,15 @@ class ShaarliInfoApiClient(
                     }
 
                     try {
-                        val reqProps = connection.requestProperties
+                        val reqProps = ShaarliJwtGate.sanitizeRequestHeadersForLog(connection.requestProperties)
                         val code = connection.responseCode
                         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                         val body = stream?.let { input ->
                             BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
                         }.orEmpty()
                         ShaarliDiagLog.http(
-                            "GET ${connection.url} reqProps=$reqProps -> code=$code body=$body"
+                            "GET ${connection.url} reqProps=$reqProps -> code=$code body=${ShaarliJwtGate.compactForLog(body)}"
                         )
-                        if (code !in 200..299) {
-                            error("Erreur HTTP $code : $body")
-                        }
                         code to body
                     } finally {
                         connection.disconnect()
