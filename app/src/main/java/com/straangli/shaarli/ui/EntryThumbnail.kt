@@ -73,10 +73,17 @@ object EntryThumbnailResolver {
     private const val THUMB_DIR_NAME = "shaarli_thumbs"
     private const val MAX_THUMB_CACHE_BYTES = 50L * 1024L * 1024L
     private const val MAX_THUMB_AGE_MS = 30L * 24L * 60L * 60L * 1000L
+    private const val MAX_THUMB_DIMENSION_PX = 1600
 
     private data class PageMetaCacheEntry(
         val imageUrl: String,
         val cachedAtMs: Long
+    )
+
+    private data class HttpOrigin(
+        val scheme: String,
+        val host: String,
+        val port: Int
     )
 
     private val bitmapCache = object : LruCache<String, ImageBitmap>(128) {}
@@ -132,6 +139,42 @@ object EntryThumbnailResolver {
         """(?:/cache/thumb/[A-Za-z0-9]+/[A-Za-z0-9._-]+|https?://[^\s"'<>)]+/cache/thumb/[^\s"'<>)]+)""",
         RegexOption.IGNORE_CASE
     )
+
+    private fun parseHttpOrigin(rawUrl: String): HttpOrigin? {
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+        if (scheme !in setOf("http", "https") || host.isEmpty()) return null
+        val effectivePort = if (uri.port > 0) uri.port else if (scheme == "https") 443 else 80
+        return HttpOrigin(scheme = scheme, host = host, port = effectivePort)
+    }
+
+    private fun calculateSampleSize(width: Int, height: Int, maxDim: Int = MAX_THUMB_DIMENSION_PX): Int {
+        if (width <= 0 || height <= 0) return 1
+        var sampleSize = 1
+        while ((width / sampleSize) > maxDim || (height / sampleSize) > maxDim) {
+            sampleSize *= 2
+        }
+        return sampleSize.coerceAtLeast(1)
+    }
+
+    private fun decodeFileSampled(path: String): android.graphics.Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeFile(path, opts)
+    }
+
+    private fun decodeBytesSampled(bytes: ByteArray): android.graphics.Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
 
     private fun isConnectedToWifi(): Boolean {
         val ctx = appContext ?: return true
@@ -279,7 +322,7 @@ object EntryThumbnailResolver {
         if (!file.exists() || !file.isFile || file.length() == 0L) return null
         return try {
             runCatching { file.setLastModified(System.currentTimeMillis()) }
-            val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            val bitmap = decodeFileSampled(file.absolutePath) ?: return null
             bitmap.asImageBitmap().also {
                 putBitmapCache(imageUrl, it)
                 ShaarliDiagLog.diag("THUMB_DISK_HIT url=$imageUrl")
@@ -313,10 +356,10 @@ object EntryThumbnailResolver {
 
     private fun applyShaarliAuthIfNeeded(connection: HttpURLConnection, targetUrl: String): String {
         val token = bearerTokenProvider?.invoke()?.trim().orEmpty()
-        val currentBase = activeBaseUrl()
-        val isShaarliHost = targetUrl.startsWith(currentBase, ignoreCase = true) ||
-            targetUrl.startsWith(DEFAULT_SHAARLI_BASE, ignoreCase = true)
-        return if (isShaarliHost && token.isNotEmpty()) {
+        val targetOrigin = parseHttpOrigin(targetUrl) ?: return "none"
+        val currentOrigin = parseHttpOrigin(activeBaseUrl())
+        val isExactConfiguredShaarliOrigin = currentOrigin != null && targetOrigin == currentOrigin
+        return if (isExactConfiguredShaarliOrigin && token.isNotEmpty()) {
             connection.setRequestProperty("Authorization", "Bearer $token")
             "bearer"
         } else {
@@ -799,7 +842,7 @@ object EntryThumbnailResolver {
                 }
 
                 val bytes = connection.inputStream.use { stream -> stream.readBytes() }
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val bitmap = decodeBytesSampled(bytes)
                 if (bitmap == null) {
                     ShaarliDiagLog.diag("THUMB_DECODE_FAIL status=$code elapsedMs=${elapsedMs}ms url=$imageUrl")
                     return@withContext null
