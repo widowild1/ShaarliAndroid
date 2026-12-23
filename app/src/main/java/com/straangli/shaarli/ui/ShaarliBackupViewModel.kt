@@ -37,6 +37,66 @@ class ShaarliBackupViewModel(
         _uiState.value = _uiState.value.copy(isBusy = false, statusMessage = message)
     }
 
+    fun refreshRecentLinks(
+        config: ShaarliConfig,
+        limit: Int = 30,
+        onRefreshed: (List<ShaarliLink>) -> Unit = {}
+    ) {
+        val cleanBase = config.baseUrl.trim().trimEnd('/')
+        val cleanSecret = config.apiSecret.trim()
+        if (cleanBase.isBlank() || cleanSecret.isBlank()) {
+            _uiState.value = BackupUiState(
+                isBusy = false,
+                statusMessage = "Rafraîchissement impossible : URL ou clé secrète API manquante."
+            )
+            return
+        }
+
+        val safeLimit = limit.coerceIn(1, 100)
+        viewModelScope.launch {
+            _uiState.value = BackupUiState(
+                isBusy = true,
+                fetchedLinksCount = 0,
+                currentPage = 1,
+                totalLinksCount = safeLimit,
+                statusMessage = null
+            )
+
+            val restApi = ShaarliRestApiV1(
+                baseUrl = cleanBase,
+                apiSecret = cleanSecret
+            )
+
+            restApi.fetchLinks(
+                offset = 0,
+                limit = safeLimit,
+                searchTerm = "",
+                searchTags = emptyList(),
+                visibility = LinkVisibility.ALL
+            ).onSuccess { page ->
+                val domainLinks = page.items.mapIndexed { idx, item ->
+                    item.toBackupLink(idx)
+                }
+                _uiState.value = BackupUiState(
+                    isBusy = false,
+                    fetchedLinksCount = domainLinks.size,
+                    currentPage = 1,
+                    totalLinksCount = page.totalCount ?: domainLinks.size,
+                    statusMessage = "${domainLinks.size} dernière(s) entrée(s) synchronisée(s)."
+                )
+                onRefreshed(domainLinks)
+            }.onFailure { err ->
+                _uiState.value = BackupUiState(
+                    isBusy = false,
+                    fetchedLinksCount = 0,
+                    currentPage = 0,
+                    totalLinksCount = null,
+                    statusMessage = "Rafraîchissement échoué : ${err.message ?: "Erreur inconnue"}"
+                )
+            }
+        }
+    }
+
     fun exportJson(config: ShaarliConfig, onContentReady: (String) -> Unit) {
         exportLinksViaRestApi(config = config, onContentReady = onContentReady) { links ->
             ShaarliBackup.exportToJson(links)
