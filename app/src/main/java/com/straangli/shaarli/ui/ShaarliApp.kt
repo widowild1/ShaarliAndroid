@@ -44,9 +44,8 @@ import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.data.ShaarliLink
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -88,29 +87,6 @@ private fun clearResumeOffset(context: Context) {
         .remove(KEY_RESUME_OFFSET)
         .remove(KEY_RESUME_BASE_URL)
         .apply()
-}
-
-private fun prependSummaryToDescription(summary: String, existingDescription: String): String {
-    val cleanSummary = summary.trim()
-    val cleanExisting = existingDescription.trim()
-    if (cleanSummary.isEmpty()) return existingDescription
-    if (cleanExisting.isEmpty()) return cleanSummary
-    if (cleanExisting.startsWith(cleanSummary)) return existingDescription
-    return "$cleanSummary\n\n$existingDescription"
-}
-
-private fun appendSummaryToDescription(summary: String, existingDescription: String): String {
-    val cleanSummary = summary.trim()
-    val cleanExisting = existingDescription.trim()
-    if (cleanSummary.isEmpty()) return existingDescription
-    if (cleanExisting.isEmpty()) return cleanSummary
-    if (cleanExisting.endsWith(cleanSummary)) return existingDescription
-    return "$existingDescription\n\n$cleanSummary"
-}
-
-private fun replaceDescriptionWithSummary(summary: String, existingDescription: String): String {
-    val cleanSummary = summary.trim()
-    return if (cleanSummary.isEmpty()) existingDescription else cleanSummary
 }
 
 private fun ShaarliLink.toEditableLink(instanceUrl: String = ""): EditableLink = EditableLink(
@@ -316,7 +292,17 @@ fun ShaarliApp(
     val context = LocalContext.current
     val cache = remember(context) { ClientBookmarkCache(context) }
     val legacyApiClient = remember { ShaarliApiClient() }
-    val scope = rememberCoroutineScope()
+    val baseScope = rememberCoroutineScope()
+    val exceptionHandler = remember {
+        CoroutineExceptionHandler { _, throwable ->
+            ShaarliDiagLog.diag(
+                "APP_SCOPE_ERR ${throwable.javaClass.simpleName}:${throwable.message.orEmpty().take(160)}"
+            )
+        }
+    }
+    val scope = remember(baseScope, exceptionHandler) {
+        CoroutineScope(baseScope.coroutineContext + exceptionHandler)
+    }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val initialCachedLinks = remember { cache.loadLinks() }
@@ -1632,47 +1618,53 @@ fun ShaarliApp(
                     isCreatingLink = true
                     addLinkError = null
                     lastWarnedDuplicateUrl = null
-                    val linkWithInstance = newEditableLink.copy(
-                        instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(cleanBaseUrl)
-                    )
-                    val draftDomain = linkWithInstance.toDomainLink(
-                        originalId = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1))
-                    )
-                    val existedBefore = links.any {
-                        (it.id != 0 && it.id == draftDomain.id) ||
-                            (it.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizedCandidate)
+                    try {
+                        val linkWithInstance = newEditableLink.copy(
+                            instanceUrl = InstanceNoteBuilder.normalizeInstanceUrl(cleanBaseUrl)
+                        )
+                        val draftDomain = linkWithInstance.toDomainLink(
+                            originalId = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1))
+                        )
+                        val existedBefore = links.any {
+                            (it.id != 0 && it.id == draftDomain.id) ||
+                                (it.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizedCandidate)
+                        }
+                        val savedDomain = offlineSyncManager.createLinkOfflineFirst(draftDomain)
+                        withContext(Dispatchers.IO) {
+                            cache.upsertLink(savedDomain)
+                        }
+                        allCachedLinksState = listOf(savedDomain) + allCachedLinksState.filterNot {
+                            it.id == savedDomain.id ||
+                                it.id == draftDomain.id ||
+                                (savedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(savedDomain.url))
+                        }
+                        offset = 0
+                        links = listOf(savedDomain) + links.filterNot {
+                            it.id == savedDomain.id ||
+                                it.id == draftDomain.id ||
+                                (savedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(savedDomain.url))
+                        }
+                        if (!existedBefore) {
+                            totalCount = (totalCount ?: links.size) + 1
+                        }
+                        errorMessage = null
+                        showAddDialog = false
+                        if (offlineSyncManager.checkCurrentConnectivity()) {
+                            isInstanceViable = true
+                            offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                            triggerLinksLoad(pageOffset = 0, preferCacheFirst = true)
+                            triggerTagsRefresh(delayMs = 2_000L)
+                            snackbarHostState.showSnackbar(linkAddedOnlineMsg)
+                        } else {
+                            isInstanceViable = false
+                            snackbarHostState.showSnackbar(linkSavedOfflineMsg)
+                        }
+                    } catch (t: Throwable) {
+                        ShaarliDiagLog.diag("ADD_LINK_ERR ${t.javaClass.simpleName}:${t.message.orEmpty().take(160)}")
+                        addLinkError = t.message ?: "Erreur lors de l'ajout"
+                    } finally {
+                        isCreatingLink = false
                     }
-                    val savedDomain = offlineSyncManager.createLinkOfflineFirst(draftDomain)
-                    withContext(Dispatchers.IO) {
-                        cache.upsertLink(savedDomain)
-                    }
-                    allCachedLinksState = listOf(savedDomain) + allCachedLinksState.filterNot {
-                        it.id == savedDomain.id ||
-                            it.id == draftDomain.id ||
-                            (savedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(savedDomain.url))
-                    }
-                    offset = 0
-                    links = listOf(savedDomain) + links.filterNot {
-                        it.id == savedDomain.id ||
-                            it.id == draftDomain.id ||
-                            (savedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(savedDomain.url))
-                    }
-                    if (!existedBefore) {
-                        totalCount = (totalCount ?: links.size) + 1
-                    }
-                    errorMessage = null
-                    showAddDialog = false
-                    if (offlineSyncManager.checkCurrentConnectivity()) {
-                        isInstanceViable = true
-                        offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
-                        triggerLinksLoad(pageOffset = 0, preferCacheFirst = true)
-                        triggerTagsRefresh(delayMs = 2_000L)
-                        snackbarHostState.showSnackbar(linkAddedOnlineMsg)
-                    } else {
-                        isInstanceViable = false
-                        snackbarHostState.showSnackbar(linkSavedOfflineMsg)
-                    }
-                    isCreatingLink = false
                 }
             }
         )
@@ -1693,32 +1685,37 @@ fun ShaarliApp(
                 val updatedDomain = existingMatch?.let { savedLink.toShaarliLink(it) }
                     ?: savedLink.toDomainLink()
                 scope.launch {
-                    val syncedDomain = offlineSyncManager.updateLinkOfflineFirst(updatedDomain)
-                    allCachedLinksState = listOf(syncedDomain) + allCachedLinksState.filterNot {
-                        it.id == syncedDomain.id ||
-                            (syncedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(syncedDomain.url))
-                    }
-                    links = links.map { existing ->
-                        if (existing.id == syncedDomain.id || existing.id.toLong() == savedLink.id) {
-                            syncedDomain
-                        } else {
-                            existing
+                    try {
+                        val syncedDomain = offlineSyncManager.updateLinkOfflineFirst(updatedDomain)
+                        allCachedLinksState = listOf(syncedDomain) + allCachedLinksState.filterNot {
+                            it.id == syncedDomain.id ||
+                                (syncedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(syncedDomain.url))
                         }
-                    }
-                    withContext(Dispatchers.IO) {
-                        cache.upsertLink(syncedDomain)
-                    }
-                    errorMessage = null
-                    editingLink = null
-                    if (offlineSyncManager.checkCurrentConnectivity()) {
-                        isInstanceViable = true
-                        offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
-                        triggerLinksLoad(pageOffset = offset, preferCacheFirst = true)
-                        triggerTagsRefresh(delayMs = 1_200L)
-                        snackbarHostState.showSnackbar(linkUpdatedOnlineMsg)
-                    } else {
-                        isInstanceViable = false
-                        snackbarHostState.showSnackbar(linkUpdatedOfflineMsg)
+                        links = links.map { existing ->
+                            if (existing.id == syncedDomain.id || existing.id.toLong() == savedLink.id) {
+                                syncedDomain
+                            } else {
+                                existing
+                            }
+                        }
+                        withContext(Dispatchers.IO) {
+                            cache.upsertLink(syncedDomain)
+                        }
+                        errorMessage = null
+                        editingLink = null
+                        if (offlineSyncManager.checkCurrentConnectivity()) {
+                            isInstanceViable = true
+                            offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                            triggerLinksLoad(pageOffset = offset, preferCacheFirst = true)
+                            triggerTagsRefresh(delayMs = 1_200L)
+                            snackbarHostState.showSnackbar(linkUpdatedOnlineMsg)
+                        } else {
+                            isInstanceViable = false
+                            snackbarHostState.showSnackbar(linkUpdatedOfflineMsg)
+                        }
+                    } catch (t: Throwable) {
+                        ShaarliDiagLog.diag("EDIT_LINK_ERR ${t.javaClass.simpleName}:${t.message.orEmpty().take(160)}")
+                        snackbarHostState.showSnackbar(t.message ?: "Erreur lors de la mise à jour")
                     }
                 }
             }
@@ -1743,23 +1740,29 @@ fun ShaarliApp(
                     onClick = {
                         isDeleting = true
                         scope.launch {
-                            offlineSyncManager.deleteLinkOfflineFirst(target)
-                            allCachedLinksState = allCachedLinksState.filterNot { it.id == target.id && it.url == target.url }
-                            links = links.filterNot { it.id == target.id && it.url == target.url }
-                            withContext(Dispatchers.IO) {
-                                cache.removeLink(target.id)
+                            try {
+                                offlineSyncManager.deleteLinkOfflineFirst(target)
+                                allCachedLinksState = allCachedLinksState.filterNot { it.id == target.id && it.url == target.url }
+                                links = links.filterNot { it.id == target.id && it.url == target.url }
+                                withContext(Dispatchers.IO) {
+                                    cache.removeLink(target.id)
+                                }
+                                errorMessage = null
+                                deletingLink = null
+                                if (offlineSyncManager.checkCurrentConnectivity()) {
+                                    isInstanceViable = true
+                                    offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                                    snackbarHostState.showSnackbar(linkDeletedOnlineMsg)
+                                } else {
+                                    isInstanceViable = false
+                                    snackbarHostState.showSnackbar(linkDeletedOfflineMsg)
+                                }
+                            } catch (t: Throwable) {
+                                ShaarliDiagLog.diag("DELETE_LINK_ERR ${t.javaClass.simpleName}:${t.message.orEmpty().take(160)}")
+                                snackbarHostState.showSnackbar(t.message ?: "Erreur lors de la suppression")
+                            } finally {
+                                isDeleting = false
                             }
-                            errorMessage = null
-                            deletingLink = null
-                            if (offlineSyncManager.checkCurrentConnectivity()) {
-                                isInstanceViable = true
-                                offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
-                                snackbarHostState.showSnackbar(linkDeletedOnlineMsg)
-                            } else {
-                                isInstanceViable = false
-                                snackbarHostState.showSnackbar(linkDeletedOfflineMsg)
-                            }
-                            isDeleting = false
                         }
                     }
                 ) {
