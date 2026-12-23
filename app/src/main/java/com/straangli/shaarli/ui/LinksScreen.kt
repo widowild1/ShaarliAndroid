@@ -83,6 +83,7 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -521,6 +522,7 @@ fun LinksScreen(
     isShowingCachedFallback: Boolean = false,
     cachedLinksCount: Int = 0,
     isFullSyncing: Boolean = false,
+    isRefreshingRecent: Boolean = false,
     isSyncingSyncThumbnails: Boolean = false,
     fullSyncProgressText: String? = null,
     externalThumbRefreshTick: Int = 0,
@@ -551,6 +553,7 @@ fun LinksScreen(
     onPreviousPage: () -> Unit = {},
     onNextPage: () -> Unit = {},
     onRefresh: () -> Unit,
+    onRefreshRecentLinks: (() -> Unit)? = null,
     onForceFullSync: () -> Unit = onRefresh,
     onSyncAllThumbnails: () -> Unit = onForceFullSync,
     onCheckViability: () -> Unit = onRefresh,
@@ -637,6 +640,11 @@ fun LinksScreen(
         scope.launch {
             snackbarHostState.showSnackbar("$statusMsg — $instanceLabel")
         }
+    }
+
+    val handleLongPressRecentRefresh: () -> Unit = {
+        ShaarliDiagLog.diag("RECENT_REFRESH_LONG_PRESS url=$instanceLabel")
+        (onRefreshRecentLinks ?: onRefresh).invoke()
     }
 
     LaunchedEffect(bearerToken) {
@@ -750,7 +758,10 @@ fun LinksScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.clickable(onClick = handleViabilityClick)
+                                modifier = Modifier.combinedClickable(
+                                    onClick = handleViabilityClick,
+                                    onLongClick = handleLongPressRecentRefresh
+                                )
                             ) {
                                 InstanceViabilityBadge(
                                     isViable = isInstanceViable,
@@ -1111,285 +1122,291 @@ fun LinksScreen(
                 )
             }
 
-            if (isLoading && displayedLinks.isEmpty()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    CircularProgressIndicator()
-                }
-            } else if (displayedLinks.isEmpty()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Text(stringResource(R.string.links_empty_found))
-                }
-            } else {
-                val privateLabel = stringResource(R.string.links_visibility_private)
-                val publicLabel = stringResource(R.string.links_visibility_public)
-                val pendingSyncLabel = stringResource(R.string.links_badge_pending_sync)
+            PullToRefreshBox(
+                isRefreshing = isLoading || isRefreshingRecent,
+                onRefresh = onRefresh,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (isLoading && displayedLinks.isEmpty()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else if (displayedLinks.isEmpty()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Text(stringResource(R.string.links_empty_found))
+                    }
+                } else {
+                    val privateLabel = stringResource(R.string.links_visibility_private)
+                    val publicLabel = stringResource(R.string.links_visibility_public)
+                    val pendingSyncLabel = stringResource(R.string.links_badge_pending_sync)
 
-                LazyColumn(
-                    state = listState,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(displayedLinks, key = { "${it.id}-${it.url}" }) { item ->
-                        val isPendingSync = item.id <= 0 ||
-                            item.id in pendingSyncIds ||
-                            (item.url.isNotBlank() && item.url.trim() in pendingSyncUrls)
-                        val ytVideoId = remember(item.url) { extractYouTubeVideoId(item.url) }
-                        val resolvedThumbUrl = remember(item.url, item.description, effectiveThumbRefreshTick) {
-                            EntryThumbnailResolver.resolveThumbnailUrl(item.url, item.description)
-                        }
+                    LazyColumn(
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(displayedLinks, key = { "${it.id}-${it.url}" }) { item ->
+                            val isPendingSync = item.id <= 0 ||
+                                item.id in pendingSyncIds ||
+                                (item.url.isNotBlank() && item.url.trim() in pendingSyncUrls)
+                            val ytVideoId = remember(item.url) { extractYouTubeVideoId(item.url) }
+                            val resolvedThumbUrl = remember(item.url, item.description, effectiveThumbRefreshTick) {
+                                EntryThumbnailResolver.resolveThumbnailUrl(item.url, item.description)
+                            }
 
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .combinedClickable(
-                                    onClick = {
-                                        ShaarliDiagLog.diag("OPEN_LINK id=${item.id} url=${item.url}")
-                                        openLinkInBrowser(
-                                            context = context,
-                                            rawUrl = item.url,
-                                            scope = scope,
-                                            snackbarHostState = snackbarHostState,
-                                            emptyUrlMessage = emptyUrlMsg,
-                                            unsupportedSchemeMessage = unsupportedSchemeMsg,
-                                            noBrowserMessage = noBrowserMsg
-                                        )
-                                    },
-                                    onLongClick = {
-                                        ShaarliDiagLog.diag("PREVIEW_OPEN id=${item.id} tags=${item.tags.size} url=${item.url}")
-                                        previewLink = item
-                                    }
-                                )
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = item.title.ifBlank { item.url },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .combinedClickable(
+                                        onClick = {
+                                            ShaarliDiagLog.diag("OPEN_LINK id=${item.id} url=${item.url}")
+                                            openLinkInBrowser(
+                                                context = context,
+                                                rawUrl = item.url,
+                                                scope = scope,
+                                                snackbarHostState = snackbarHostState,
+                                                emptyUrlMessage = emptyUrlMsg,
+                                                unsupportedSchemeMessage = unsupportedSchemeMsg,
+                                                noBrowserMessage = noBrowserMsg
+                                            )
+                                        },
+                                        onLongClick = {
+                                            ShaarliDiagLog.diag("PREVIEW_OPEN id=${item.id} tags=${item.tags.size} url=${item.url}")
+                                            previewLink = item
+                                        }
                                     )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (ytVideoId != null) {
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = item.title.ifBlank { item.url },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (ytVideoId != null) {
+                                                IconButton(
+                                                    onClick = {
+                                                        onOpenYouTube(item.title.ifBlank { item.url }, ytVideoId)
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.PlayArrow,
+                                                        contentDescription = "Lecteur YouTube",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (!resolvedThumbUrl.isNullOrBlank()) {
+                                                IconButton(
+                                                    onClick = {
+                                                        activeImageTarget = item.title.ifBlank { item.url } to resolvedThumbUrl
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Image,
+                                                        contentDescription = "Visionneuse d'image",
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                            Icon(
+                                                imageVector = if (isPendingSync) {
+                                                    Icons.Default.Sync
+                                                } else {
+                                                    Icons.Default.CloudDone
+                                                },
+                                                contentDescription = if (isPendingSync) {
+                                                    pendingSyncLabel
+                                                } else {
+                                                    publicLabel
+                                                },
+                                                tint = if (isPendingSync) {
+                                                    MaterialTheme.colorScheme.tertiary
+                                                } else {
+                                                    MaterialTheme.colorScheme.primary
+                                                },
+                                                modifier = Modifier
+                                                    .padding(start = 6.dp)
+                                                    .size(20.dp)
+                                            )
+                                            Icon(
+                                                imageVector = if (item.isPrivate) {
+                                                    Icons.Default.Lock
+                                                } else {
+                                                    Icons.Default.Public
+                                                },
+                                                contentDescription = if (item.isPrivate) privateLabel else publicLabel,
+                                                modifier = Modifier
+                                                    .padding(start = 6.dp)
+                                                    .size(20.dp)
+                                            )
                                             IconButton(
                                                 onClick = {
-                                                    onOpenYouTube(item.title.ifBlank { item.url }, ytVideoId)
+                                                    clipboardManager.setText(AnnotatedString(item.url))
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar(urlCopiedMsg)
+                                                    }
                                                 },
                                                 modifier = Modifier.size(36.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.PlayArrow,
-                                                    contentDescription = "Lecteur YouTube",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(22.dp)
+                                                    imageVector = Icons.Default.ContentCopy,
+                                                    contentDescription = stringResource(R.string.links_copy_url),
+                                                    modifier = Modifier.size(20.dp)
                                                 )
                                             }
-                                        }
-                                        if (!resolvedThumbUrl.isNullOrBlank()) {
                                             IconButton(
                                                 onClick = {
-                                                    activeImageTarget = item.title.ifBlank { item.url } to resolvedThumbUrl
+                                                    openLinkInBrowser(
+                                                        context = context,
+                                                        rawUrl = item.url,
+                                                        scope = scope,
+                                                        snackbarHostState = snackbarHostState,
+                                                        emptyUrlMessage = emptyUrlMsg,
+                                                        unsupportedSchemeMessage = unsupportedSchemeMsg,
+                                                        noBrowserMessage = noBrowserMsg
+                                                    )
                                                 },
                                                 modifier = Modifier.size(36.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Image,
-                                                    contentDescription = "Visionneuse d'image",
+                                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                    contentDescription = stringResource(R.string.links_open_browser_cd),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onShareLink(item) },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Share,
+                                                    contentDescription = stringResource(R.string.links_action_share),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onEditLink(item) },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Edit,
+                                                    contentDescription = stringResource(R.string.links_action_edit),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onDeleteLink(item) },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = stringResource(R.string.links_action_delete),
                                                     modifier = Modifier.size(20.dp)
                                                 )
                                             }
                                         }
-                                        Icon(
-                                            imageVector = if (isPendingSync) {
-                                                Icons.Default.Sync
-                                            } else {
-                                                Icons.Default.CloudDone
-                                            },
-                                            contentDescription = if (isPendingSync) {
-                                                pendingSyncLabel
-                                            } else {
-                                                publicLabel
-                                            },
-                                            tint = if (isPendingSync) {
-                                                MaterialTheme.colorScheme.tertiary
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
-                                            },
-                                            modifier = Modifier
-                                                .padding(start = 6.dp)
-                                                .size(20.dp)
-                                        )
-                                        Icon(
-                                            imageVector = if (item.isPrivate) {
-                                                Icons.Default.Lock
-                                            } else {
-                                                Icons.Default.Public
-                                            },
-                                            contentDescription = if (item.isPrivate) privateLabel else publicLabel,
-                                            modifier = Modifier
-                                                .padding(start = 6.dp)
-                                                .size(20.dp)
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                clipboardManager.setText(AnnotatedString(item.url))
-                                                scope.launch {
-                                                    snackbarHostState.showSnackbar(urlCopiedMsg)
-                                                }
-                                            },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.ContentCopy,
-                                                contentDescription = stringResource(R.string.links_copy_url),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                openLinkInBrowser(
-                                                    context = context,
-                                                    rawUrl = item.url,
-                                                    scope = scope,
-                                                    snackbarHostState = snackbarHostState,
-                                                    emptyUrlMessage = emptyUrlMsg,
-                                                    unsupportedSchemeMessage = unsupportedSchemeMsg,
-                                                    noBrowserMessage = noBrowserMsg
-                                                )
-                                            },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                                contentDescription = stringResource(R.string.links_open_browser_cd),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onShareLink(item) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Share,
-                                                contentDescription = stringResource(R.string.links_action_share),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onEditLink(item) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Edit,
-                                                contentDescription = stringResource(R.string.links_action_edit),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onDeleteLink(item) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = stringResource(R.string.links_action_delete),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
                                     }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = item.url,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clickable {
-                                        openLinkInBrowser(
-                                            context = context,
-                                            rawUrl = item.url,
-                                            scope = scope,
-                                            snackbarHostState = snackbarHostState,
-                                            emptyUrlMessage = emptyUrlMsg,
-                                            unsupportedSchemeMessage = unsupportedSchemeMsg,
-                                            noBrowserMessage = noBrowserMsg
-                                        )
-                                    }
-                                )
-                                EntryThumbnail(
-                                    linkUrl = item.url,
-                                    description = item.description,
-                                    height = 140.dp,
-                                    refreshKey = effectiveThumbRefreshTick,
-                                    modifier = Modifier.padding(top = 6.dp)
-                                )
-                                if (item.description.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    MarkdownDescriptionText(
-                                        markdown = item.description,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (item.tags.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        item.tags.forEach { tag ->
-                                            AssistChip(
-                                                onClick = {
-                                                    ShaarliDiagLog.diag("TAG_FILTER_SELECT source=card id=${item.id} tag=$tag")
-                                                    onAddTagFilter(tag)
-                                                },
-                                                label = { Text("#$tag") }
+                                    Text(
+                                        text = item.url,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.clickable {
+                                            openLinkInBrowser(
+                                                context = context,
+                                                rawUrl = item.url,
+                                                scope = scope,
+                                                snackbarHostState = snackbarHostState,
+                                                emptyUrlMessage = emptyUrlMsg,
+                                                unsupportedSchemeMessage = unsupportedSchemeMsg,
+                                                noBrowserMessage = noBrowserMsg
                                             )
+                                        }
+                                    )
+                                    EntryThumbnail(
+                                        linkUrl = item.url,
+                                        description = item.description,
+                                        height = 140.dp,
+                                        refreshKey = effectiveThumbRefreshTick,
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    )
+                                    if (item.description.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        MarkdownDescriptionText(
+                                            markdown = item.description,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (item.tags.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            item.tags.forEach { tag ->
+                                                AssistChip(
+                                                    onClick = {
+                                                        ShaarliDiagLog.diag("TAG_FILTER_SELECT source=card id=${item.id} tag=$tag")
+                                                        onAddTagFilter(tag)
+                                                    },
+                                                    label = { Text("#$tag") }
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    item(key = "pagination-controls") {
-                        val pageText = if (totalPages != null) {
-                            context.getString(R.string.links_page_of, currentPage, totalPages, totalCount ?: 0)
-                        } else {
-                            context.getString(R.string.links_page_number, currentPage)
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp)
-                        ) {
-                            OutlinedButton(
-                                enabled = hasPrevious && !isLoading,
-                                onClick = onPreviousPage
-                            ) {
-                                Text(stringResource(R.string.links_page_previous))
+                        item(key = "pagination-controls") {
+                            val pageText = if (totalPages != null) {
+                                context.getString(R.string.links_page_of, currentPage, totalPages, totalCount ?: 0)
+                            } else {
+                                context.getString(R.string.links_page_number, currentPage)
                             }
-                            Text(
-                                text = pageText,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Button(
-                                enabled = hasNext && !isLoading,
-                                onClick = onNextPage
+
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp)
                             ) {
-                                Text(stringResource(R.string.links_page_next))
+                                OutlinedButton(
+                                    enabled = hasPrevious && !isLoading,
+                                    onClick = onPreviousPage
+                                ) {
+                                    Text(stringResource(R.string.links_page_previous))
+                                }
+                                Text(
+                                    text = pageText,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Button(
+                                    enabled = hasNext && !isLoading,
+                                    onClick = onNextPage
+                                ) {
+                                    Text(stringResource(R.string.links_page_next))
+                                }
                             }
                         }
                     }
