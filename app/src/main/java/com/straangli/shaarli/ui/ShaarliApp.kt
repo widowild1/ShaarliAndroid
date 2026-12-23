@@ -89,6 +89,20 @@ private fun clearResumeOffset(context: Context) {
         .apply()
 }
 
+private fun isNoteTitle(title: String): Boolean {
+    val trimmed = title.trim()
+    return trimmed.startsWith("Note:", ignoreCase = true) ||
+        trimmed.startsWith("Note :", ignoreCase = true)
+}
+
+private fun isShaarliNoteUrl(rawUrl: String, instanceBaseUrl: String = ""): Boolean {
+    val clean = rawUrl.trim().trimEnd('/').lowercase()
+    if (clean.isEmpty()) return true
+    if (clean.contains("/shaare/")) return true
+    val cleanBase = instanceBaseUrl.trim().trimEnd('/').lowercase()
+    return cleanBase.isNotEmpty() && clean == cleanBase
+}
+
 private fun ShaarliLink.toEditableLink(instanceUrl: String = ""): EditableLink = EditableLink(
     id = id.toLong(),
     url = url,
@@ -110,7 +124,7 @@ private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink {
         .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
         ?: original.updated
     return original.copy(
-        url = url,
+        url = url.ifBlank { original.url },
         title = title,
         description = description,
         tags = tags,
@@ -177,7 +191,8 @@ private fun mergeListsFast(
     val out = ArrayList<ShaarliLink>(primary.size + secondary.size)
 
     for (item in primary) {
-        val normUrl = if (item.url.isNotBlank()) normalizeComparableUrl(item.url) else ""
+        val isNoteEntry = isNoteTitle(item.title) || isShaarliNoteUrl(item.url)
+        val normUrl = if (item.url.isNotBlank() && !isNoteEntry) normalizeComparableUrl(item.url) else ""
         val idOk = item.id == 0 || seenIds.add(item.id)
         val urlOk = normUrl.isEmpty() || seenUrls.add(normUrl)
         if (idOk && urlOk) {
@@ -186,7 +201,8 @@ private fun mergeListsFast(
     }
     for (item in secondary) {
         if (item.id != 0 && item.id in seenIds) continue
-        val normUrl = if (item.url.isNotBlank()) normalizeComparableUrl(item.url) else ""
+        val isNoteEntry = isNoteTitle(item.title) || isShaarliNoteUrl(item.url)
+        val normUrl = if (item.url.isNotBlank() && !isNoteEntry) normalizeComparableUrl(item.url) else ""
         if (normUrl.isNotEmpty() && normUrl in seenUrls) continue
         if (item.id != 0) seenIds.add(item.id)
         if (normUrl.isNotEmpty()) seenUrls.add(normUrl)
@@ -1402,17 +1418,19 @@ fun ShaarliApp(
                     editingLink = link.toEditableLink(instanceUrl = cleanBaseUrl)
                 },
                 onApplySummaryOfflineFirst = { summaryUpdatedLink ->
+                    val isNoteEntry = isNoteTitle(summaryUpdatedLink.title) ||
+                        isShaarliNoteUrl(summaryUpdatedLink.url, cleanBaseUrl)
                     ShaarliDiagLog.diag(
                         "AI_SUMMARY_CACHE_FIRST id=${summaryUpdatedLink.id} url=${summaryUpdatedLink.url}"
                     )
                     allCachedLinksState = listOf(summaryUpdatedLink) + allCachedLinksState.filterNot {
                         it.id == summaryUpdatedLink.id ||
-                            (summaryUpdatedLink.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(summaryUpdatedLink.url))
+                            (!isNoteEntry && summaryUpdatedLink.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(summaryUpdatedLink.url))
                     }
                     links = links.map { existing ->
                         if (
                             (existing.id != 0 && existing.id == summaryUpdatedLink.id) ||
-                            (summaryUpdatedLink.url.isNotBlank() && normalizeComparableUrl(existing.url) == normalizeComparableUrl(summaryUpdatedLink.url))
+                            (!isNoteEntry && summaryUpdatedLink.url.isNotBlank() && normalizeComparableUrl(existing.url) == normalizeComparableUrl(summaryUpdatedLink.url))
                         ) {
                             summaryUpdatedLink
                         } else {
@@ -1428,14 +1446,16 @@ fun ShaarliApp(
                         withContext(Dispatchers.IO) {
                             cache.upsertLink(syncedDomain)
                         }
+                        val syncedIsNote = isNoteTitle(syncedDomain.title) ||
+                            isShaarliNoteUrl(syncedDomain.url, cleanBaseUrl)
                         allCachedLinksState = listOf(syncedDomain) + allCachedLinksState.filterNot {
                             it.id == syncedDomain.id ||
-                                (syncedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(syncedDomain.url))
+                                (!syncedIsNote && syncedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(syncedDomain.url))
                         }
                         links = links.map { existing ->
                             if (
                                 (existing.id != 0 && existing.id == syncedDomain.id) ||
-                                (syncedDomain.url.isNotBlank() && normalizeComparableUrl(existing.url) == normalizeComparableUrl(syncedDomain.url))
+                                (!syncedIsNote && syncedDomain.url.isNotBlank() && normalizeComparableUrl(existing.url) == normalizeComparableUrl(syncedDomain.url))
                             ) {
                                 syncedDomain
                             } else {
@@ -1443,7 +1463,7 @@ fun ShaarliApp(
                             }
                         }
                         val inQueue = offlineSyncManager.pendingLinkIds.value.contains(syncedDomain.id) ||
-                            offlineSyncManager.pendingLinkUrls.value.contains(syncedDomain.url.trim())
+                            (!syncedIsNote && offlineSyncManager.pendingLinkUrls.value.contains(syncedDomain.url.trim()))
                         ShaarliDiagLog.diag(
                             "AI_SUMMARY_CACHE_DONE id=${syncedDomain.id} queued=$inQueue"
                         )
@@ -1578,9 +1598,12 @@ fun ShaarliApp(
     }
 
     if (showAddDialog) {
-        val existingDuplicateUrls = remember(links, allCachedLinksState, syncedOfflineLinks) {
+        val existingDuplicateUrls = remember(links, allCachedLinksState, syncedOfflineLinks, cleanBaseUrl) {
             (links + allCachedLinksState + syncedOfflineLinks)
-                .mapNotNull { item -> item.url.trim().takeIf { it.isNotEmpty() } }
+                .mapNotNull { item ->
+                    val trimmed = item.url.trim()
+                    if (trimmed.isEmpty() || isShaarliNoteUrl(trimmed, cleanBaseUrl)) null else trimmed
+                }
                 .toSet()
         }
         AddLinkDialog(
@@ -1603,7 +1626,11 @@ fun ShaarliApp(
                 }
             },
             onSubmit = { newEditableLink ->
-                val normalizedCandidate = normalizeComparableUrl(newEditableLink.url)
+                val rawCandidate = newEditableLink.url.trim()
+                val isNoteSubmission = rawCandidate.isEmpty() ||
+                    isNoteTitle(newEditableLink.title) ||
+                    isShaarliNoteUrl(rawCandidate, cleanBaseUrl)
+                val normalizedCandidate = if (isNoteSubmission) "" else normalizeComparableUrl(rawCandidate)
                 val knownUrls = existingDuplicateUrls
                     .mapNotNull { raw -> normalizeComparableUrl(raw).takeIf { it.isNotEmpty() } }
                     .toSet()
@@ -1627,22 +1654,24 @@ fun ShaarliApp(
                         )
                         val existedBefore = links.any {
                             (it.id != 0 && it.id == draftDomain.id) ||
-                                (it.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizedCandidate)
+                                (!isNoteSubmission && it.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizedCandidate)
                         }
                         val savedDomain = offlineSyncManager.createLinkOfflineFirst(draftDomain)
                         withContext(Dispatchers.IO) {
                             cache.upsertLink(savedDomain)
                         }
+                        val savedIsNote = isNoteTitle(savedDomain.title) ||
+                            isShaarliNoteUrl(savedDomain.url, cleanBaseUrl)
                         allCachedLinksState = listOf(savedDomain) + allCachedLinksState.filterNot {
                             it.id == savedDomain.id ||
                                 it.id == draftDomain.id ||
-                                (savedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(savedDomain.url))
+                                (!savedIsNote && savedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(savedDomain.url))
                         }
                         offset = 0
                         links = listOf(savedDomain) + links.filterNot {
                             it.id == savedDomain.id ||
                                 it.id == draftDomain.id ||
-                                (savedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(savedDomain.url))
+                                (!savedIsNote && savedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(savedDomain.url))
                         }
                         if (!existedBefore) {
                             totalCount = (totalCount ?: links.size) + 1
@@ -1687,9 +1716,11 @@ fun ShaarliApp(
                 scope.launch {
                     try {
                         val syncedDomain = offlineSyncManager.updateLinkOfflineFirst(updatedDomain)
+                        val syncedIsNote = isNoteTitle(syncedDomain.title) ||
+                            isShaarliNoteUrl(syncedDomain.url, cleanBaseUrl)
                         allCachedLinksState = listOf(syncedDomain) + allCachedLinksState.filterNot {
                             it.id == syncedDomain.id ||
-                                (syncedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(syncedDomain.url))
+                                (!syncedIsNote && syncedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(syncedDomain.url))
                         }
                         links = links.map { existing ->
                             if (existing.id == syncedDomain.id || existing.id.toLong() == savedLink.id) {
