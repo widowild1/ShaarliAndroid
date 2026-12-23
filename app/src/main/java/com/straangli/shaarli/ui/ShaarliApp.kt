@@ -494,7 +494,11 @@ fun ShaarliApp(
         EntryThumbnailResolver.configureDiskCache(context)
         EntryThumbnailResolver.configureInstanceBaseUrl(cleanBaseUrl)
         EntryThumbnailResolver.configureBearerTokenProvider {
-            cleanSecret.takeIf { it.isNotBlank() }
+            if (cleanSecret.isBlank()) {
+                null
+            } else {
+                runCatching { ShaarliJwtSigner.createHs512Token(cleanSecret) }.getOrNull()
+            }
         }
     }
 
@@ -947,14 +951,19 @@ fun ShaarliApp(
                         } else {
                             ""
                         }
-                        links = if (cleanHiddenTag.isNotEmpty()) {
+                        val filteredPage = if (cleanHiddenTag.isNotEmpty()) {
                             mapped.filterNot { item ->
                                 item.tags.any { it.trim().removePrefix("#").equals(cleanHiddenTag, ignoreCase = true) }
                             }
                         } else {
                             mapped
                         }
-                        totalCount = page.totalCount
+                        links = filteredPage
+                        totalCount = if (cleanHiddenTag.isNotEmpty() && page.totalCount != null) {
+                            (page.totalCount - (mapped.size - filteredPage.size)).coerceAtLeast(filteredPage.size)
+                        } else {
+                            page.totalCount
+                        }
                         isShowingCachedFallback = false
                     } else if (currentScreen == "links" && activeYouTubeTarget == null) {
                         applyLocalCacheFallback(
