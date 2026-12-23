@@ -48,7 +48,7 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          set -ex
+          set -e
           export PATH="/root/.sdkman/candidates/gradle/current/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           RUN_NUM="${{ forgejo.run_number || github.run_number || '1' }}"
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
