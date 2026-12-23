@@ -78,6 +78,13 @@ class ShaarliRestApiV1(
         }
     }
 
+    private fun parseJsonTokenOrNull(trimmed: String): Any? {
+        if (trimmed.isEmpty()) return null
+        val firstChar = trimmed.first()
+        if (firstChar != '{' && firstChar != '[') return null
+        return runCatching { JSONTokener(trimmed).nextValue() }.getOrNull()
+    }
+
     private fun requireConfig(): String {
         require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
         require(cleanSecret.isNotEmpty()) { "Clé secrète API manquante" }
@@ -355,8 +362,10 @@ class ShaarliRestApiV1(
         val err = postResult.exceptionOrNull() ?: return postResult
         val (statusCode, errorBody) = extractHttpErrorCodeAndBody(err)
         if (statusCode == 409) {
-            val existing = parseSingleLink(errorBody, fallback = link.copy(tags = cleanTags))
-            if (existing.id > 0L) {
+            val existing = runCatching {
+                parseSingleLink(errorBody, fallback = link.copy(tags = cleanTags))
+            }.getOrNull()
+            if (existing != null && existing.id > 0L) {
                 val mergedTags = (existing.tags + cleanTags).distinct()
                 val mergedLink = link.copy(
                     id = existing.id,
@@ -368,10 +377,11 @@ class ShaarliRestApiV1(
                 ShaarliDiagLog.diag("CREATE_409_UPDATE existingId=${existing.id} tags=$mergedTags")
                 return updateLink(mergedLink)
             }
-            if (existing.url.isNotBlank()) {
+            if (existing != null && existing.url.isNotBlank()) {
                 ShaarliDiagLog.diag("CREATE_409_RETURN_EXISTING url=${existing.url}")
                 return Result.success(existing)
             }
+            ShaarliDiagLog.diag("CREATE_409_NON_JSON body=${ShaarliJwtGate.compactForLog(errorBody)}")
         }
 
         return postResult
@@ -517,7 +527,7 @@ class ShaarliRestApiV1(
         val trimmed = rawBody.trim()
         if (trimmed.isEmpty()) return ShaarliLinksPage(items = emptyList(), totalCount = 0)
 
-        return when (val token = JSONTokener(trimmed).nextValue()) {
+        return when (val token = parseJsonTokenOrNull(trimmed)) {
             is JSONArray -> {
                 val items = parseLinksArray(token)
                 ShaarliLinksPage(items = items, totalCount = null)
@@ -548,7 +558,7 @@ class ShaarliRestApiV1(
         if (trimmed.isEmpty()) {
             return fallback ?: EditableLink(id = fallbackId, url = "", title = "")
         }
-        return when (val token = JSONTokener(trimmed).nextValue()) {
+        return when (val token = parseJsonTokenOrNull(trimmed)) {
             is JSONObject -> {
                 val obj = token.optJSONObject("data") ?: token
                 parseLinkObject(obj, fallbackId = fallbackId, fallback = fallback)
@@ -634,7 +644,7 @@ class ShaarliRestApiV1(
         val trimmed = rawBody.trim()
         if (trimmed.isEmpty()) return emptyList()
 
-        return when (val token = JSONTokener(trimmed).nextValue()) {
+        return when (val token = parseJsonTokenOrNull(trimmed)) {
             is JSONArray -> parseTagsFromArray(token)
             is JSONObject -> {
                 val container = token.optJSONObject("data") ?: token
@@ -662,7 +672,7 @@ class ShaarliRestApiV1(
     private fun parseSingleTag(rawBody: String, fallbackName: String): ShaarliTagItem {
         val trimmed = rawBody.trim()
         if (trimmed.isEmpty()) return ShaarliTagItem(name = fallbackName)
-        return when (val token = JSONTokener(trimmed).nextValue()) {
+        return when (val token = parseJsonTokenOrNull(trimmed)) {
             is JSONObject -> {
                 val obj = token.optJSONObject("data") ?: token
                 val name = obj.optCleanString("name", fallbackName).removePrefix("#").ifBlank { fallbackName }
@@ -674,7 +684,8 @@ class ShaarliRestApiV1(
     }
 
     private fun parseInstanceInfo(rawBody: String): ShaarliInstanceInfo {
-        val root = JSONObject(rawBody)
+        val root = parseJsonTokenOrNull(rawBody.trim()) as? JSONObject
+            ?: error("Format JSON inattendu pour les informations d'instance")
         val dataObj = root.optJSONObject("data") ?: root
         val settingsObj = dataObj.optJSONObject("settings") ?: root.optJSONObject("settings")
 
@@ -760,7 +771,7 @@ class ShaarliRestApiV1(
         val trimmed = rawBody.trim()
         if (trimmed.isEmpty()) return emptyList()
 
-        return when (val token = JSONTokener(trimmed).nextValue()) {
+        return when (val token = parseJsonTokenOrNull(trimmed)) {
             is JSONArray -> parseActionsFromArray(token)
             is JSONObject -> {
                 val array = token.optJSONArray("data")
