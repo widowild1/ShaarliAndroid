@@ -1,34 +1,29 @@
 package com.straangli.shaarli
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Article
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 
 @Composable
 fun ShaarliOverflowMenu(
@@ -37,18 +32,19 @@ fun ShaarliOverflowMenu(
     onOpenAbout: () -> Unit,
     onOpenImportExport: () -> Unit,
     onOpenAiConfig: () -> Unit = {},
-    onSyncThumbnails: (() -> Unit)? = null,
+    onOpenDaily: () -> Unit = {},
+    onOpenTags: (() -> Unit)? = null,
+    onOpenSyncDialog: (() -> Unit)? = null,
+    onOpenDebug: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
-    var debugEnabled by remember { mutableStateOf(ShaarliDiagLog.enabled) }
 
     Box(modifier = modifier) {
         IconButton(onClick = { expanded = true }) {
             Icon(
                 imageVector = Icons.Filled.MoreVert,
-                contentDescription = "Plus d'options"
+                contentDescription = stringResource(R.string.links_overflow_cd)
             )
         }
 
@@ -56,24 +52,54 @@ fun ShaarliOverflowMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false }
         ) {
-            if (onSyncThumbnails != null) {
+            if (onOpenSyncDialog != null) {
                 DropdownMenuItem(
-                    text = { Text("Synchroniser les vignettes") },
+                    text = { Text(stringResource(R.string.menu_sync_options)) },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Filled.Image,
+                            imageVector = Icons.Filled.Sync,
                             contentDescription = null
                         )
                     },
                     onClick = {
                         expanded = false
-                        onSyncThumbnails()
+                        onOpenSyncDialog()
+                    }
+                )
+            }
+
+            if (onOpenTags != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.links_manage_tags_cd)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Label,
+                            contentDescription = null
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onOpenTags()
                     }
                 )
             }
 
             DropdownMenuItem(
-                text = { Text("Configuration") },
+                text = { Text(stringResource(R.string.menu_daily)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Article,
+                        contentDescription = null
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onOpenDaily()
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.links_menu_settings)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.Settings,
@@ -87,7 +113,7 @@ fun ShaarliOverflowMenu(
             )
 
             DropdownMenuItem(
-                text = { Text("Activité & instance") },
+                text = { Text(stringResource(R.string.menu_activity_instance)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.History,
@@ -101,7 +127,7 @@ fun ShaarliOverflowMenu(
             )
 
             DropdownMenuItem(
-                text = { Text("Export / Import") },
+                text = { Text(stringResource(R.string.links_menu_backup)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.SwapVert,
@@ -115,7 +141,7 @@ fun ShaarliOverflowMenu(
             )
 
             DropdownMenuItem(
-                text = { Text("Résumé IA (API)") },
+                text = { Text(stringResource(R.string.menu_ai_summary_api)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.AutoAwesome,
@@ -129,7 +155,7 @@ fun ShaarliOverflowMenu(
             )
 
             DropdownMenuItem(
-                text = { Text("À propos") },
+                text = { Text(stringResource(R.string.links_menu_about)) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.Info,
@@ -142,31 +168,21 @@ fun ShaarliOverflowMenu(
                 }
             )
 
-            HorizontalDivider()
-
-            DropdownMenuItem(
-                text = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Debug logs")
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Switch(
-                            checked = debugEnabled,
-                            onCheckedChange = null
+            if (onOpenDebug != null) {
+                DropdownMenuItem(
+                    text = { Text("Debug") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.BugReport,
+                            contentDescription = null
                         )
+                    },
+                    onClick = {
+                        expanded = false
+                        onOpenDebug()
                     }
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.BugReport,
-                        contentDescription = null
-                    )
-                },
-                onClick = {
-                    val nextValue = !debugEnabled
-                    debugEnabled = nextValue
-                    ShaarliDiagLog.setEnabled(context, nextValue)
-                }
-            )
+                )
+            }
         }
     }
 }

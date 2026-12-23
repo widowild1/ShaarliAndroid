@@ -6,6 +6,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import com.straangli.shaarli.ShaarliDiagLog
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,8 +19,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.util.UUID
 
 enum class PendingActionType {
     ADD,
@@ -62,6 +62,12 @@ class OfflineSyncManager(
     private val _pendingOperations = MutableStateFlow<List<PendingLinkOperation>>(emptyList())
     val pendingOperations: StateFlow<List<PendingLinkOperation>> = _pendingOperations.asStateFlow()
 
+    private val _pendingLinkIds = MutableStateFlow<Set<Int>>(emptySet())
+    val pendingLinkIds: StateFlow<Set<Int>> = _pendingLinkIds.asStateFlow()
+
+    private val _pendingLinkUrls = MutableStateFlow<Set<String>>(emptySet())
+    val pendingLinkUrls: StateFlow<Set<String>> = _pendingLinkUrls.asStateFlow()
+
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
@@ -77,6 +83,16 @@ class OfflineSyncManager(
         if (_isOnline.value) {
             scope.launch { flushQueueAndRefresh(refreshRemote = false) }
         }
+    }
+
+    private fun isUnauthorizedError(throwable: Throwable?): Boolean {
+        val message = throwable?.message.orEmpty()
+        return message.contains("401") || message.contains("Not authorized", ignoreCase = true)
+    }
+
+    private fun isNotFoundError(throwable: Throwable?): Boolean {
+        val message = throwable?.message.orEmpty()
+        return Regex("""\b404\b""").containsMatchIn(message)
     }
 
     fun checkCurrentConnectivity(): Boolean {
@@ -148,6 +164,15 @@ class OfflineSyncManager(
         networkCallback = null
     }
 
+    private fun refreshPendingIndices(queue: List<PendingLinkOperation>) {
+        _pendingLinkIds.value = queue.mapNotNull { op ->
+            op.link.id.takeIf { it != 0 }
+        }.toSet()
+        _pendingLinkUrls.value = queue.mapNotNull { op ->
+            op.link.url.trim().takeIf { it.isNotEmpty() }
+        }.toSet()
+    }
+
     private fun loadFromDisk() {
         val loadedLinks = if (linksCacheFile.exists()) {
             runCatching { parseLinksJson(linksCacheFile.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
@@ -161,6 +186,7 @@ class OfflineSyncManager(
         }
         _cachedLinks.value = loadedLinks
         _pendingOperations.value = loadedQueue
+        refreshPendingIndices(loadedQueue)
     }
 
     private fun saveLinksToDisk(links: List<ShaarliLink>) {
@@ -170,6 +196,7 @@ class OfflineSyncManager(
 
     private fun saveQueueToDisk(queue: List<PendingLinkOperation>) {
         _pendingOperations.value = queue
+        refreshPendingIndices(queue)
         runCatching { queueFile.writeText(serializeQueueJson(queue), Charsets.UTF_8) }
     }
 
@@ -195,11 +222,21 @@ class OfflineSyncManager(
                 val synced = remoteResult.getOrThrow()
                 stateMutex.withLock {
                     saveLinksToDisk(
-                        _cachedLinks.value.map { if (it.id == localLink.id) synced else it }
+                        _cachedLinks.value.map {
+                            if (it.id == localLink.id || (synced.url.isNotBlank() && it.url == synced.url)) {
+                                synced
+                            } else {
+                                it
+                            }
+                        }
                     )
                 }
                 ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${synced.id}")
                 return synced
+            }
+            val reason = remoteResult.exceptionOrNull()?.message.orEmpty().take(120)
+            if (isUnauthorizedError(remoteResult.exceptionOrNull())) {
+                ShaarliDiagLog.diag("OFFLINE_ADD_401_QUEUED tempId=${localLink.id} reason=$reason")
             }
         }
 
@@ -227,10 +264,14 @@ class OfflineSyncManager(
                 ShaarliDiagLog.diag("OFFLINE_EDIT_SYNCED id=${synced.id}")
                 return synced
             }
+            val reason = remoteResult.exceptionOrNull()?.message.orEmpty().take(120)
+            enqueueOperation(PendingActionType.EDIT, updated)
+            ShaarliDiagLog.diag("OFFLINE_EDIT_QUEUED id=${updated.id} reason=$reason")
+            return updated
         }
 
         enqueueOperation(PendingActionType.EDIT, updated)
-        ShaarliDiagLog.diag("OFFLINE_EDIT_QUEUED id=${updated.id}")
+        ShaarliDiagLog.diag("OFFLINE_EDIT_QUEUED id=${updated.id} reason=offline")
         return updated
     }
 
@@ -241,9 +282,12 @@ class OfflineSyncManager(
 
         if (checkCurrentConnectivity()) {
             val remoteResult = remoteDeleteLink(target)
-            if (remoteResult.isSuccess) {
+            if (remoteResult.isSuccess || isNotFoundError(remoteResult.exceptionOrNull())) {
                 ShaarliDiagLog.diag("OFFLINE_DEL_SYNCED id=${target.id}")
                 return
+            }
+            if (isUnauthorizedError(remoteResult.exceptionOrNull())) {
+                ShaarliDiagLog.diag("OFFLINE_DEL_401_QUEUED id=${target.id}")
             }
         }
 
@@ -253,12 +297,24 @@ class OfflineSyncManager(
 
     private suspend fun enqueueOperation(type: PendingActionType, link: ShaarliLink) {
         stateMutex.withLock {
+            val filteredQueue = when (type) {
+                PendingActionType.EDIT -> _pendingOperations.value.filterNot { existing ->
+                    existing.type == PendingActionType.EDIT &&
+                        ((existing.link.id != 0 && existing.link.id == link.id) ||
+                            (existing.link.url.isNotBlank() && existing.link.url == link.url))
+                }
+                PendingActionType.DELETE -> _pendingOperations.value.filterNot { existing ->
+                    (existing.link.id != 0 && existing.link.id == link.id) ||
+                        (existing.link.url.isNotBlank() && existing.link.url == link.url)
+                }
+                PendingActionType.ADD -> _pendingOperations.value
+            }
             val op = PendingLinkOperation(
                 opId = UUID.randomUUID().toString(),
                 type = type,
                 link = link
             )
-            saveQueueToDisk(_pendingOperations.value + op)
+            saveQueueToDisk(filteredQueue + op)
         }
     }
 
@@ -276,15 +332,77 @@ class OfflineSyncManager(
             try {
                 val remaining = mutableListOf<PendingLinkOperation>()
                 val currentOps = _pendingOperations.value
+                var encountered401 = false
 
                 for (op in currentOps) {
-                    val ok = when (op.type) {
-                        PendingActionType.ADD -> remoteAddLink(op.link).isSuccess
-                        PendingActionType.EDIT -> remoteEditLink(op.link).isSuccess
-                        PendingActionType.DELETE -> remoteDeleteLink(op.link).isSuccess
-                    }
-                    if (!ok) {
+                    if (encountered401) {
                         remaining += op
+                        continue
+                    }
+
+                    when (op.type) {
+                        PendingActionType.ADD -> {
+                            val res = remoteAddLink(op.link)
+                            if (res.isSuccess) {
+                                val synced = res.getOrThrow()
+                                stateMutex.withLock {
+                                    saveLinksToDisk(
+                                        _cachedLinks.value.map {
+                                            if (it.id == op.link.id || (op.link.url.isNotBlank() && it.url == op.link.url)) {
+                                                synced
+                                            } else {
+                                                it
+                                            }
+                                        }
+                                    )
+                                }
+                                ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${synced.id}")
+                            } else {
+                                if (isUnauthorizedError(res.exceptionOrNull())) {
+                                    encountered401 = true
+                                    ShaarliDiagLog.diag("OFFLINE_FLUSH_401_DEFER op=${op.opId}")
+                                }
+                                remaining += op
+                            }
+                        }
+                        PendingActionType.EDIT -> {
+                            val res = remoteEditLink(op.link)
+                            if (res.isSuccess) {
+                                val synced = res.getOrThrow()
+                                stateMutex.withLock {
+                                    saveLinksToDisk(
+                                        _cachedLinks.value.map {
+                                            if (it.id == op.link.id || (synced.url.isNotBlank() && it.url == synced.url)) {
+                                                synced
+                                            } else {
+                                                it
+                                            }
+                                        }
+                                    )
+                                }
+                                ShaarliDiagLog.diag("OFFLINE_EDIT_SYNCED id=${synced.id}")
+                            } else if (isNotFoundError(res.exceptionOrNull())) {
+                                ShaarliDiagLog.diag("OFFLINE_EDIT_404_DROPPED id=${op.link.id}")
+                            } else {
+                                if (isUnauthorizedError(res.exceptionOrNull())) {
+                                    encountered401 = true
+                                    ShaarliDiagLog.diag("OFFLINE_FLUSH_401_DEFER op=${op.opId}")
+                                }
+                                remaining += op
+                            }
+                        }
+                        PendingActionType.DELETE -> {
+                            val res = remoteDeleteLink(op.link)
+                            if (res.isSuccess || isNotFoundError(res.exceptionOrNull())) {
+                                ShaarliDiagLog.diag("OFFLINE_DEL_SYNCED id=${op.link.id}")
+                            } else {
+                                if (isUnauthorizedError(res.exceptionOrNull())) {
+                                    encountered401 = true
+                                    ShaarliDiagLog.diag("OFFLINE_FLUSH_401_DEFER op=${op.opId}")
+                                }
+                                remaining += op
+                            }
+                        }
                     }
                 }
 
@@ -292,15 +410,24 @@ class OfflineSyncManager(
                     saveQueueToDisk(remaining)
                 }
 
-                if (refreshRemote && remaining.isEmpty()) {
+                if (refreshRemote && remaining.isEmpty() && !encountered401) {
                     val fetched = remoteFetchAllLinks()
                     if (fetched.isSuccess) {
                         val serverLinks = fetched.getOrThrow()
                         stateMutex.withLock {
-                            saveLinksToDisk(serverLinks)
+                            val currentLinks = _cachedLinks.value
+                            val mergedLinks = if (serverLinks.isEmpty() && currentLinks.isNotEmpty()) {
+                                currentLinks
+                            } else {
+                                val merged = (serverLinks + currentLinks.filterNot { existing ->
+                                    serverLinks.any { it.id == existing.id }
+                                }).distinctBy { it.id }
+                                if (currentLinks.size > merged.size) currentLinks else merged
+                            }
+                            saveLinksToDisk(mergedLinks)
+                            ShaarliDiagLog.diag("OFFLINE_REFRESH_OK count=${mergedLinks.size}")
+                            return@withLock Result.success(mergedLinks)
                         }
-                        ShaarliDiagLog.diag("OFFLINE_REFRESH_OK count=${serverLinks.size}")
-                        return@withLock Result.success(serverLinks)
                     }
                 }
 
@@ -319,6 +446,8 @@ class OfflineSyncManager(
         put("tags", JSONArray(link.tags))
         put("private", link.isPrivate)
         put("created", link.created)
+        put("updated", link.updated)
+        put("shorturl", link.shorturl)
     }
 
     private fun jsonToLink(obj: JSONObject): ShaarliLink {
@@ -341,7 +470,9 @@ class OfflineSyncManager(
             } else {
                 obj.optBoolean("isPrivate", false)
             },
-            created = obj.optString("created", "")
+            created = obj.optString("created", ""),
+            updated = obj.optString("updated", ""),
+            shorturl = obj.optString("shorturl", "").trim()
         )
     }
 
