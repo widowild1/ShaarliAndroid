@@ -1884,7 +1884,24 @@ fun ShaarliApp(
                             synced = syncedDomain
                         )
                         offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
-                        triggerLinksLoad(pageOffset = offset, preferCacheFirst = true)
+                        // Ne pas recharger immédiatement la page : une réponse GET encore
+                        // ancienne peut réintroduire la version d’avant l’édition.
+                        val refreshedCache = withContext(Dispatchers.Default) {
+                            val merged = mergeListsFast(
+                                offlineSyncManager.cachedLinks.value,
+                                allCachedLinksState
+                            )
+                            merged to buildIndexedLinks(merged)
+                        }
+                        mergedCachedSource = refreshedCache.first
+                        indexedCachedSource = refreshedCache.second
+                        applyLocalCacheFallback(
+                            query = searchQuery,
+                            visibility = selectedVisibility,
+                            tags = selectedTags,
+                            pageOffset = offset
+                        )
+                        isLoading = false
                         triggerTagsRefresh(delayMs = 1_200L)
                         snackbarHostState.showSnackbar(linkUpdatedOnlineMsg)
                     } else {
