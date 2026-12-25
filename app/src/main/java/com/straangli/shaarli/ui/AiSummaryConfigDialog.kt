@@ -1,32 +1,25 @@
 package com.straangli.shaarli.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,341 +34,475 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.R
+import com.straangli.shaarli.data.ConfigRepository
 import kotlinx.coroutines.launch
 
-private enum class AiProviderPreset(
+private data class AiProviderPreset(
+    val id: String,
     val label: String,
-    val endpointUrl: String,
-    val modelExample: String
-) {
-    MISTRAL(
-        label = "Mistral",
-        endpointUrl = "https://api.mistral.ai/v1/chat/completions",
-        modelExample = "mistral-large-latest"
-    ),
-    OPENAI(
+    val defaultEndpoint: String,
+    val defaultModel: String
+)
+
+private val AiProviderPresets = listOf(
+    AiProviderPreset(
+        id = "openai",
         label = "OpenAI",
-        endpointUrl = "https://api.openai.com/v1/chat/completions",
-        modelExample = "gpt-5.4"
+        defaultEndpoint = "https://api.openai.com/v1/chat/completions",
+        defaultModel = "gpt-4o-mini"
     ),
-    GEMINI(
+    AiProviderPreset(
+        id = "anthropic",
+        label = "Anthropic",
+        defaultEndpoint = "https://api.anthropic.com/v1/chat/completions",
+        defaultModel = "claude-sonnet-4-5"
+    ),
+    AiProviderPreset(
+        id = "gemini",
         label = "Gemini",
-        endpointUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        modelExample = "gemini-3.8-flash"
+        defaultEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        defaultModel = "gemini-3.5-flash-lite"
     ),
-    LOCAL_LLM(
-        label = "LLM local",
-        endpointUrl = "http://localhost:11434/v1/chat/completions",
-        modelExample = "qwen3"
+    AiProviderPreset(
+        id = "mistral",
+        label = "Mistral",
+        defaultEndpoint = "https://api.mistral.ai/v1/chat/completions",
+        defaultModel = "mistral-small-latest"
+    ),
+    AiProviderPreset(
+        id = "ollama",
+        label = "Ollama",
+        defaultEndpoint = "http://localhost:11434/v1/chat/completions",
+        defaultModel = "llama3.2"
+    ),
+    AiProviderPreset(
+        id = "llamacpp",
+        label = "llama.cpp",
+        defaultEndpoint = "http://localhost:8080/v1/chat/completions",
+        defaultModel = "local-model"
     )
+)
+
+private fun detectProviderLabel(endpoint: String, model: String): String {
+    val cleanEndpoint = endpoint.trim().lowercase()
+    val cleanModel = model.trim().lowercase()
+    return when {
+        cleanEndpoint.contains("openai.com") || cleanModel.startsWith("gpt-") || cleanModel.startsWith("o1") || cleanModel.startsWith("o3") -> "OpenAI"
+        cleanEndpoint.contains("anthropic.com") || cleanModel.startsWith("claude") -> "Anthropic"
+        cleanEndpoint.contains("generativelanguage.googleapis.com") || cleanModel.startsWith("gemini") -> "Gemini"
+        cleanEndpoint.contains("mistral.ai") || cleanModel.startsWith("mistral") -> "Mistral"
+        cleanEndpoint.contains("11434") || cleanEndpoint.contains("ollama") -> "Ollama"
+        cleanEndpoint.contains("8080") || cleanEndpoint.contains("llama") -> "llama.cpp"
+        else -> "Personnalisé"
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiSummaryConfigDialog(
     onDismiss: () -> Unit,
-    onSaved: () -> Unit = {}
+    onSaved: () -> Unit = {},
+    onImported: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val initialConfig = remember(context) { LinkAiSummarizer.loadConfig(context) }
+    val configRepository = remember(context) { ConfigRepository(context) }
+    val initial = remember(context) { LinkAiSummarizer.loadConfig(context) }
 
-    var endpointUrl by remember(initialConfig) { mutableStateOf(initialConfig.endpointUrl) }
-    var apiKey by remember(initialConfig) { mutableStateOf(initialConfig.apiKey) }
-    var model by remember(initialConfig) { mutableStateOf(initialConfig.model) }
-    var activePreset by remember(initialConfig) {
+    var e1Endpoint by remember(initial) { mutableStateOf(initial.primary.endpoint) }
+    var e1Model by remember(initial) { mutableStateOf(initial.primary.model) }
+    var e1Key by remember(initial) { mutableStateOf(initial.primary.apiKey) }
+    var e1Testing by remember { mutableStateOf(false) }
+    var e1TestResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    var e2Endpoint by remember(initial) { mutableStateOf(initial.secondary.endpoint) }
+    var e2Model by remember(initial) {
         mutableStateOf(
-            AiProviderPreset.entries.firstOrNull { preset ->
-                when (preset) {
-                    AiProviderPreset.MISTRAL -> initialConfig.endpointUrl.contains("mistral.ai", ignoreCase = true)
-                    AiProviderPreset.OPENAI -> initialConfig.endpointUrl.contains("openai.com", ignoreCase = true)
-                    AiProviderPreset.GEMINI -> initialConfig.endpointUrl.contains("googleapis.com", ignoreCase = true)
-                    AiProviderPreset.LOCAL_LLM -> initialConfig.endpointUrl.contains("localhost", ignoreCase = true) ||
-                        initialConfig.endpointUrl.contains("127.0.0.1", ignoreCase = true) ||
-                        initialConfig.endpointUrl.contains(":11434", ignoreCase = true)
-                }
-            }
+            initial.secondary.model.ifBlank { "gemini-3.5-flash-lite" }
         )
     }
-    var showApiKey by remember { mutableStateOf(false) }
+    var e2Key by remember(initial) { mutableStateOf(initial.secondary.apiKey) }
+    var e2Testing by remember { mutableStateOf(false) }
+    var e2TestResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-    var validationError by remember { mutableStateOf<String?>(null) }
-    var isTesting by remember { mutableStateOf(false) }
-    var testResultMessage by remember { mutableStateOf<String?>(null) }
-    var testErrorMessage by remember { mutableStateOf<String?>(null) }
+    var e3Endpoint by remember(initial) { mutableStateOf(initial.tertiary.endpoint) }
+    var e3Model by remember(initial) { mutableStateOf(initial.tertiary.model) }
+    var e3Key by remember(initial) { mutableStateOf(initial.tertiary.apiKey) }
+    var e3Testing by remember { mutableStateOf(false) }
+    var e3TestResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-    val modelPlaceholder = activePreset?.let { "Ex. : ${it.modelExample}" }
-        ?: "Ex. : mistral-large-latest / gpt-5.4 / gemini-3.8-flash / qwen3"
-
-    fun validateFields(): AiSummaryConfig? {
-        val cleanEndpoint = endpointUrl.trim()
-        val cleanModel = model.trim()
-        if (cleanEndpoint.isEmpty()) {
-            validationError = "L'URL de l'API IA est requise."
-            return null
+    fun launchEngineTest(
+        slotName: String,
+        endpoint: String,
+        model: String,
+        apiKey: String,
+        setTesting: (Boolean) -> Unit,
+        setResult: (Pair<Boolean, String>?) -> Unit
+    ) {
+        scope.launch {
+            setTesting(true)
+            setResult(null)
+            val candidate = AiEngineConfig(
+                name = slotName,
+                endpoint = endpoint.trim(),
+                model = model.trim(),
+                apiKey = apiKey.trim()
+            )
+            val outcome = LinkAiSummarizer.testEngine(candidate)
+            outcome.fold(
+                onSuccess = { info -> setResult(true to info) },
+                onFailure = { err -> setResult(false to (err.message ?: "Échec du test")) }
+            )
+            setTesting(false)
         }
-        if (cleanModel.isEmpty()) {
-            validationError = "Saisissez un nom de modèle (ex. : ${activePreset?.modelExample ?: "qwen3"})."
-            return null
-        }
-        validationError = null
-        return AiSummaryConfig(
-            endpointUrl = cleanEndpoint,
-            apiKey = apiKey.trim(),
-            model = cleanModel
-        )
     }
 
     AlertDialog(
-        onDismissRequest = { if (!isTesting) onDismiss() },
-        title = { Text("Configuration Résumé IA") },
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.ai_config_title)) },
         text = {
             Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    text = "Fournisseur ou LLM local (exemples de moteurs) :",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Ordre de bascule automatique : si le stock de tokens ou le quota d'un moteur est épuisé ou indisponible, l'application passe au moteur suivant.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    AiProviderPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = activePreset == preset,
-                            onClick = {
-                                activePreset = preset
-                                endpointUrl = preset.endpointUrl
-                                validationError = null
-                                testResultMessage = null
-                                testErrorMessage = null
-                            },
-                            label = { Text(preset.label) }
+                EngineEditorCard(
+                    title = "Moteur IA 1 (Principal)",
+                    endpoint = e1Endpoint,
+                    onEndpointChange = {
+                        e1Endpoint = it
+                        e1TestResult = null
+                    },
+                    model = e1Model,
+                    onModelChange = {
+                        e1Model = it
+                        e1TestResult = null
+                    },
+                    apiKey = e1Key,
+                    onApiKeyChange = {
+                        e1Key = it
+                        e1TestResult = null
+                    },
+                    isTesting = e1Testing,
+                    testResult = e1TestResult,
+                    showProviderMenu = true,
+                    onSelectProvider = { preset ->
+                        e1Endpoint = preset.defaultEndpoint
+                        e1Model = preset.defaultModel
+                        e1TestResult = null
+                    },
+                    onTestClick = {
+                        launchEngineTest(
+                            slotName = "Moteur 1",
+                            endpoint = e1Endpoint,
+                            model = e1Model,
+                            apiKey = e1Key,
+                            setTesting = { e1Testing = it },
+                            setResult = { e1TestResult = it }
                         )
                     }
-                }
-
-                activePreset?.let { preset ->
-                    Text(
-                        text = "Exemple de moteur (${preset.label}) : ${preset.modelExample}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                OutlinedTextField(
-                    value = endpointUrl,
-                    onValueChange = {
-                        endpointUrl = it
-                        validationError = null
-                        testResultMessage = null
-                        testErrorMessage = null
-                    },
-                    label = { Text("URL de l'API IA *") },
-                    placeholder = { Text(activePreset?.endpointUrl ?: "http://localhost:11434/v1/chat/completions") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = {
-                        apiKey = it
-                        testResultMessage = null
-                        testErrorMessage = null
+                EngineEditorCard(
+                    title = "Moteur IA 2 (Secours 1)",
+                    endpoint = e2Endpoint,
+                    onEndpointChange = {
+                        e2Endpoint = it
+                        e2TestResult = null
                     },
-                    label = { Text("Clé API (optionnelle pour LLM local)") },
-                    singleLine = true,
-                    visualTransformation = if (showApiKey) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
+                    model = e2Model,
+                    onModelChange = {
+                        e2Model = it
+                        e2TestResult = null
                     },
-                    trailingIcon = {
-                        IconButton(onClick = { showApiKey = !showApiKey }) {
-                            Icon(
-                                imageVector = if (showApiKey) {
-                                    Icons.Filled.VisibilityOff
-                                } else {
-                                    Icons.Filled.Visibility
-                                },
-                                contentDescription = if (showApiKey) {
-                                    "Masquer la clé API"
-                                } else {
-                                    "Afficher la clé API"
-                                }
-                            )
-                        }
+                    apiKey = e2Key,
+                    onApiKeyChange = {
+                        e2Key = it
+                        e2TestResult = null
                     },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = model,
-                    onValueChange = {
-                        model = it
-                        validationError = null
-                        testResultMessage = null
-                        testErrorMessage = null
+                    isTesting = e2Testing,
+                    testResult = e2TestResult,
+                    showProviderMenu = true,
+                    onSelectProvider = { preset ->
+                        e2Endpoint = preset.defaultEndpoint
+                        e2Model = preset.defaultModel
+                        e2TestResult = null
                     },
-                    label = { Text("Modèle *") },
-                    placeholder = { Text(modelPlaceholder) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedButton(
-                    enabled = !isTesting,
-                    onClick = {
-                        val draftConfig = validateFields() ?: return@OutlinedButton
-                        val previousConfig = LinkAiSummarizer.loadConfig(context)
-                        isTesting = true
-                        testResultMessage = null
-                        testErrorMessage = null
-
-                        scope.launch {
-                            LinkAiSummarizer.saveConfig(context, draftConfig)
-                            val result = LinkAiSummarizer.summarizeLink(
-                                context = context,
-                                url = "https://shaarli.readthedocs.io/",
-                                title = "Documentation Shaarli",
-                                description = "Marque-page et partage de liens auto-hébergé en PHP, sans base de données."
-                            )
-                            LinkAiSummarizer.saveConfig(context, previousConfig)
-
-                            result
-                                .onSuccess { summary ->
-                                    testResultMessage = summary
-                                }
-                                .onFailure { err ->
-                                    testErrorMessage = err.message ?: "Échec du test de connexion IA."
-                                }
-                            isTesting = false
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isTesting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp
+                    onTestClick = {
+                        launchEngineTest(
+                            slotName = "Moteur 2",
+                            endpoint = e2Endpoint,
+                            model = e2Model,
+                            apiKey = e2Key,
+                            setTesting = { e2Testing = it },
+                            setResult = { e2TestResult = it }
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Test en cours...")
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                    }
+                )
+
+                EngineEditorCard(
+                    title = "Moteur IA 3 (Secours 2)",
+                    endpoint = e3Endpoint,
+                    onEndpointChange = {
+                        e3Endpoint = it
+                        e3TestResult = null
+                    },
+                    model = e3Model,
+                    onModelChange = {
+                        e3Model = it
+                        e3TestResult = null
+                    },
+                    apiKey = e3Key,
+                    onApiKeyChange = {
+                        e3Key = it
+                        e3TestResult = null
+                    },
+                    isTesting = e3Testing,
+                    testResult = e3TestResult,
+                    showProviderMenu = false,
+                    onTestClick = {
+                        launchEngineTest(
+                            slotName = "Moteur 3",
+                            endpoint = e3Endpoint,
+                            model = e3Model,
+                            apiKey = e3Key,
+                            setTesting = { e3Testing = it },
+                            setResult = { e3TestResult = it }
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Tester la connexion IA")
                     }
-                }
+                )
 
-                if (!validationError.isNullOrBlank()) {
-                    Text(
-                        text = validationError.orEmpty(),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-
-                if (!testErrorMessage.isNullOrBlank()) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ErrorOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(18.dp)
+                AppSettingsBackupCard(
+                    currentBundleProvider = {
+                        val currentCfg = configRepository.loadConfig()
+                        AppSettingsBundle(
+                            instanceUrl = currentCfg.baseUrl,
+                            shaarliToken = currentCfg.apiSecret,
+                            aiEngine = e1Endpoint.trim(),
+                            aiVersion = e1Model.trim(),
+                            aiToken = e1Key.trim(),
+                            defaultPrivateLinks = currentCfg.defaultPrivateLinks,
+                            cacheAllMode = currentCfg.cacheAllMode,
+                            autoDateTagEnabled = currentCfg.autoDateTagEnabled,
+                            autoDateTagPattern = currentCfg.autoDateTagPattern,
+                            appLanguage = currentCfg.appLanguage
+                        )
+                    },
+                    onApplyImportedBundle = { imported ->
+                        val currentCfg = configRepository.loadConfig()
+                        configRepository.saveConfig(
+                            currentCfg.copy(
+                                baseUrl = imported.instanceUrl.ifBlank { currentCfg.baseUrl },
+                                apiSecret = imported.shaarliToken.ifBlank { currentCfg.apiSecret },
+                                defaultPrivateLinks = imported.defaultPrivateLinks,
+                                cacheAllMode = imported.cacheAllMode,
+                                autoDateTagEnabled = imported.autoDateTagEnabled,
+                                autoDateTagPattern = imported.autoDateTagPattern.ifBlank { currentCfg.autoDateTagPattern },
+                                appLanguage = imported.appLanguage.ifBlank { currentCfg.appLanguage }
                             )
-                            Text(
-                                text = testErrorMessage.orEmpty(),
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                        )
+                        if (imported.aiEngine.isNotBlank()) {
+                            e1Endpoint = imported.aiEngine
+                            e1TestResult = null
                         }
-                    }
-                }
-
-                testResultMessage?.let { responseText ->
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Test réussi",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            Text(
-                                text = responseText,
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                        if (imported.aiVersion.isNotBlank()) {
+                            e1Model = imported.aiVersion
+                            e1TestResult = null
                         }
+                        if (imported.aiToken.isNotBlank()) {
+                            e1Key = imported.aiToken
+                            e1TestResult = null
+                        }
+                        LinkAiSummarizer.saveConfig(
+                            context = context,
+                            state = AiSummaryConfigState(
+                                primary = AiEngineConfig("Moteur 1", e1Endpoint, e1Model, e1Key),
+                                secondary = AiEngineConfig("Moteur 2", e2Endpoint, e2Model, e2Key),
+                                tertiary = AiEngineConfig("Moteur 3", e3Endpoint, e3Model, e3Key)
+                            )
+                        )
+                        onImported()
                     }
-                }
+                )
             }
         },
         confirmButton = {
             Button(
-                enabled = !isTesting,
                 onClick = {
-                    val cleanConfig = validateFields() ?: return@Button
-                    LinkAiSummarizer.saveConfig(context, cleanConfig)
+                    LinkAiSummarizer.saveConfig(
+                        context = context,
+                        state = AiSummaryConfigState(
+                            primary = AiEngineConfig("Moteur 1", e1Endpoint, e1Model, e1Key),
+                            secondary = AiEngineConfig("Moteur 2", e2Endpoint, e2Model, e2Key),
+                            tertiary = AiEngineConfig("Moteur 3", e3Endpoint, e3Model, e3Key)
+                        )
+                    )
                     onSaved()
                     onDismiss()
                 }
             ) {
-                Text("Enregistrer")
+                Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
-            TextButton(
-                enabled = !isTesting,
-                onClick = onDismiss
-            ) {
-                Text("Annuler")
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
             }
         }
     )
+}
+
+@Composable
+private fun EngineEditorCard(
+    title: String,
+    endpoint: String,
+    onEndpointChange: (String) -> Unit,
+    model: String,
+    onModelChange: (String) -> Unit,
+    apiKey: String,
+    onApiKeyChange: (String) -> Unit,
+    isTesting: Boolean,
+    testResult: Pair<Boolean, String>?,
+    showProviderMenu: Boolean = false,
+    onSelectProvider: (AiProviderPreset) -> Unit = {},
+    onTestClick: () -> Unit
+) {
+    var providerMenuExpanded by remember { mutableStateOf(false) }
+    val activeProviderLabel = remember(endpoint, model) {
+        detectProviderLabel(endpoint, model)
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(10.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = onTestClick,
+                    enabled = !isTesting && endpoint.isNotBlank() && model.isNotBlank()
+                ) {
+                    if (isTesting) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Text("Tester")
+                    }
+                }
+            }
+
+            if (showProviderMenu) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { providerMenuExpanded = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Moteur : $activeProviderLabel",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = null
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = providerMenuExpanded,
+                        onDismissRequest = { providerMenuExpanded = false }
+                    ) {
+                        AiProviderPresets.forEach { preset ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = preset.label,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "${preset.defaultModel} • ${preset.defaultEndpoint}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    providerMenuExpanded = false
+                                    onSelectProvider(preset)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = endpoint,
+                onValueChange = onEndpointChange,
+                label = { Text(stringResource(R.string.ai_endpoint_label)) },
+                placeholder = { Text(stringResource(R.string.ai_endpoint_placeholder)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = model,
+                onValueChange = onModelChange,
+                label = { Text(stringResource(R.string.ai_model_label)) },
+                placeholder = { Text(stringResource(R.string.ai_model_placeholder)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = onApiKeyChange,
+                label = { Text(stringResource(R.string.ai_api_key_label)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            testResult?.let { (ok, message) ->
+                Text(
+                    text = if (ok) "OK : $message" else "Erreur : $message",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
 }

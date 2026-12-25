@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.straangli.shaarli.data.NewShaarliLink
 import com.straangli.shaarli.data.ShaarliApiClient
 import com.straangli.shaarli.data.ShaarliConfig
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +25,18 @@ data class CreateLinkUiState(
 ) {
     val canSubmit: Boolean
         get() = !isSubmitting && (url.isNotBlank() || description.isNotBlank())
+}
+
+private fun formatAutoDateTag(pattern: String): String {
+    val cleanPattern = pattern.trim().removePrefix("#").ifEmpty { ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN }
+    val formatted = runCatching {
+        SimpleDateFormat(cleanPattern, Locale.US).format(Date()).trim().removePrefix("#")
+    }.getOrElse {
+        SimpleDateFormat(ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN, Locale.US).format(Date())
+    }
+    return formatted.ifEmpty {
+        SimpleDateFormat(ShaarliConfig.DEFAULT_AUTO_DATE_TAG_PATTERN, Locale.US).format(Date())
+    }
 }
 
 class CreateLinkViewModel(
@@ -64,9 +79,25 @@ class CreateLinkViewModel(
         }
 
         val parsedTags = current.tagsText
-            .split(',', ' ')
-            .map { it.trim() }
+            .split(',', ';', ' ')
+            .map { it.trim().removePrefix("#") }
             .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+
+        val finalTags = if (config.autoDateTagEnabled) {
+            val configuredTag = formatAutoDateTag(config.autoDateTagPattern)
+            val dateRegex = Regex("""^\d{8}$""")
+            val hasExistingDateTag = parsedTags.any { candidate ->
+                dateRegex.matches(candidate) || candidate.equals(configuredTag, ignoreCase = true)
+            }
+            if (!hasExistingDateTag) {
+                parsedTags + configuredTag
+            } else {
+                parsedTags
+            }
+        } else {
+            parsedTags
+        }
 
         viewModelScope.launch {
             _uiState.value = current.copy(isSubmitting = true, errorMessage = null)
@@ -74,7 +105,7 @@ class CreateLinkViewModel(
                 url = cleanUrl,
                 title = current.title.trim(),
                 description = cleanDescription,
-                tags = parsedTags,
+                tags = finalTags,
                 isPrivate = current.isPrivate
             )
 

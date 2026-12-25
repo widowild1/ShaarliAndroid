@@ -34,9 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.R
 import com.straangli.shaarli.ShaarliActionItem
 import com.straangli.shaarli.ShaarliRestApiV1
 import com.straangli.shaarli.data.ClientBookmarkCache
@@ -62,7 +64,10 @@ fun ActivityScreen(
     var actionsError by remember { mutableStateOf<String?>(null) }
     var loadJob by remember { mutableStateOf<Job?>(null) }
 
-    fun loadActivitySequentially() {
+    val infoLoadFailedMsg = stringResource(R.string.activity_error_load_info)
+    val actionsUnavailableMsg = stringResource(R.string.activity_error_actions_unavailable)
+
+    fun loadActivitySequentially(fetchAllHistory: Boolean = false) {
         loadJob?.cancel()
         loadJob = scope.launch {
             isLoading = true
@@ -84,7 +89,7 @@ fun ActivityScreen(
                     infoError = null
                 }
                 .onFailure { err ->
-                    val errMsg = err.message ?: "Impossible de charger les informations de l'instance"
+                    val errMsg = err.message ?: infoLoadFailedMsg
                     if (instanceInfo == null || errMsg.contains("401", ignoreCase = true)) {
                         infoError = errMsg
                     }
@@ -92,13 +97,13 @@ fun ActivityScreen(
 
             delay(600L)
 
-            api.fetchActions(offset = 0, limit = 30)
+            api.fetchActions(offset = 0, limit = 30, fetchAllLimit = fetchAllHistory)
                 .onSuccess { fetchedActions ->
                     actions = fetchedActions
                     actionsError = null
                 }
                 .onFailure { err ->
-                    val errMsg = err.message ?: "Journal d'actions indisponible"
+                    val errMsg = err.message ?: actionsUnavailableMsg
                     if (actions.isEmpty() || errMsg.contains("401", ignoreCase = true)) {
                         actionsError = errMsg
                     }
@@ -109,27 +114,34 @@ fun ActivityScreen(
     }
 
     LaunchedEffect(api) {
-        loadActivitySequentially()
+        loadActivitySequentially(fetchAllHistory = false)
     }
+
+    val defaultInstanceTitle = stringResource(R.string.activity_default_instance_title)
+    val unknownVersionLabel = stringResource(R.string.activity_version_unknown)
+    val defaultActionType = stringResource(R.string.activity_default_action_type)
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Activité & Instance", fontWeight = FontWeight.SemiBold) },
+                title = { Text(stringResource(R.string.activity_screen_title), fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Retour"
+                            contentDescription = stringResource(R.string.action_back)
                         )
                     }
                 },
                 actions = {
                     IconButton(
-                        onClick = { loadActivitySequentially() },
+                        onClick = { loadActivitySequentially(fetchAllHistory = false) },
                         enabled = !isLoading
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = stringResource(R.string.action_refresh)
+                        )
                     }
                 }
             )
@@ -146,31 +158,34 @@ fun ActivityScreen(
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(
-                        text = instanceInfo?.title?.ifBlank { "Instance Shaarli" } ?: "Instance Shaarli",
+                        text = instanceInfo?.title?.ifBlank { defaultInstanceTitle } ?: defaultInstanceTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     instanceInfo?.let { info ->
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Version : ${info.version.ifBlank { "inconnue" }}",
+                            text = context.getString(
+                                R.string.activity_version_label,
+                                info.version.ifBlank { unknownVersionLabel }
+                            ),
                             style = MaterialTheme.typography.bodyMedium
                         )
                         info.globalCounter?.let { pub ->
                             Text(
-                                text = "Liens publics : $pub",
+                                text = context.getString(R.string.activity_public_links_label, pub),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                         info.privateCounter?.let { priv ->
                             Text(
-                                text = "Liens privés : $priv",
+                                text = context.getString(R.string.activity_private_links_label, priv),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                         info.timezone?.let { tz ->
                             Text(
-                                text = "Fuseau horaire : $tz",
+                                text = context.getString(R.string.activity_timezone_label, tz),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -194,7 +209,7 @@ fun ActivityScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "Journal des actions",
+                    text = stringResource(R.string.activity_actions_journal_title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -221,7 +236,7 @@ fun ActivityScreen(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    Text("Aucune action récente.")
+                    Text(stringResource(R.string.activity_no_recent_actions))
                 }
             } else {
                 LazyColumn(
@@ -233,7 +248,7 @@ fun ActivityScreen(
                         Card(modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
-                                    text = item.type.ifBlank { "Action" },
+                                    text = item.type.ifBlank { defaultActionType },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Medium
                                 )

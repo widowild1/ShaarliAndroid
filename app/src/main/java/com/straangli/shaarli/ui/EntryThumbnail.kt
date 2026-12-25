@@ -2,14 +2,25 @@ package com.straangli.shaarli.ui
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ImageNotSupported
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,8 +33,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.straangli.shaarli.R
 import com.straangli.shaarli.ShaarliDiagLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -44,15 +58,37 @@ import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
 object EntryThumbnailResolver {
-    private const val DEFAULT_SHAARLI_BASE = "https://shaarli.mojo.ovh"
-    private const val PICTURE_WALL_URL = "$DEFAULT_SHAARLI_BASE/picture-wall"
-    private const val MAX_HTML_READ_CHARS = 80_000
-    private const val MAX_PICTURE_WALL_CHARS = 400_000
-    private const val PICTURE_WALL_CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val DEFAULT_SHAARLI_BASE = "https://shaarli.example.org"
+    private const val MAX_HTML_READ_CHARS = 64_000
+    private const val MAX_PICTURE_WALL_CHARS = 1_500_000
+    private const val PICTURE_WALL_CACHE_TTL_MS = 30 * 60 * 1000L
+    private const val PAGE_META_CACHE_TTL_MS = 60 * 60 * 1000L
+    private const val EMPTY_META_CACHE_TTL_MS = 15 * 60 * 1000L
+    private const val META_CONNECT_TIMEOUT_MS = 2_500
+    private const val HTML_READ_TIMEOUT_MS = 2_800
+    private const val PW_CONNECT_TIMEOUT_MS = 3_000
+    private const val PW_READ_TIMEOUT_MS = 4_500
+    private const val IMG_CONNECT_TIMEOUT_MS = 3_000
+    private const val IMG_READ_TIMEOUT_MS = 5_000
     private const val THUMB_DIR_NAME = "shaarli_thumbs"
+    private const val MAX_THUMB_CACHE_BYTES = 50L * 1024L * 1024L
+    private const val MAX_THUMB_AGE_MS = 30L * 24L * 60L * 60L * 1000L
+    private const val MAX_THUMB_DIMENSION_PX = 1600
 
-    private val bitmapCache = object : LruCache<String, ImageBitmap>(64) {}
-    private val resolvedPageMetaCache = object : LruCache<String, String>(128) {}
+    private data class PageMetaCacheEntry(
+        val imageUrl: String,
+        val cachedAtMs: Long
+    )
+
+    private data class HttpOrigin(
+        val scheme: String,
+        val host: String,
+        val port: Int
+    )
+
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(128) {}
+    private val resolvedPageMetaCache = object : LruCache<String, PageMetaCacheEntry>(256) {}
+    private val cacheLock = Any()
     private val pictureWallMutex = Mutex()
 
     @Volatile
@@ -60,6 +96,9 @@ object EntryThumbnailResolver {
 
     @Volatile
     private var thumbCacheDir: File? = null
+
+    @Volatile
+    private var instanceBaseUrl: String = DEFAULT_SHAARLI_BASE
 
     @Volatile
     private var bearerTokenProvider: (() -> String?)? = null
@@ -84,20 +123,147 @@ object EntryThumbnailResolver {
     private val propertyOrNameRegex = Regex("""\b(?:property|name)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val contentAttrRegex = Regex("""\bcontent\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
 
-    private val anchorBlockRegex = Regex(
-        """<a\b[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>""",
+    private val pictureFrameRegex = Regex(
+        """<div\b[^>]*class=["'][^"']*picwall-pictureframe[^"']*["'][^>]*>(.*?)(?=<div\b[^>]*class=["'][^"']*picwall-pictureframe[^"']*["']|</main>|</body>|$)""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
-    private val thumbSrcRegex = Regex(
-        """/cache/thumb/[A-Za-z0-9]+/[A-Za-z0-9._-]+""",
+    private val dataSrcThumbRegex = Regex(
+        """data-src=["']([^"']+)["']""",
         RegexOption.IGNORE_CASE
     )
+    private val frameHrefRegex = Regex(
+        """<a\b[^>]*href=["']([^"']+)["']""",
+        RegexOption.IGNORE_CASE
+    )
+    private val thumbSrcRegex = Regex(
+        """(?:/cache/thumb/[A-Za-z0-9]+/[A-Za-z0-9._-]+|https?://[^\s"'<>)]+/cache/thumb/[^\s"'<>)]+)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun parseHttpOrigin(rawUrl: String): HttpOrigin? {
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+        if (scheme !in setOf("http", "https") || host.isEmpty()) return null
+        val effectivePort = if (uri.port > 0) uri.port else if (scheme == "https") 443 else 80
+        return HttpOrigin(scheme = scheme, host = host, port = effectivePort)
+    }
+
+    private fun calculateSampleSize(width: Int, height: Int, maxDim: Int = MAX_THUMB_DIMENSION_PX): Int {
+        if (width <= 0 || height <= 0) return 1
+        var sampleSize = 1
+        while ((width / sampleSize) > maxDim || (height / sampleSize) > maxDim) {
+            sampleSize *= 2
+        }
+        return sampleSize.coerceAtLeast(1)
+    }
+
+    private fun decodeFileSampled(path: String): android.graphics.Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeFile(path, opts)
+    }
+
+    private fun decodeBytesSampled(bytes: ByteArray): android.graphics.Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
+    private fun isConnectedToWifi(): Boolean {
+        val ctx = appContext ?: return true
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val activeNetwork = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
+    private fun canUseNetworkForThumbnails(): Boolean {
+        val ctx = appContext ?: return true
+        if (!ThumbnailPrefs.isWifiOnly(ctx)) return true
+        return isConnectedToWifi()
+    }
+
+    private fun activeBaseUrl(): String =
+        instanceBaseUrl.trim().trimEnd('/').ifEmpty { DEFAULT_SHAARLI_BASE }
+
+    private fun activePictureWallUrl(): String = "${activeBaseUrl()}/picture-wall"
+
+    private fun isSvgImageUrl(url: String): Boolean {
+        val clean = url.trim().substringBefore('#').substringBefore('?')
+        return clean.endsWith(".svg", ignoreCase = true)
+    }
+
+    private fun putPageMetaCache(pageUrl: String, imageUrl: String) {
+        synchronized(cacheLock) {
+            resolvedPageMetaCache.put(
+                pageUrl,
+                PageMetaCacheEntry(
+                    imageUrl = imageUrl,
+                    cachedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    private fun getValidPageMetaEntry(pageUrl: String): PageMetaCacheEntry? {
+        synchronized(cacheLock) {
+            val entry = resolvedPageMetaCache.get(pageUrl) ?: return null
+            val ttl = if (entry.imageUrl.isBlank()) EMPTY_META_CACHE_TTL_MS else PAGE_META_CACHE_TTL_MS
+            if ((System.currentTimeMillis() - entry.cachedAtMs) > ttl) {
+                resolvedPageMetaCache.remove(pageUrl)
+                return null
+            }
+            return entry
+        }
+    }
+
+    private fun removePageMetaEntry(pageUrl: String) {
+        synchronized(cacheLock) {
+            resolvedPageMetaCache.remove(pageUrl)
+        }
+    }
+
+    private fun putBitmapCache(imageUrl: String, bitmap: ImageBitmap) {
+        synchronized(cacheLock) {
+            bitmapCache.put(imageUrl, bitmap)
+        }
+    }
+
+    private fun getBitmapFromMemory(imageUrl: String): ImageBitmap? {
+        synchronized(cacheLock) {
+            return bitmapCache.get(imageUrl)
+        }
+    }
+
+    private fun removeBitmapFromMemory(imageUrl: String) {
+        synchronized(cacheLock) {
+            bitmapCache.remove(imageUrl)
+        }
+    }
+
+    fun configureInstanceBaseUrl(baseUrl: String?) {
+        val cleaned = baseUrl?.trim()?.trimEnd('/').orEmpty()
+        val nextBase = cleaned.ifEmpty { DEFAULT_SHAARLI_BASE }
+        if (!nextBase.equals(instanceBaseUrl, ignoreCase = true)) {
+            instanceBaseUrl = nextBase
+            cachedPictureWallMap = null
+            pictureWallFetchedAtMs = 0L
+        }
+    }
 
     fun configureDiskCache(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
         val dir = File(ctx.cacheDir, THUMB_DIR_NAME).apply { mkdirs() }
         thumbCacheDir = dir
+        pruneDiskCacheIfNeeded(dir)
     }
 
     fun configureBearerTokenProvider(provider: (() -> String?)?) {
@@ -116,13 +282,49 @@ object EntryThumbnailResolver {
         return File(dir, "${sha256Hex(imageUrl)}.img")
     }
 
+    private fun pruneDiskCacheIfNeeded(dir: File) {
+        if (!dir.exists() || !dir.isDirectory) return
+        val files = dir.listFiles { f -> f.isFile }?.toMutableList() ?: return
+        val now = System.currentTimeMillis()
+        var removedCount = 0
+
+        val iterator = files.iterator()
+        while (iterator.hasNext()) {
+            val file = iterator.next()
+            if ((now - file.lastModified()) > MAX_THUMB_AGE_MS) {
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    removedCount += 1
+                    iterator.remove()
+                }
+            }
+        }
+
+        var totalBytes = files.sumOf { it.length() }
+        if (totalBytes > MAX_THUMB_CACHE_BYTES) {
+            files.sortBy { it.lastModified() }
+            for (file in files) {
+                if (totalBytes <= MAX_THUMB_CACHE_BYTES) break
+                val size = file.length()
+                if (runCatching { file.delete() }.getOrDefault(false)) {
+                    totalBytes -= size
+                    removedCount += 1
+                }
+            }
+        }
+
+        if (removedCount > 0) {
+            ShaarliDiagLog.diag("THUMB_CACHE_PRUNED removed=$removedCount remainingBytes=$totalBytes")
+        }
+    }
+
     private fun readDiskBitmap(imageUrl: String): ImageBitmap? {
         val file = diskFileForUrl(imageUrl) ?: return null
         if (!file.exists() || !file.isFile || file.length() == 0L) return null
         return try {
-            val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            runCatching { file.setLastModified(System.currentTimeMillis()) }
+            val bitmap = decodeFileSampled(file.absolutePath) ?: return null
             bitmap.asImageBitmap().also {
-                bitmapCache.put(imageUrl, it)
+                putBitmapCache(imageUrl, it)
                 ShaarliDiagLog.diag("THUMB_DISK_HIT url=$imageUrl")
             }
         } catch (_: Exception) {
@@ -138,6 +340,7 @@ object EntryThumbnailResolver {
                 out.write(bytes)
                 out.flush()
             }
+            file.parentFile?.let { pruneDiskCacheIfNeeded(it) }
         } catch (_: Exception) {
             // Ignore disk write failure
         }
@@ -153,8 +356,10 @@ object EntryThumbnailResolver {
 
     private fun applyShaarliAuthIfNeeded(connection: HttpURLConnection, targetUrl: String): String {
         val token = bearerTokenProvider?.invoke()?.trim().orEmpty()
-        val isShaarliHost = targetUrl.startsWith(DEFAULT_SHAARLI_BASE, ignoreCase = true)
-        return if (isShaarliHost && token.isNotEmpty()) {
+        val targetOrigin = parseHttpOrigin(targetUrl) ?: return "none"
+        val currentOrigin = parseHttpOrigin(activeBaseUrl())
+        val isExactConfiguredShaarliOrigin = currentOrigin != null && targetOrigin == currentOrigin
+        return if (isExactConfiguredShaarliOrigin && token.isNotEmpty()) {
             connection.setRequestProperty("Authorization", "Bearer $token")
             "bearer"
         } else {
@@ -198,14 +403,20 @@ object EntryThumbnailResolver {
     }
 
     fun getCached(url: String): ImageBitmap? {
-        bitmapCache.get(url)?.let { return it }
+        getBitmapFromMemory(url)?.let { return it }
         return readDiskBitmap(url)
     }
 
     fun getCachedMetaThumbnail(linkUrl: String): String? {
         val normalizedPage = normalizeHttpUrl(linkUrl) ?: return null
-        val cached = resolvedPageMetaCache.get(normalizedPage) ?: return null
-        return cached.ifBlank { null }
+        val cached = getValidPageMetaEntry(normalizedPage) ?: return null
+        return cached.imageUrl.ifBlank { null }
+    }
+
+    fun isKnownWithoutThumbnail(linkUrl: String): Boolean {
+        val normalizedPage = normalizeHttpUrl(linkUrl) ?: return false
+        val entry = getValidPageMetaEntry(normalizedPage) ?: return false
+        return entry.imageUrl.isBlank()
     }
 
     private fun canonicalLookupKeys(rawUrl: String): List<String> {
@@ -235,13 +446,21 @@ object EntryThumbnailResolver {
 
     private fun parsePictureWallThumbnails(rawHtml: String): Map<String, String> {
         val map = linkedMapOf<String, String>()
+        val base = activeBaseUrl()
 
-        anchorBlockRegex.findAll(rawHtml).forEach { match ->
-            val href = decodeEntities(match.groupValues.getOrNull(1).orEmpty().trim())
-            val innerHtml = match.groupValues.getOrNull(2).orEmpty()
-            val thumbPath = thumbSrcRegex.find(innerHtml)?.value ?: return@forEach
-            val fullThumbUrl = resolveAgainstBase(DEFAULT_SHAARLI_BASE, thumbPath) ?: return@forEach
-            val resolvedHref = resolveAgainstBase(DEFAULT_SHAARLI_BASE, href) ?: href
+        pictureFrameRegex.findAll(rawHtml).forEach { match ->
+            val blockHtml = match.groupValues.getOrNull(1).orEmpty()
+            val thumbPath = dataSrcThumbRegex.find(blockHtml)?.groupValues?.getOrNull(1)?.trim()
+                ?: thumbSrcRegex.find(blockHtml)?.value
+                ?: return@forEach
+            val hrefRaw = frameHrefRegex.find(blockHtml)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            if (hrefRaw.isEmpty()) return@forEach
+
+            val fullThumbUrl = resolveAgainstBase(base, decodeEntities(thumbPath)) ?: return@forEach
+            if (isSvgImageUrl(fullThumbUrl)) return@forEach
+
+            val href = decodeEntities(hrefRaw)
+            val resolvedHref = resolveAgainstBase(base, href) ?: href
 
             canonicalLookupKeys(resolvedHref).forEach { key ->
                 if (key !in map) {
@@ -259,6 +478,10 @@ object EntryThumbnailResolver {
         if (!forceRefresh && existing != null && (now - pictureWallFetchedAtMs) < PICTURE_WALL_CACHE_TTL_MS) {
             return existing
         }
+        if (!canUseNetworkForThumbnails()) {
+            ShaarliDiagLog.diag("THUMB_PW_SKIP_WIFI_ONLY")
+            return existing ?: emptyMap()
+        }
 
         return withContext(Dispatchers.IO) {
             pictureWallMutex.withLock {
@@ -268,24 +491,25 @@ object EntryThumbnailResolver {
                     return@withLock currentMap
                 }
 
+                val targetUrl = activePictureWallUrl()
                 val startMs = System.currentTimeMillis()
                 var connection: HttpURLConnection? = null
                 var authMode = "none"
                 try {
-                    connection = (URL(PICTURE_WALL_URL).openConnection() as HttpURLConnection).apply {
+                    connection = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
-                        connectTimeout = 4_000
-                        readTimeout = 7_000
+                        connectTimeout = PW_CONNECT_TIMEOUT_MS
+                        readTimeout = PW_READ_TIMEOUT_MS
                         instanceFollowRedirects = true
                         setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
                         setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.5")
                     }
-                    authMode = applyShaarliAuthIfNeeded(connection, PICTURE_WALL_URL)
+                    authMode = applyShaarliAuthIfNeeded(connection, targetUrl)
 
                     val code = connection.responseCode
                     val elapsedMs = System.currentTimeMillis() - startMs
                     if (code !in 200..299) {
-                        ShaarliDiagLog.diag("THUMB_PW_ERR status=$code auth=$authMode elapsedMs=${elapsedMs}ms url=$PICTURE_WALL_URL")
+                        ShaarliDiagLog.diag("THUMB_PW_ERR status=$code auth=$authMode elapsedMs=${elapsedMs}ms url=$targetUrl")
                         val fallback = currentMap ?: emptyMap()
                         cachedPictureWallMap = fallback
                         pictureWallFetchedAtMs = System.currentTimeMillis()
@@ -331,6 +555,7 @@ object EntryThumbnailResolver {
         val keys = canonicalLookupKeys(linkUrl)
         if (keys.isEmpty()) return null
         val wallMap = getPictureWallThumbnails(forceRefresh = forceRefresh)
+        if (wallMap.isEmpty()) return null
         val matched = keys.firstNotNullOfOrNull { key -> wallMap[key] }
         if (matched != null) {
             ShaarliDiagLog.diag("THUMB_PW_MATCH url=$linkUrl thumb=$matched")
@@ -347,15 +572,20 @@ object EntryThumbnailResolver {
 
         val normalizedPage = normalizeHttpUrl(linkUrl) ?: return null
         if (!forceRefreshPictureWall) {
-            resolvedPageMetaCache.get(normalizedPage)?.let { cached ->
-                ShaarliDiagLog.diag("THUMB_META_CACHE_HIT hasImg=${cached.isNotBlank()} url=$normalizedPage")
-                return cached.ifBlank { null }
+            getValidPageMetaEntry(normalizedPage)?.let { cached ->
+                ShaarliDiagLog.diag("THUMB_META_CACHE_HIT hasImg=${cached.imageUrl.isNotBlank()} url=$normalizedPage")
+                return cached.imageUrl.ifBlank { null }
             }
         }
 
         findPictureWallThumbnail(normalizedPage, forceRefresh = forceRefreshPictureWall)?.let { pwThumb ->
-            resolvedPageMetaCache.put(normalizedPage, pwThumb)
+            putPageMetaCache(normalizedPage, pwThumb)
             return pwThumb
+        }
+
+        if (!canUseNetworkForThumbnails()) {
+            ShaarliDiagLog.diag("THUMB_META_SKIP_WIFI_ONLY url=$normalizedPage")
+            return null
         }
 
         return withContext(Dispatchers.IO) {
@@ -364,8 +594,8 @@ object EntryThumbnailResolver {
             try {
                 connection = (URL(normalizedPage).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 4_000
-                    readTimeout = 6_000
+                    connectTimeout = META_CONNECT_TIMEOUT_MS
+                    readTimeout = HTML_READ_TIMEOUT_MS
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
                     setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.5")
@@ -374,7 +604,7 @@ object EntryThumbnailResolver {
                 val code = connection.responseCode
                 val elapsedMs = System.currentTimeMillis() - startMs
                 if (code !in 200..299) {
-                    resolvedPageMetaCache.put(normalizedPage, "")
+                    putPageMetaCache(normalizedPage, "")
                     ShaarliDiagLog.diag("THUMB_META_ERR status=$code elapsedMs=${elapsedMs}ms url=$normalizedPage")
                     return@withContext null
                 }
@@ -393,7 +623,7 @@ object EntryThumbnailResolver {
                 }
 
                 val extracted = extractSocialImageUrl(basePageUrl = normalizedPage, rawHtml = html).orEmpty()
-                resolvedPageMetaCache.put(normalizedPage, extracted)
+                putPageMetaCache(normalizedPage, extracted)
                 ShaarliDiagLog.diag(
                     "THUMB_META_OK status=$code elapsedMs=${elapsedMs}ms found=${extracted.isNotBlank()} url=$normalizedPage"
                 )
@@ -401,7 +631,7 @@ object EntryThumbnailResolver {
             } catch (e: Exception) {
                 val elapsedMs = System.currentTimeMillis() - startMs
                 val errType = e.javaClass.simpleName
-                resolvedPageMetaCache.put(normalizedPage, "")
+                putPageMetaCache(normalizedPage, "")
                 ShaarliDiagLog.diag("THUMB_META_EX elapsedMs=${elapsedMs}ms err=$errType url=$normalizedPage")
                 null
             } finally {
@@ -418,29 +648,47 @@ object EntryThumbnailResolver {
         val directUrl = resolveThumbnailUrl(linkUrl, description)
         val normalizedPage = normalizeHttpUrl(linkUrl)
         if (forceReload && normalizedPage != null) {
-            resolvedPageMetaCache.remove(normalizedPage)
+            removePageMetaEntry(normalizedPage)
             canonicalLookupKeys(linkUrl).forEach { key ->
-                resolvedPageMetaCache.remove(key)
+                removePageMetaEntry(key)
             }
         }
 
         val candidateUrl = directUrl ?: resolveOrFetchThumbnailUrl(
             linkUrl = linkUrl,
             description = description,
-            forceRefreshPictureWall = forceReload
+            forceRefreshPictureWall = false
         ) ?: return null
 
-        if (forceReload) {
-            bitmapCache.remove(candidateUrl)
+        if (isSvgImageUrl(candidateUrl)) {
+            if (normalizedPage != null) {
+                putPageMetaCache(normalizedPage, "")
+            }
+            ShaarliDiagLog.diag("THUMB_SKIP_SVG url=$candidateUrl")
+            return null
+        }
+
+        if (!forceReload) {
+            getCached(candidateUrl)?.let { return candidateUrl }
+        } else {
+            val existingCached = getCached(candidateUrl)
+            if (existingCached != null) {
+                return candidateUrl
+            }
+            removeBitmapFromMemory(candidateUrl)
             removeDiskFile(candidateUrl)
         }
         val loaded = loadBitmap(candidateUrl)
+        if (loaded == null && normalizedPage != null) {
+            putPageMetaCache(normalizedPage, "")
+        }
         return if (loaded != null) candidateUrl else null
     }
 
     suspend fun syncThumbnailsForLinks(
         items: List<Pair<String, String>>,
         concurrency: Int = 3,
+        forceReload: Boolean = false,
         onProgress: ((done: Int, total: Int) -> Unit)? = null
     ) {
         val total = items.size
@@ -455,7 +703,7 @@ object EntryThumbnailResolver {
         ShaarliDiagLog.diag("THUMB_SYNC_START total=$total concurrency=$concurrency")
 
         withContext(Dispatchers.IO) {
-            getPictureWallThumbnails(forceRefresh = true)
+            getPictureWallThumbnails(forceRefresh = false)
         }
 
         coroutineScope {
@@ -463,7 +711,7 @@ object EntryThumbnailResolver {
                 async(Dispatchers.IO) {
                     semaphore.acquire()
                     try {
-                        refreshThumbnailForLink(linkUrl = url, description = desc, forceReload = true)
+                        refreshThumbnailForLink(linkUrl = url, description = desc, forceReload = forceReload)
                     } finally {
                         semaphore.release()
                         val nowDone = completed.incrementAndGet()
@@ -473,6 +721,7 @@ object EntryThumbnailResolver {
             }.awaitAll()
         }
 
+        thumbCacheDir?.let { pruneDiskCacheIfNeeded(it) }
         val elapsedMs = System.currentTimeMillis() - startMs
         ShaarliDiagLog.diag("THUMB_SYNC_DONE total=$total elapsedMs=${elapsedMs}ms")
     }
@@ -487,7 +736,7 @@ object EntryThumbnailResolver {
             val rawContent = contentAttrRegex.find(tag)?.groupValues?.getOrNull(1)?.trim().orEmpty()
             if (rawContent.isNotEmpty()) {
                 val resolved = resolveAgainstBase(basePageUrl = basePageUrl, candidate = decodeEntities(rawContent))
-                if (resolved != null) {
+                if (resolved != null && !isSvgImageUrl(resolved)) {
                     when (key) {
                         "og:image", "og:image:url", "og:image:secure_url" -> {
                             if (ogImage == null) ogImage = resolved
@@ -553,7 +802,12 @@ object EntryThumbnailResolver {
     }
 
     suspend fun loadBitmap(imageUrl: String): ImageBitmap? {
-        bitmapCache.get(imageUrl)?.let { cached ->
+        if (isSvgImageUrl(imageUrl)) {
+            ShaarliDiagLog.diag("THUMB_SKIP_SVG url=$imageUrl")
+            return null
+        }
+
+        getBitmapFromMemory(imageUrl)?.let { cached ->
             ShaarliDiagLog.diag("THUMB_CACHE_HIT url=$imageUrl")
             return cached
         }
@@ -563,12 +817,17 @@ object EntryThumbnailResolver {
                 return@withContext diskBitmap
             }
 
+            if (!canUseNetworkForThumbnails()) {
+                ShaarliDiagLog.diag("THUMB_SKIP_WIFI_ONLY url=$imageUrl")
+                return@withContext null
+            }
+
             val startMs = System.currentTimeMillis()
             var connection: HttpURLConnection? = null
             try {
                 connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5_000
-                    readTimeout = 8_000
+                    connectTimeout = IMG_CONNECT_TIMEOUT_MS
+                    readTimeout = IMG_READ_TIMEOUT_MS
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Android) ShaarliAndroid/1.0")
                     setRequestProperty("Accept", "image/*,*/*;q=0.8")
@@ -583,14 +842,14 @@ object EntryThumbnailResolver {
                 }
 
                 val bytes = connection.inputStream.use { stream -> stream.readBytes() }
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val bitmap = decodeBytesSampled(bytes)
                 if (bitmap == null) {
                     ShaarliDiagLog.diag("THUMB_DECODE_FAIL status=$code elapsedMs=${elapsedMs}ms url=$imageUrl")
                     return@withContext null
                 }
                 writeDiskBytes(imageUrl, bytes)
                 val imageBitmap = bitmap.asImageBitmap()
-                bitmapCache.put(imageUrl, imageBitmap)
+                putBitmapCache(imageUrl, imageBitmap)
                 ShaarliDiagLog.diag(
                     "THUMB_OK status=$code elapsedMs=${elapsedMs}ms size=${bitmap.width}x${bitmap.height} url=$imageUrl"
                 )
@@ -634,7 +893,10 @@ fun EntryThumbnail(
         )
     }
     var isLoading by remember(linkUrl, description, refreshKey) {
-        mutableStateOf(refreshKey > 0 || (directOrKnownUrl == null && resolvedUrl == null))
+        mutableStateOf(
+            refreshKey > 0 ||
+                (directOrKnownUrl == null && resolvedUrl == null && !EntryThumbnailResolver.isKnownWithoutThumbnail(linkUrl))
+        )
     }
 
     LaunchedEffect(linkUrl, description, refreshKey) {
@@ -652,6 +914,10 @@ fun EntryThumbnail(
         }
 
         val candidateUrl = resolvedUrl ?: run {
+            if (EntryThumbnailResolver.isKnownWithoutThumbnail(linkUrl)) {
+                isLoading = false
+                return@LaunchedEffect
+            }
             isLoading = true
             EntryThumbnailResolver.resolveOrFetchThumbnailUrl(linkUrl, description)
         }
@@ -678,7 +944,7 @@ fun EntryThumbnail(
     if (loaded != null) {
         Image(
             bitmap = loaded,
-            contentDescription = "Aperçu de l'entrée",
+            contentDescription = stringResource(R.string.thumbnail_preview_cd),
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .fillMaxWidth()
@@ -693,6 +959,34 @@ fun EntryThumbnail(
                 .height(height)
         ) {
             CircularProgressIndicator(modifier = Modifier.size(24.dp))
+        }
+    } else {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            shape = RoundedCornerShape(8.dp),
+            modifier = modifier
+                .fillMaxWidth()
+                .height(64.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ImageNotSupported,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.thumbnail_unavailable),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

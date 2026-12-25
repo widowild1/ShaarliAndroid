@@ -2,6 +2,7 @@ package com.straangli.shaarli.data
 
 import android.content.Context
 import com.straangli.shaarli.ShaarliInstanceInfo
+import com.straangli.shaarli.ShaarliInstanceSettings
 import com.straangli.shaarli.ShaarliTagItem
 import java.io.File
 import org.json.JSONArray
@@ -10,9 +11,10 @@ import org.json.JSONObject
 class ClientBookmarkCache(context: Context) {
 
     companion object {
-        const val MAX_CACHE_BYTES: Long = 16L * 1024L * 1024L
+        const val MAX_CACHE_BYTES: Long = 128L * 1024L * 1024L
     }
 
+    private val lock = Any()
     private val cacheDir = File(context.cacheDir, "shaarli_client_cache").apply { mkdirs() }
     private val linksFile = File(cacheDir, "links_cache.json")
     private val tagsFile = File(cacheDir, "tags_cache.json")
@@ -27,7 +29,51 @@ class ClientBookmarkCache(context: Context) {
     @Volatile
     private var memoryInfo: ShaarliInstanceInfo? = null
 
-    fun loadLinks(): List<ShaarliLink> {
+    private fun normalizeTagName(raw: String): String =
+        raw.trim().removePrefix("#").trim()
+
+    private fun cleanDateString(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        return if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) "" else trimmed
+    }
+
+    private fun normalizeAndSortTags(items: List<ShaarliTagItem>): List<ShaarliTagItem> {
+        val merged = linkedMapOf<String, ShaarliTagItem>()
+        for (item in items) {
+            val cleanName = normalizeTagName(item.name)
+            if (cleanName.isEmpty()) continue
+            val key = cleanName.lowercase()
+            val existing = merged[key]
+            if (existing == null) {
+                merged[key] = ShaarliTagItem(
+                    name = cleanName,
+                    count = item.count.coerceAtLeast(0)
+                )
+            } else {
+                merged[key] = ShaarliTagItem(
+                    name = existing.name,
+                    count = maxOf(existing.count, item.count.coerceAtLeast(0))
+                )
+            }
+        }
+        return merged.values.sortedWith(
+            compareByDescending<ShaarliTagItem> { it.count }.thenBy { it.name.lowercase() }
+        )
+    }
+
+    private fun writeAtomicallyIfWithinLimit(targetFile: File, encoded: String) {
+        val bytes = encoded.toByteArray(Charsets.UTF_8)
+        if (bytes.size.toLong() > MAX_CACHE_BYTES) return
+        cacheDir.mkdirs()
+        val tempFile = File(cacheDir, "${targetFile.name}.tmp")
+        tempFile.writeText(encoded, Charsets.UTF_8)
+        if (!tempFile.renameTo(targetFile)) {
+            targetFile.writeText(encoded, Charsets.UTF_8)
+            tempFile.delete()
+        }
+    }
+
+    fun loadLinks(): List<ShaarliLink> = synchronized(lock) {
         memoryLinks?.let { return it }
         if (!linksFile.exists() || linksFile.length() > MAX_CACHE_BYTES) return emptyList()
         return runCatching {
@@ -38,9 +84,14 @@ class ClientBookmarkCache(context: Context) {
                     val tagsArray = obj.optJSONArray("tags") ?: JSONArray()
                     val parsedTags = buildList(tagsArray.length()) {
                         for (t in 0 until tagsArray.length()) {
-                            val tag = tagsArray.optString(t).trim()
+                            val tag = normalizeTagName(tagsArray.optString(t))
                             if (tag.isNotEmpty()) add(tag)
                         }
+                    }
+                    val privateFlag = if (obj.has("isPrivate")) {
+                        obj.optBoolean("isPrivate", false)
+                    } else {
+                        obj.optBoolean("private", false)
                     }
                     add(
                         ShaarliLink(
@@ -49,8 +100,10 @@ class ClientBookmarkCache(context: Context) {
                             title = obj.optString("title", ""),
                             description = obj.optString("description", ""),
                             tags = parsedTags,
-                            isPrivate = obj.optBoolean("isPrivate", false),
-                            created = obj.optString("created", "")
+                            isPrivate = privateFlag,
+                            created = cleanDateString(obj.optString("created", "")),
+                            updated = cleanDateString(obj.optString("updated", "")),
+                            shorturl = obj.optString("shorturl", "").trim()
                         )
                     )
                 }
@@ -58,11 +111,43 @@ class ClientBookmarkCache(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun saveLinks(items: List<ShaarliLink>) {
-        memoryLinks = items
+    fun saveLinks(items: List<ShaarliLink>) = synchronized(lock) {
+        val existingById = (memoryLinks ?: emptyList()).associateBy { it.id }
+        val deduped = linkedMapOf<String, ShaarliLink>()
+        for (link in items) {
+            val cleanUrl = link.url.trim()
+            val key = when {
+                link.id != 0 -> "id:${link.id}"
+                cleanUrl.isNotEmpty() -> "url:${cleanUrl.lowercase()}"
+                else -> "idx:${deduped.size}"
+            }
+            if (key !in deduped) {
+                val prev = if (link.id != 0) existingById[link.id] else null
+                val cleanCreated = cleanDateString(link.created)
+                val finalCreated = if (cleanCreated.isBlank() && prev != null) {
+                    cleanDateString(prev.created)
+                } else {
+                    cleanCreated
+                }
+                val cleanUpdated = cleanDateString(link.updated)
+                val finalUpdated = if (cleanUpdated.isBlank() && prev != null) {
+                    cleanDateString(prev.updated)
+                } else {
+                    cleanUpdated
+                }
+                val cleanShorturl = link.shorturl.trim().ifBlank { prev?.shorturl.orEmpty().trim() }
+                deduped[key] = link.copy(
+                    created = finalCreated,
+                    updated = finalUpdated,
+                    shorturl = cleanShorturl
+                )
+            }
+        }
+        val normalizedList = deduped.values.toList()
+        memoryLinks = normalizedList
         runCatching {
             val array = JSONArray()
-            items.forEach { link ->
+            normalizedList.forEach { link ->
                 array.put(
                     JSONObject()
                         .put("id", link.id)
@@ -71,40 +156,60 @@ class ClientBookmarkCache(context: Context) {
                         .put("description", link.description)
                         .put("tags", JSONArray(link.tags))
                         .put("isPrivate", link.isPrivate)
-                        .put("created", link.created)
+                        .put("created", cleanDateString(link.created))
+                        .put("updated", cleanDateString(link.updated))
+                        .put("shorturl", link.shorturl.trim())
                 )
             }
-            val encoded = array.toString()
-            if (encoded.toByteArray(Charsets.UTF_8).size <= MAX_CACHE_BYTES) {
-                linksFile.writeText(encoded, Charsets.UTF_8)
-            }
+            writeAtomicallyIfWithinLimit(linksFile, array.toString())
         }
     }
 
-    fun upsertLink(link: ShaarliLink) {
+    fun upsertLink(link: ShaarliLink) = synchronized(lock) {
         val current = loadLinks()
-        val updated = if (current.any { it.id == link.id && link.id != 0 }) {
-            current.map { if (it.id == link.id) link else it }
+        val existingMatch = current.firstOrNull {
+            (link.id != 0 && it.id == link.id) ||
+                (link.url.isNotBlank() && it.url.equals(link.url, ignoreCase = true))
+        }
+        val mergedLink = if (
+            cleanDateString(link.created).isBlank() &&
+            existingMatch != null &&
+            cleanDateString(existingMatch.created).isNotBlank()
+        ) {
+            link.copy(
+                created = cleanDateString(existingMatch.created),
+                updated = cleanDateString(link.updated).ifBlank { cleanDateString(existingMatch.updated) },
+                shorturl = link.shorturl.trim().ifBlank { existingMatch.shorturl.trim() }
+            )
         } else {
-            listOf(link) + current.filterNot { it.url == link.url && it.url.isNotBlank() }
+            link.copy(
+                created = cleanDateString(link.created),
+                updated = cleanDateString(link.updated).ifBlank { existingMatch?.let { cleanDateString(it.updated) }.orEmpty() },
+                shorturl = link.shorturl.trim().ifBlank { existingMatch?.shorturl.orEmpty().trim().orEmpty() }
+            )
+        }
+        val updated = if (current.any { it.id == mergedLink.id && mergedLink.id != 0 }) {
+            current.map { if (it.id == mergedLink.id) mergedLink else it }
+        } else {
+            listOf(mergedLink) + current.filterNot { it.url == mergedLink.url && it.url.isNotBlank() }
         }
         saveLinks(updated)
     }
 
-    fun removeLink(linkId: Int) {
+    fun removeLink(linkId: Int) = synchronized(lock) {
         val current = loadLinks()
         saveLinks(current.filterNot { it.id == linkId })
     }
 
-    fun loadTags(): List<ShaarliTagItem> {
+    fun loadTags(): List<ShaarliTagItem> = synchronized(lock) {
         memoryTags?.let { return it }
         if (!tagsFile.exists() || tagsFile.length() > MAX_CACHE_BYTES) return emptyList()
         return runCatching {
             val array = JSONArray(tagsFile.readText(Charsets.UTF_8))
-            buildList(array.length()) {
+            val parsed = buildList(array.length()) {
                 for (i in 0 until array.length()) {
                     val obj = array.optJSONObject(i) ?: continue
-                    val name = obj.optString("name", "").trim()
+                    val name = normalizeTagName(obj.optString("name", ""))
                     if (name.isNotEmpty()) {
                         add(
                             ShaarliTagItem(
@@ -114,35 +219,57 @@ class ClientBookmarkCache(context: Context) {
                         )
                     }
                 }
-            }.also { memoryTags = it }
+            }
+            normalizeAndSortTags(parsed).also { memoryTags = it }
         }.getOrDefault(emptyList())
     }
 
-    fun saveTags(items: List<ShaarliTagItem>) {
-        memoryTags = items
+    fun saveTags(items: List<ShaarliTagItem>) = synchronized(lock) {
+        val sortedTags = normalizeAndSortTags(items)
+        memoryTags = sortedTags
         runCatching {
             val array = JSONArray()
-            items.forEach { tag ->
+            sortedTags.forEach { tag ->
                 array.put(
                     JSONObject()
                         .put("name", tag.name)
                         .put("count", tag.count)
                 )
             }
-            val encoded = array.toString()
-            if (encoded.toByteArray(Charsets.UTF_8).size <= MAX_CACHE_BYTES) {
-                tagsFile.writeText(encoded, Charsets.UTF_8)
-            }
+            writeAtomicallyIfWithinLimit(tagsFile, array.toString())
         }
     }
 
-    fun loadInstanceInfo(): ShaarliInstanceInfo? {
+    fun loadInstanceInfo(): ShaarliInstanceInfo? = synchronized(lock) {
         memoryInfo?.let { return it }
         if (!infoFile.exists() || infoFile.length() > MAX_CACHE_BYTES) return null
         return runCatching {
             val obj = JSONObject(infoFile.readText(Charsets.UTF_8))
+            val titleVal = obj.optString("title", "")
+            val timezoneVal = obj.optString("timezone", "").ifBlank { null }
+            val settingsObj = obj.optJSONObject("settings")
+            val plugins = buildList {
+                val arr = settingsObj?.optJSONArray("enabledPlugins")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val p = arr.optString(i).trim()
+                        if (p.isNotEmpty()) add(p)
+                    }
+                }
+            }
+            val parsedSettings = if (settingsObj != null) {
+                ShaarliInstanceSettings(
+                    title = settingsObj.optString("title", titleVal),
+                    headerLink = settingsObj.optString("headerLink", ""),
+                    timezone = settingsObj.optString("timezone", "").ifBlank { timezoneVal },
+                    defaultPrivateLinks = settingsObj.optBoolean("defaultPrivateLinks", false),
+                    enabledPlugins = plugins
+                )
+            } else {
+                ShaarliInstanceSettings(title = titleVal, timezone = timezoneVal)
+            }
             ShaarliInstanceInfo(
-                title = obj.optString("title", ""),
+                title = titleVal,
                 version = obj.optString("version", ""),
                 globalCounter = if (obj.has("globalCounter") && !obj.isNull("globalCounter")) {
                     obj.optInt("globalCounter")
@@ -154,24 +281,38 @@ class ClientBookmarkCache(context: Context) {
                 } else {
                     null
                 },
-                timezone = obj.optString("timezone", "").ifBlank { null }
+                timezone = timezoneVal,
+                settings = parsedSettings
             ).also { memoryInfo = it }
         }.getOrNull()
     }
 
-    fun saveInstanceInfo(info: ShaarliInstanceInfo) {
+    fun saveInstanceInfo(info: ShaarliInstanceInfo) = synchronized(lock) {
         memoryInfo = info
         runCatching {
+            val settingsJson = JSONObject()
+                .put("title", info.settings.title)
+                .put("headerLink", info.settings.headerLink)
+                .put("timezone", info.settings.timezone ?: JSONObject.NULL)
+                .put("defaultPrivateLinks", info.settings.defaultPrivateLinks)
+                .put("enabledPlugins", JSONArray(info.settings.enabledPlugins))
             val obj = JSONObject()
                 .put("title", info.title)
                 .put("version", info.version)
                 .put("globalCounter", info.globalCounter ?: JSONObject.NULL)
                 .put("privateCounter", info.privateCounter ?: JSONObject.NULL)
                 .put("timezone", info.timezone ?: JSONObject.NULL)
-            val encoded = obj.toString()
-            if (encoded.toByteArray(Charsets.UTF_8).size <= MAX_CACHE_BYTES) {
-                infoFile.writeText(encoded, Charsets.UTF_8)
-            }
+                .put("settings", settingsJson)
+            writeAtomicallyIfWithinLimit(infoFile, obj.toString())
         }
+    }
+
+    fun clearAll() = synchronized(lock) {
+        memoryLinks = null
+        memoryTags = null
+        memoryInfo = null
+        runCatching { linksFile.delete() }
+        runCatching { tagsFile.delete() }
+        runCatching { infoFile.delete() }
     }
 }
