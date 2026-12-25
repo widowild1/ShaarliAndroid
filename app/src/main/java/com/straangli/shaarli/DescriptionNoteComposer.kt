@@ -92,7 +92,6 @@ fun DescriptionNoteComposer(
     defaultTargetPathOrId: String? = null,
     modifier: Modifier = Modifier
 ) {
-    var noteDraft by remember { mutableStateOf("") }
     var targetRef by remember(defaultTargetPathOrId) {
         mutableStateOf(defaultTargetPathOrId.orEmpty())
     }
@@ -133,16 +132,6 @@ fun DescriptionNoteComposer(
         Spacer(modifier = Modifier.height(4.dp))
 
         OutlinedTextField(
-            value = noteDraft,
-            onValueChange = { noteDraft = it },
-            label = { Text(stringResource(R.string.composer_note_text_label)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        OutlinedTextField(
             value = targetRef,
             onValueChange = { targetRef = it },
             label = { Text(stringResource(R.string.composer_target_ref_label)) },
@@ -152,24 +141,11 @@ fun DescriptionNoteComposer(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            OutlinedButton(
-                enabled = noteDraft.isNotBlank(),
-                onClick = {
-                    onDescriptionChange(
-                        InstanceNoteBuilder.appendNoteToDescription(description, noteDraft.trim())
-                    )
-                    noteDraft = ""
-                },
-                modifier = Modifier.weight(1f)
+        if (onUrlChange != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(stringResource(R.string.composer_insert_note))
-            }
-
-            if (onUrlChange != null) {
                 OutlinedButton(
                     enabled = resolvedTargetUrl.isNotBlank() && currentUrl.isBlank(),
                     onClick = {
