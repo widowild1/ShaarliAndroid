@@ -1,16 +1,13 @@
 package com.straangli.shaarli
 
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
+import com.straangli.shaarli.data.ShaarliHttpRequest
+import com.straangli.shaarli.data.ShaarliHttpTransport
+import com.straangli.shaarli.data.propagateCancellation
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -64,15 +61,10 @@ object ShaarliJwtSigner {
 }
 
 internal object ShaarliJwtGate {
-    private const val MAX_401_RETRIES = 3
-    private const val RETRY_401_DELAY_MS = 1_200L
-    private const val POST_REQUEST_SPACING_MS = 120L
-    private const val MAX_LOG_BODY_CHARS = 240
-    private val requestMutex = Mutex()
     private val jwtMutex = Mutex()
 
     internal fun compactForLog(body: String): String =
-        body.replace(Regex("""\s+"""), " ").trim().take(MAX_LOG_BODY_CHARS)
+        body.replace(Regex("""\s+"""), " ").trim().take(240)
 
     internal fun sanitizeRequestHeadersForLog(
         headers: Map<String, List<String>>
@@ -81,18 +73,6 @@ internal object ShaarliJwtGate {
             listOf("<redacted>")
         } else {
             values
-        }
-    }
-
-    private fun formatHttpError(code: Int, body: String): String {
-        val compactBody = compactForLog(body)
-        return when (code) {
-            HttpURLConnection.HTTP_UNAUTHORIZED ->
-                "Erreur HTTP 401 (Non autorisé) : vérifiez la clé secrète API ou l'en-tête Bearer. $compactBody".trim()
-            503 ->
-                "Erreur HTTP 503 (Service indisponible / surcharge temporaire). $compactBody".trim()
-            else ->
-                if (compactBody.isNotEmpty()) "Erreur HTTP $code : $compactBody" else "Erreur HTTP $code"
         }
     }
 
@@ -109,42 +89,26 @@ internal object ShaarliJwtGate {
         )
         token
     }
+}
 
-    internal suspend fun <T> runWithSingle401Retry(
-        apiSecret: String,
-        sendOnce: (token: String) -> Pair<Int, String>,
-        onSuccessBody: (body: String) -> T
-    ): T = requestMutex.withLock {
-        val cleanSecret = apiSecret.trim()
-
-        try {
-            var attempt = 0
-            var parsedValue: T? = null
-            var hasResult = false
-            while (!hasResult) {
-                val token = nextToken(cleanSecret)
-                val (code, body) = sendOnce(token)
-
-                if (code in 200..299) {
-                    parsedValue = onSuccessBody(body)
-                    hasResult = true
-                } else if (code == HttpURLConnection.HTTP_UNAUTHORIZED && attempt < MAX_401_RETRIES) {
-                    attempt++
-                    ShaarliDiagLog.diag("JWT_401_RETRY attempt=$attempt/$MAX_401_RETRIES delayMs=$RETRY_401_DELAY_MS")
-                    delay(RETRY_401_DELAY_MS)
-                } else {
-                    if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
-                        ShaarliDiagLog.diag("JWT_401_RETRY_FAILED")
-                    }
-                    error(formatHttpError(code, body))
-                }
-            }
-            @Suppress("UNCHECKED_CAST")
-            parsedValue as T
-        } finally {
-            delay(POST_REQUEST_SPACING_MS)
-        }
-    }
+private suspend fun <T> executeEditRequest(
+    apiSecret: String,
+    endpoint: String,
+    method: String,
+    jsonBody: String? = null,
+    parseBody: (String) -> T
+): T {
+    val transport = ShaarliHttpTransport(
+        tokenProvider = { ShaarliJwtGate.nextToken(apiSecret) }
+    )
+    val response = transport.execute(
+        ShaarliHttpRequest(
+            url = endpoint,
+            method = method,
+            body = jsonBody
+        )
+    )
+    return parseBody(response.body)
 }
 
 class ShaarliRestLinkUpdater(
@@ -159,7 +123,6 @@ class ShaarliRestLinkUpdater(
             require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
             require(cleanSecret.isNotEmpty()) { "Clé secrète API manquante" }
 
-            val endpoint = URL("$cleanBase/api/v1/links/${link.id}")
             val payload = JSONObject()
                 .put("url", link.url.trim())
                 .put("title", link.title.trim())
@@ -168,48 +131,15 @@ class ShaarliRestLinkUpdater(
                 .put("private", link.isPrivate)
                 .toString()
 
-            ShaarliJwtGate.runWithSingle401Retry(
+            executeEditRequest(
                 apiSecret = cleanSecret,
-                sendOnce = { jwt ->
-                    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "PUT"
-                        doOutput = true
-                        connectTimeout = 15_000
-                        readTimeout = 15_000
-                        setRequestProperty("Authorization", "Bearer $jwt")
-                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                        setRequestProperty("Accept", "application/json")
-                    }
-
-                    try {
-                        val reqProps = ShaarliJwtGate.sanitizeRequestHeadersForLog(connection.requestProperties)
-                        OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
-                            writer.write(payload)
-                            writer.flush()
-                        }
-
-                        val code = connection.responseCode
-                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                        val responseBody = stream?.let { input ->
-                            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-                        }.orEmpty()
-                        ShaarliDiagLog.http(
-                            "PUT ${connection.url} reqProps=$reqProps -> code=$code body=${ShaarliJwtGate.compactForLog(responseBody)}"
-                        )
-                        code to responseBody
-                    } finally {
-                        connection.disconnect()
-                    }
-                },
-                onSuccessBody = { responseBody ->
-                    if (responseBody.isBlank()) {
-                        link
-                    } else {
-                        parseUpdatedLink(responseBody, fallback = link)
-                    }
-                }
-            )
-        }
+                endpoint = "$cleanBase/api/v1/links/${link.id}",
+                method = "PUT",
+                jsonBody = payload
+            ) { responseBody ->
+                if (responseBody.isBlank()) link else parseUpdatedLink(responseBody, fallback = link)
+            }
+        }.propagateCancellation()
     }
 
     suspend fun deleteLink(linkId: Long): Result<Unit> = withContext(Dispatchers.IO) {
@@ -219,37 +149,12 @@ class ShaarliRestLinkUpdater(
             require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
             require(cleanSecret.isNotEmpty()) { "Clé secrète API manquante" }
 
-            val endpoint = URL("$cleanBase/api/v1/links/$linkId")
-
-            ShaarliJwtGate.runWithSingle401Retry(
+            executeEditRequest(
                 apiSecret = cleanSecret,
-                sendOnce = { jwt ->
-                    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "DELETE"
-                        connectTimeout = 15_000
-                        readTimeout = 15_000
-                        setRequestProperty("Authorization", "Bearer $jwt")
-                        setRequestProperty("Accept", "application/json")
-                    }
-
-                    try {
-                        val reqProps = ShaarliJwtGate.sanitizeRequestHeadersForLog(connection.requestProperties)
-                        val code = connection.responseCode
-                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                        val body = stream?.let { input ->
-                            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-                        }.orEmpty()
-                        ShaarliDiagLog.http(
-                            "DELETE ${connection.url} reqProps=$reqProps -> code=$code body=${ShaarliJwtGate.compactForLog(body)}"
-                        )
-                        code to body
-                    } finally {
-                        connection.disconnect()
-                    }
-                },
-                onSuccessBody = { Unit }
-            )
-        }
+                endpoint = "$cleanBase/api/v1/links/$linkId",
+                method = "DELETE"
+            ) { Unit }
+        }.propagateCancellation()
     }
 
     private fun parseUpdatedLink(responseBody: String, fallback: EditableLink): EditableLink {
@@ -262,9 +167,7 @@ class ShaarliRestLinkUpdater(
         if (tagsArray != null) {
             for (i in 0 until tagsArray.length()) {
                 val tag = tagsArray.optString(i).trim()
-                if (tag.isNotEmpty()) {
-                    parsedTags.add(tag)
-                }
+                if (tag.isNotEmpty()) parsedTags.add(tag)
             }
         } else {
             parsedTags.addAll(fallback.tags)
@@ -296,45 +199,19 @@ class ShaarliInfoApiClient(
             require(cleanBase.isNotEmpty()) { "URL Shaarli manquante" }
             require(cleanSecret.isNotEmpty()) { "Clé secrète API manquante" }
 
-            val endpoint = URL("$cleanBase/api/v1/info")
-
-            ShaarliJwtGate.runWithSingle401Retry(
+            executeEditRequest(
                 apiSecret = cleanSecret,
-                sendOnce = { jwt ->
-                    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 15_000
-                        readTimeout = 15_000
-                        setRequestProperty("Authorization", "Bearer $jwt")
-                        setRequestProperty("Accept", "application/json")
-                    }
-
-                    try {
-                        val reqProps = ShaarliJwtGate.sanitizeRequestHeadersForLog(connection.requestProperties)
-                        val code = connection.responseCode
-                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                        val body = stream?.let { input ->
-                            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-                        }.orEmpty()
-                        ShaarliDiagLog.http(
-                            "GET ${connection.url} reqProps=$reqProps -> code=$code body=${ShaarliJwtGate.compactForLog(body)}"
-                        )
-                        code to body
-                    } finally {
-                        connection.disconnect()
-                    }
-                },
-                onSuccessBody = { body ->
-                    val json = JSONObject(body)
-                    val infoObj = json.optJSONObject("data") ?: json
-                    val version = infoObj.optString("version")
-                        .ifBlank { infoObj.optString("shaarli_version") }
-                        .trim()
-
-                    require(version.isNotEmpty()) { "Version Shaarli absente de la réponse API" }
-                    version
-                }
-            )
-        }
+                endpoint = "$cleanBase/api/v1/info",
+                method = "GET"
+            ) { body ->
+                val json = JSONObject(body)
+                val infoObj = json.optJSONObject("data") ?: json
+                val version = infoObj.optString("version")
+                    .ifBlank { infoObj.optString("shaarli_version") }
+                    .trim()
+                require(version.isNotEmpty()) { "Version Shaarli absente de la réponse API" }
+                version
+            }
+        }.propagateCancellation()
     }
 }

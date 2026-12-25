@@ -1,14 +1,15 @@
 package com.straangli.shaarli
 
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
+import com.straangli.shaarli.data.ShaarliHttpException
+import com.straangli.shaarli.data.ShaarliHttpRequest
+import com.straangli.shaarli.data.ShaarliHttpTransport
+import com.straangli.shaarli.data.ShaarliPage
+import com.straangli.shaarli.data.ShaarliPaginated
+import com.straangli.shaarli.data.collectAllPages
+import com.straangli.shaarli.data.propagateCancellation
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -132,21 +133,32 @@ class ShaarliRestApiV1(
         return URLEncoder.encode(value, StandardCharsets.UTF_8.toString())
     }
 
-    private fun extractHttpErrorCodeAndBody(throwable: Throwable): Pair<Int?, String> {
-        val msg = throwable.message.orEmpty()
-        val prefixMatch = Regex("""Erreur HTTP\s+(4\d\d|5\d\d)\b""").find(msg)
-        val codeMatch = prefixMatch ?: Regex("""\b(4\d\d|5\d\d)\b""").find(msg)
-        val code = codeMatch?.groupValues?.lastOrNull()?.toIntOrNull()
-        val jsonStart = msg.indexOf('{')
-        val body = if (jsonStart >= 0) msg.substring(jsonStart) else msg
-        return code to body
-    }
-
     private fun extractIdFromLocationHeader(locationHeader: String?): Long? {
         if (locationHeader.isNullOrBlank()) return null
         val cleaned = locationHeader.trim().substringBefore('?').substringBefore('#').trimEnd('/')
         val segment = cleaned.substringAfterLast('/', "")
         return segment.toLongOrNull()?.takeIf { it > 0L }
+    }
+
+    private fun enrichBodyWithLocation(
+        body: String,
+        locationHeader: String?,
+        includeBlank: Boolean = false
+    ): String {
+        val locationId = extractIdFromLocationHeader(locationHeader) ?: return body
+        if (body.isBlank()) {
+            if (!includeBlank) return body
+            return JSONObject().put("id", locationId).toString()
+        }
+        if (!body.trim().startsWith("{")) return body
+        return runCatching {
+            val root = JSONObject(body.trim())
+            val target = root.optJSONObject("data") ?: root
+            if (!target.has("id") || target.isNull("id") || target.optLong("id", 0L) <= 0L) {
+                target.put("id", locationId)
+            }
+            root.toString()
+        }.getOrDefault(body)
     }
 
     private suspend fun <T> executeRequest(
@@ -158,61 +170,56 @@ class ShaarliRestApiV1(
         runCatching {
             val resolvedBase = requireConfig()
             val normalizedPath = if (pathAndQuery.startsWith("/")) pathAndQuery else "/$pathAndQuery"
-            val endpoint = URL("$resolvedBase$normalizedPath")
-
-            ShaarliJwtGate.runWithSingle401Retry(
-                apiSecret = cleanSecret,
-                sendOnce = { jwt ->
-                    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
-                        requestMethod = method
-                        connectTimeout = 15_000
-                        readTimeout = 15_000
-                        setRequestProperty("Authorization", "Bearer $jwt")
-                        setRequestProperty("Accept", "application/json")
-                        if (jsonBody != null) {
-                            doOutput = true
-                            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                        }
-                    }
-
-                    try {
-                        val reqProps = ShaarliJwtGate.sanitizeRequestHeadersForLog(connection.requestProperties)
-
-                        if (jsonBody != null) {
-                            OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
-                                writer.write(jsonBody)
-                                writer.flush()
-                            }
-                        }
-
-                        val code = connection.responseCode
-                        val locationId = extractIdFromLocationHeader(connection.getHeaderField("Location"))
-                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                        val body = stream?.let { input ->
-                            BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-                        }.orEmpty()
-                        val enrichedBody = if (locationId != null && body.trim().startsWith("{")) {
-                            runCatching {
-                                val obj = JSONObject(body.trim())
-                                if (!obj.has("id") || obj.isNull("id") || obj.optLong("id", 0L) <= 0L) {
-                                    obj.put("id", locationId)
-                                }
-                                obj.toString()
-                            }.getOrDefault(body)
-                        } else {
-                            body
-                        }
-                        ShaarliDiagLog.http(
-                            "$method ${connection.url} reqProps=$reqProps -> code=$code body=${ShaarliJwtGate.compactForLog(enrichedBody)}"
-                        )
-                        code to enrichedBody
-                    } finally {
-                        connection.disconnect()
-                    }
-                },
-                onSuccessBody = parseBody
+            val transport = ShaarliHttpTransport(
+                tokenProvider = { ShaarliJwtGate.nextToken(cleanSecret) }
             )
+            val response = transport.execute(
+                ShaarliHttpRequest(
+                    url = "$resolvedBase$normalizedPath",
+                    method = method,
+                    body = jsonBody
+                )
+            )
+            parseBody(
+                enrichBodyWithLocation(
+                    body = response.body,
+                    locationHeader = response.location,
+                    includeBlank = method.equals("POST", ignoreCase = true)
+                )
+            )
+        }.propagateCancellation()
+    }
+
+    private suspend fun fetchLinksPage(
+        offset: Int,
+        limit: Int,
+        searchTerm: String,
+        searchTags: List<String>,
+        untaggedOnly: Boolean,
+        visibility: LinkVisibility
+    ): Result<ShaarliLinksPage> {
+        val params = mutableListOf(
+            "offset=${offset.coerceAtLeast(0)}",
+            "limit=${limit.coerceAtLeast(1)}"
+        )
+        val cleanSearch = searchTerm.trim()
+        if (cleanSearch.isNotEmpty()) {
+            params.add("searchterm=${encodeQueryValue(cleanSearch)}")
         }
+        if (untaggedOnly) {
+            params.add("searchtags=false")
+        } else {
+            val cleanTags = searchTags.map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }
+            if (cleanTags.isNotEmpty()) {
+                params.add("searchtags=${encodeQueryValue(cleanTags.joinToString("+"))}")
+            }
+        }
+        visibility.apiValue?.let { vis -> params.add("visibility=${encodeQueryValue(vis)}") }
+
+        return executeRequest(
+            pathAndQuery = "/api/v1/links?${params.joinToString("&")}",
+            method = "GET"
+        ) { body -> parseLinksPage(body) }
     }
 
     suspend fun fetchLinks(
@@ -224,38 +231,64 @@ class ShaarliRestApiV1(
         visibility: LinkVisibility = LinkVisibility.ALL,
         fetchAllLimit: Boolean = false
     ): Result<ShaarliLinksPage> {
-        val params = mutableListOf<String>()
-        params.add("offset=${offset.coerceAtLeast(0)}")
-        val limitValue = if (fetchAllLimit) "all" else limit.coerceAtLeast(1).toString()
-        params.add("limit=$limitValue")
-
-        val cleanSearch = searchTerm.trim()
-        if (cleanSearch.isNotEmpty()) {
-            params.add("searchterm=${encodeQueryValue(cleanSearch)}")
-        }
-
-        if (untaggedOnly) {
-            params.add("searchtags=false")
-        } else {
-            val cleanTags = searchTags
-                .map { it.trim().removePrefix("#") }
-                .filter { it.isNotEmpty() }
-            if (cleanTags.isNotEmpty()) {
-                params.add("searchtags=${encodeQueryValue(cleanTags.joinToString("+"))}")
+        if (fetchAllLimit) {
+            return fetchAllLinksInternal(
+                pageSize = limit.coerceIn(1, 500),
+                initialOffset = offset.coerceAtLeast(0),
+                searchTerm = searchTerm,
+                searchTags = searchTags,
+                untaggedOnly = untaggedOnly,
+                visibility = visibility,
+                pageSpacingMs = 0L
+            ).map { paginated ->
+                ShaarliLinksPage(
+                    items = paginated.items,
+                    totalCount = paginated.totalCount ?: paginated.items.size
+                )
             }
         }
+        return fetchLinksPage(
+            offset = offset,
+            limit = limit,
+            searchTerm = searchTerm,
+            searchTags = searchTags,
+            untaggedOnly = untaggedOnly,
+            visibility = visibility
+        )
+    }
 
-        visibility.apiValue?.let { vis ->
-            params.add("visibility=${encodeQueryValue(vis)}")
-        }
-
-        val query = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
-        return executeRequest(
-            pathAndQuery = "/api/v1/links$query",
-            method = "GET"
-        ) { body ->
-            parseLinksPage(body)
-        }
+    private suspend fun fetchAllLinksInternal(
+        pageSize: Int,
+        initialOffset: Int = 0,
+        searchTerm: String = "",
+        searchTags: List<String> = emptyList(),
+        untaggedOnly: Boolean = false,
+        visibility: LinkVisibility = LinkVisibility.ALL,
+        pageSpacingMs: Long = 0L,
+        onPageLoaded: (fetchedCount: Int, pageNumber: Int, totalCount: Int?) -> Unit = { _, _, _ -> }
+    ): Result<ShaarliPaginated<EditableLink>> = withContext(Dispatchers.IO) {
+        runCatching {
+            collectAllPages(
+                pageSize = pageSize.coerceIn(1, 500),
+                initialOffset = initialOffset,
+                pageSpacingMs = pageSpacingMs.coerceAtLeast(0L),
+                keySelector = { item ->
+                    if (item.id > 0L) "id:${item.id}" else "url:${item.url}|title:${item.title}"
+                },
+                fetchPage = { pageOffset, pageLimit ->
+                    val page = fetchLinksPage(
+                        offset = pageOffset,
+                        limit = pageLimit,
+                        searchTerm = searchTerm,
+                        searchTags = searchTags,
+                        untaggedOnly = untaggedOnly,
+                        visibility = visibility
+                    ).getOrThrow()
+                    ShaarliPage(items = page.items, totalCount = page.totalCount)
+                },
+                onPageLoaded = onPageLoaded
+            )
+        }.propagateCancellation()
     }
 
     suspend fun fetchAllLinks(
@@ -264,96 +297,12 @@ class ShaarliRestApiV1(
         pageSpacingMs: Long = 800L,
         useFetchAllLimit: Boolean = false,
         onPageLoaded: (fetchedCount: Int, pageNumber: Int, totalCount: Int?) -> Unit = { _, _, _ -> }
-    ): Result<List<EditableLink>> {
-        if (useFetchAllLimit) {
-            val singleResult = fetchLinks(
-                offset = 0,
-                limit = 1,
-                visibility = visibility,
-                fetchAllLimit = true
-            )
-            return singleResult.map { page ->
-                onPageLoaded(page.items.size, 1, page.totalCount ?: page.items.size)
-                page.items
-            }
-        }
-
-        val safePageSize = pageSize.coerceIn(1, 500)
-        val safeSpacingMs = pageSpacingMs.coerceAtLeast(0L)
-        val all = mutableListOf<EditableLink>()
-        val seenIds = HashSet<Long>()
-        val seenFallbackKeys = HashSet<String>()
-        var currentOffset = 0
-        var pageNumber = 0
-        var emptyDuplicatePages = 0
-
-        while (pageNumber < 2_000) {
-            if (pageNumber > 0 && safeSpacingMs > 0L) {
-                delay(safeSpacingMs)
-            }
-
-            var pageResult = fetchLinks(
-                offset = currentOffset,
-                limit = safePageSize,
-                visibility = visibility
-            )
-
-            if (pageResult.isFailure) {
-                val firstErr = pageResult.exceptionOrNull()
-                val (code, _) = firstErr?.let(::extractHttpErrorCodeAndBody) ?: (null to "")
-                if (code == 429 || code == HttpURLConnection.HTTP_UNAVAILABLE) {
-                    ShaarliDiagLog.diag("PAGE_FETCH_RETRY offset=$currentOffset code=$code delayMs=1300")
-                    delay(1_300L)
-                    pageResult = fetchLinks(
-                        offset = currentOffset,
-                        limit = safePageSize,
-                        visibility = visibility
-                    )
-                }
-            }
-
-            if (pageResult.isFailure) {
-                if (all.isNotEmpty()) {
-                    ShaarliDiagLog.diag("PAGE_FETCH_PARTIAL offset=$currentOffset collected=${all.size}")
-                    return Result.success(all)
-                }
-                return Result.failure(pageResult.exceptionOrNull() ?: IllegalStateException("Erreur de pagination"))
-            }
-
-            val page = pageResult.getOrThrow()
-            if (page.items.isEmpty()) break
-
-            var newCount = 0
-            for (item in page.items) {
-                val isNew = if (item.id > 0L) {
-                    seenIds.add(item.id)
-                } else {
-                    seenFallbackKeys.add("${item.url}|${item.title}")
-                }
-                if (isNew) {
-                    all.add(item)
-                    newCount++
-                }
-            }
-
-            pageNumber++
-            onPageLoaded(all.size, pageNumber, page.totalCount)
-
-            val total = page.totalCount
-            currentOffset += page.items.size
-
-            if (page.items.size < safePageSize) break
-            if (total != null && total > 0 && currentOffset >= total) break
-            if (newCount == 0) {
-                emptyDuplicatePages++
-                if (emptyDuplicatePages >= 2 || (total != null && currentOffset >= total)) break
-            } else {
-                emptyDuplicatePages = 0
-            }
-        }
-
-        return Result.success(all)
-    }
+    ): Result<List<EditableLink>> = fetchAllLinksInternal(
+        pageSize = pageSize,
+        visibility = visibility,
+        pageSpacingMs = pageSpacingMs,
+        onPageLoaded = onPageLoaded
+    ).map { it.items }
 
     suspend fun fetchLinkById(linkId: Long): Result<EditableLink> {
         return executeRequest(
@@ -394,7 +343,11 @@ class ShaarliRestApiV1(
         }
 
         val err = postResult.exceptionOrNull() ?: return postResult
-        val (statusCode, errorBody) = extractHttpErrorCodeAndBody(err)
+        val httpError = err as? ShaarliHttpException
+        val statusCode = httpError?.statusCode
+        val errorBody = httpError?.let {
+            enrichBodyWithLocation(it.responseBody, it.location)
+        }.orEmpty()
         if (statusCode == 409) {
             if (isNote) {
                 ShaarliDiagLog.diag("CREATE_409_NOTE_SKIP_MERGE body=${ShaarliJwtGate.compactForLog(errorBody)}")
@@ -450,28 +403,41 @@ class ShaarliRestApiV1(
         ) { Unit }
     }
 
+    private suspend fun fetchTagsPage(
+        offset: Int?,
+        limit: Int?,
+        visibility: LinkVisibility
+    ): Result<List<ShaarliTagItem>> {
+        val params = mutableListOf<String>()
+        offset?.let { params.add("offset=${it.coerceAtLeast(0)}") }
+        limit?.let { params.add("limit=${it.coerceAtLeast(1)}") }
+        visibility.apiValue?.let { vis -> params.add("visibility=${encodeQueryValue(vis)}") }
+        val query = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
+        return executeRequest(
+            pathAndQuery = "/api/v1/tags$query",
+            method = "GET"
+        ) { body -> parseTagsList(body) }
+    }
+
     suspend fun fetchTags(
         offset: Int? = null,
         limit: Int? = null,
         visibility: LinkVisibility = LinkVisibility.ALL,
         fetchAllLimit: Boolean = false
     ): Result<List<ShaarliTagItem>> {
-        val params = mutableListOf<String>()
-        offset?.let { params.add("offset=${it.coerceAtLeast(0)}") }
-        if (fetchAllLimit) {
-            params.add("limit=all")
-        } else {
-            limit?.let { params.add("limit=${it.coerceAtLeast(1)}") }
-        }
-        visibility.apiValue?.let { vis ->
-            params.add("visibility=${encodeQueryValue(vis)}")
-        }
-        val query = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
-        return executeRequest(
-            pathAndQuery = "/api/v1/tags$query",
-            method = "GET"
-        ) { body ->
-            parseTagsList(body)
+        if (!fetchAllLimit) return fetchTagsPage(offset, limit, visibility)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                collectAllPages(
+                    pageSize = (limit ?: 100).coerceIn(1, 500),
+                    initialOffset = offset?.coerceAtLeast(0) ?: 0,
+                    keySelector = { it.name },
+                    fetchPage = { pageOffset, pageLimit ->
+                        val page = fetchTagsPage(pageOffset, pageLimit, visibility).getOrThrow()
+                        ShaarliPage(items = page)
+                    }
+                ).items
+            }.propagateCancellation()
         }
     }
 
@@ -528,42 +494,57 @@ class ShaarliRestApiV1(
         }
     }
 
+    private suspend fun fetchActionsPage(
+        offset: Int,
+        limit: Int,
+        since: String?
+    ): Result<List<ShaarliActionItem>> {
+        val params = mutableListOf(
+            "offset=${offset.coerceAtLeast(0)}",
+            "limit=${limit.coerceAtLeast(1)}"
+        )
+        if (!since.isNullOrBlank()) params.add("since=${encodeQueryValue(since.trim())}")
+        return executeRequest(
+            pathAndQuery = "/api/v1/history?${params.joinToString("&")}",
+            method = "GET"
+        ) { body -> parseActionsList(body) }
+    }
+
     suspend fun fetchActions(
         offset: Int = 0,
         limit: Int = 30,
         since: String? = null,
         fetchAllLimit: Boolean = false
     ): Result<List<ShaarliActionItem>> {
-        val params = mutableListOf<String>()
-        params.add("offset=${offset.coerceAtLeast(0)}")
-        val limitValue = if (fetchAllLimit) "all" else limit.coerceAtLeast(1).toString()
-        params.add("limit=$limitValue")
-        if (!since.isNullOrBlank()) {
-            params.add("since=${encodeQueryValue(since.trim())}")
-        }
-        val query = "?${params.joinToString("&")}"
-
-        return executeRequest(
-            pathAndQuery = "/api/v1/history$query",
-            method = "GET"
-        ) { body ->
-            parseActionsList(body)
+        if (!fetchAllLimit) return fetchActionsPage(offset, limit, since)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                collectAllPages(
+                    pageSize = limit.coerceIn(1, 500),
+                    initialOffset = offset.coerceAtLeast(0),
+                    keySelector = { "${it.type}|${it.target}|${it.datetime}" },
+                    deduplicate = false,
+                    fetchPage = { pageOffset, pageLimit ->
+                        val page = fetchActionsPage(pageOffset, pageLimit, since).getOrThrow()
+                        ShaarliPage(items = page)
+                    }
+                ).items
+            }.propagateCancellation()
         }
     }
 
-    private fun parseLinksArray(array: JSONArray?): List<EditableLink> {
-        if (array == null) return emptyList()
+    private fun parseLinksArray(array: JSONArray): List<EditableLink> {
         val items = mutableListOf<EditableLink>()
         for (i in 0 until array.length()) {
-            val obj = array.optJSONObject(i) ?: continue
-            items.add(parseLinkObject(obj))
+            // Une entrée invalide ne doit pas devenir silencieusement une page vide.
+            items.add(parseLinkObject(array.getJSONObject(i)))
         }
         return items
     }
 
     private fun parseLinksPage(rawBody: String): ShaarliLinksPage {
         val trimmed = rawBody.trim()
-        if (trimmed.isEmpty()) return ShaarliLinksPage(items = emptyList(), totalCount = 0)
+        if (trimmed.isEmpty()) error("Réponse vide pour la liste des liens")
 
         return when (val token = parseJsonTokenOrNull(trimmed)) {
             is JSONArray -> {
@@ -576,11 +557,9 @@ class ShaarliRestApiV1(
                     token.has("total_count") && !token.isNull("total_count") -> token.optInt("total_count")
                     else -> null
                 }
-                val array = when {
-                    token.optJSONArray("data") != null -> token.optJSONArray("data")
-                    token.optJSONArray("links") != null -> token.optJSONArray("links")
-                    else -> null
-                }
+                val array = token.optJSONArray("data")
+                    ?: token.optJSONArray("links")
+                    ?: error("Liste des liens absente de la réponse JSON")
                 ShaarliLinksPage(items = parseLinksArray(array), totalCount = total)
             }
             else -> error("Format JSON inattendu pour la liste des liens")
@@ -761,6 +740,7 @@ class ShaarliRestApiV1(
 
         val plugins = mutableListOf<String>()
         val pluginsArray = settingsObj?.optJSONArray("enabled_plugins")
+            ?: settingsObj?.optJSONArray("enabledPlugins")
         if (pluginsArray != null) {
             for (i in 0 until pluginsArray.length()) {
                 val p = pluginsArray.optString(i).trim()

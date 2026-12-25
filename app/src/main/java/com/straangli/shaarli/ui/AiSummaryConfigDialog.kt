@@ -297,6 +297,8 @@ fun AiSummaryConfigDialog(
                             cacheAllMode = currentCfg.cacheAllMode,
                             autoDateTagEnabled = currentCfg.autoDateTagEnabled,
                             autoDateTagPattern = currentCfg.autoDateTagPattern,
+                            hiddenTagEnabled = currentCfg.hiddenTagEnabled,
+                            hiddenTagName = currentCfg.hiddenTagName,
                             appLanguage = currentCfg.appLanguage
                         )
                     },
@@ -305,11 +307,17 @@ fun AiSummaryConfigDialog(
                         configRepository.saveConfig(
                             currentCfg.copy(
                                 baseUrl = imported.instanceUrl.ifBlank { currentCfg.baseUrl },
-                                apiSecret = imported.shaarliToken.ifBlank { currentCfg.apiSecret },
+                                apiSecret = if (imported.shaarliTokenPresent) {
+                                    imported.shaarliToken
+                                } else {
+                                    currentCfg.apiSecret
+                                },
                                 defaultPrivateLinks = imported.defaultPrivateLinks,
                                 cacheAllMode = imported.cacheAllMode,
                                 autoDateTagEnabled = imported.autoDateTagEnabled,
                                 autoDateTagPattern = imported.autoDateTagPattern.ifBlank { currentCfg.autoDateTagPattern },
+                                hiddenTagEnabled = imported.hiddenTagEnabled,
+                                hiddenTagName = imported.hiddenTagName,
                                 appLanguage = imported.appLanguage.ifBlank { currentCfg.appLanguage }
                             )
                         )
@@ -321,7 +329,7 @@ fun AiSummaryConfigDialog(
                             e1Model = imported.aiVersion
                             e1TestResult = null
                         }
-                        if (imported.aiToken.isNotBlank()) {
+                        if (imported.aiTokenPresent) {
                             e1Key = imported.aiToken
                             e1TestResult = null
                         }

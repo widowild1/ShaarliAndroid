@@ -46,6 +46,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.data.ShaarliConfig
+import com.straangli.shaarli.data.ShaarliHttpException
 import com.straangli.shaarli.ui.LinkAiSummarizer
 import java.io.BufferedReader
 import java.io.IOException
@@ -526,16 +527,38 @@ suspend fun fetchLinkPageMeta(rawUrl: String): Result<LinkPageMeta> = withContex
     }
 }
 
-private fun isOfflineOrAuth401Error(throwable: Throwable?): Boolean {
+private fun isAuth401Error(throwable: Throwable?): Boolean {
     var current: Throwable? = throwable
+    while (current != null) {
+        val msg = current.message.orEmpty().lowercase()
+        if (
+            "401" in msg ||
+            "not authorized" in msg ||
+            "non autorisé" in msg
+        ) {
+            return true
+        }
+        current = current.cause
+    }
+    return false
+}
+
+private fun isOfflineError(throwable: Throwable?): Boolean {
+    // Une réponse HTTP (notamment 401 ou 500) n'est pas une coupure réseau :
+    // ne pas la transformer en une seconde écriture en ligne via le repli.
+    if (isAuth401Error(throwable)) return false
+    var current: Throwable? = throwable
+    while (current != null) {
+        if (current is ShaarliHttpException) return false
+        current = current.cause
+    }
+
+    current = throwable
     while (current != null) {
         if (current is IOException) return true
         val name = current.javaClass.simpleName.lowercase()
         val msg = current.message.orEmpty().lowercase()
         if (
-            "401" in msg ||
-            "not authorized" in msg ||
-            "non autorisé" in msg ||
             "socket" in name ||
             "connect" in name ||
             "timeout" in name ||
@@ -989,7 +1012,8 @@ fun EditLinkDialog(
     availableTags: List<ShaarliTagItem> = emptyList(),
     pluginAlreadyHandlesDate: Boolean = false,
     onDismiss: () -> Unit,
-    onSaved: (EditableLink) -> Unit
+    onSaved: (EditableLink) -> Unit,
+    onOfflineSaved: (EditableLink) -> Unit = onSaved
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1328,11 +1352,11 @@ fun EditLinkDialog(
                                 onSaved(saved.copy(instanceUrl = effectiveInstanceUrl))
                             }
                             .onFailure { err ->
-                                if (isOfflineOrAuth401Error(err)) {
+                                if (isOfflineError(err)) {
                                     ShaarliDiagLog.diag(
                                         "EDIT_LINK_OFFLINE_FALLBACK id=${updated.id} reason=${err.message.orEmpty().take(80)}"
                                     )
-                                    onSaved(updated)
+                                    onOfflineSaved(updated)
                                 } else {
                                     saveError = err.message ?: "Échec de la mise à jour"
                                 }

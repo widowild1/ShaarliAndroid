@@ -42,8 +42,6 @@ import com.straangli.shaarli.data.OfflineSyncManager
 import com.straangli.shaarli.data.ShaarliApiClient
 import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.data.ShaarliLink
-import java.net.HttpURLConnection
-import java.net.URL
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +49,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 private const val FULL_SYNC_PREFS_NAME = "shaarli_full_sync_checkpoint"
 private const val KEY_RESUME_OFFSET = "resume_offset"
@@ -159,6 +156,52 @@ private fun normalizeComparableUrl(rawUrl: String): String =
         .trimEnd('/')
         .lowercase()
 
+internal data class FullSyncPageDecision(
+    val nextOffset: Int,
+    val completedAllPages: Boolean,
+    val shouldStop: Boolean
+)
+
+/**
+ * Décide si une page réussie permet de poursuivre ou de terminer la synchro.
+ * Un total connu prime sur la taille de page : une page courte ou vide avant
+ * ce total est une pagination partielle, pas une fin de synchronisation.
+ */
+internal fun fullSyncPageDecision(
+    currentOffset: Int,
+    pageSize: Int,
+    itemCount: Int?,
+    totalCount: Int?
+): FullSyncPageDecision {
+    val safeOffset = currentOffset.coerceAtLeast(0)
+    if (itemCount == null) {
+        // Aucun avancement n'est autorisé après un échec ou une réponse invalide.
+        return FullSyncPageDecision(
+            nextOffset = safeOffset,
+            completedAllPages = false,
+            shouldStop = true
+        )
+    }
+
+    val safePageSize = pageSize.coerceAtLeast(1)
+    val safeItemCount = itemCount.coerceAtLeast(0)
+    val nextOffset = (safeOffset.toLong() + safeItemCount)
+        .coerceAtMost(Int.MAX_VALUE.toLong())
+        .toInt()
+    val completedAllPages = when {
+        totalCount != null -> nextOffset >= totalCount
+        safeItemCount < safePageSize -> true
+        else -> false
+    }
+    val shouldStop = completedAllPages || safeItemCount == 0 ||
+        (totalCount != null && safeItemCount < safePageSize)
+    return FullSyncPageDecision(
+        nextOffset = nextOffset,
+        completedAllPages = completedAllPages,
+        shouldStop = shouldStop
+    )
+}
+
 private fun buildIndexedLinks(source: List<ShaarliLink>): List<IndexedLink> =
     source.map { item ->
         val searchable = buildString(item.title.length + item.url.length + item.description.length + 32) {
@@ -262,40 +305,16 @@ private fun filterCachedLinks(
 private suspend fun checkAutotagDatePluginEnabled(
     baseUrl: String,
     apiSecret: String
-): Boolean? = withContext(Dispatchers.IO) {
-    val cleanSecret = apiSecret.trim()
-    if (baseUrl.isBlank() || cleanSecret.isBlank()) return@withContext null
-    runCatching {
-        val normalizedBase = baseUrl.trim().trimEnd('/')
-        val jwt = ShaarliJwtSigner.createHs512Token(cleanSecret)
-        val conn = (URL("$normalizedBase/api/v1/info").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8_000
-            readTimeout = 8_000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Authorization", "Bearer $jwt")
-        }
-        val body = try {
-            val code = conn.responseCode
-            if (code !in 200..299) return@withContext null
-            conn.inputStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-        } finally {
-            conn.disconnect()
-        }
-        val root = JSONObject(body)
-        val settings = root.optJSONObject("settings")
-            ?: root.optJSONObject("data")?.optJSONObject("settings")
-            ?: return@withContext null
-        val plugins = settings.optJSONArray("enabled_plugins")
-            ?: settings.optJSONArray("enabledPlugins")
-            ?: return@withContext false
-        for (i in 0 until plugins.length()) {
-            if (plugins.optString(i).equals("autotag_date", ignoreCase = true)) {
-                return@withContext true
-            }
-        }
-        false
-    }.getOrNull()
+): Boolean? {
+    if (baseUrl.isBlank() || apiSecret.isBlank()) return null
+    return try {
+        val info = ShaarliRestApiV1(baseUrl, apiSecret).fetchInfo().getOrThrow()
+        info.settings.enabledPlugins.any { it.equals("autotag_date", ignoreCase = true) }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
 }
 
 @Composable
@@ -407,6 +426,7 @@ fun ShaarliApp(
     val offlineSyncManager = remember(context, cleanBaseUrl, cleanSecret) {
         OfflineSyncManager(
             context = context,
+            instanceUrl = cleanBaseUrl,
             remoteAddLink = { link ->
                 if (cleanBaseUrl.isBlank() || cleanSecret.isBlank()) {
                     Result.failure(IllegalStateException("Configuration Shaarli incomplète"))
@@ -737,7 +757,6 @@ fun ShaarliApp(
                 var currentOffset = resumeOffset
                 val collected = ArrayList<ShaarliLink>()
                 var expectedTotal: Int? = null
-                var consecutiveFailedPages = 0
                 var completedAllPages = false
                 val retryDelays = listOf(800L, 1_800L, 3_500L, 6_000L)
 
@@ -775,19 +794,32 @@ fun ShaarliApp(
                             pageHad401 = false
                             errorMessage = null
                             val pageData = res.getOrNull()
-                            if (pageData == null || pageData.items.isEmpty()) {
-                                if (currentOffset > 0 && collected.isEmpty()) {
-                                    clearResumeOffset(context)
-                                    currentOffset = 0
-                                    continue
-                                }
-                                reachedEnd = true
-                                completedAllPages = true
+                            if (pageData == null) {
+                                ShaarliDiagLog.diag(
+                                    "FULL_SYNC_PAGE_INVALID offset=$currentOffset collected=${collected.size}"
+                                )
                                 break
                             }
-                            consecutiveFailedPages = 0
-                            isInstanceViable = true
                             expectedTotal = pageData.totalCount
+                            val decision = fullSyncPageDecision(
+                                currentOffset = currentOffset,
+                                pageSize = safePageSize,
+                                itemCount = pageData.items.size,
+                                totalCount = pageData.totalCount
+                            )
+                            if (pageData.items.isEmpty()) {
+                                // Une page vide avant totalCount ne termine pas la synchro.
+                                reachedEnd = true
+                                completedAllPages = decision.completedAllPages
+                                pageLoaded = true
+                                if (!completedAllPages) {
+                                    ShaarliDiagLog.diag(
+                                        "FULL_SYNC_PAGE_EMPTY_BEFORE_TOTAL offset=$currentOffset total=$expectedTotal"
+                                    )
+                                }
+                                break
+                            }
+                            isInstanceViable = true
                             val mapped = pageData.items.mapIndexed { idx, editable ->
                                 editable.toDomainLink(
                                     originalId = editable.id.toInt().takeIf { it != 0 } ?: (currentOffset + idx + 1),
@@ -796,21 +828,15 @@ fun ShaarliApp(
                                 )
                             }
                             collected.addAll(mapped)
-                            currentOffset += pageData.items.size
+                            currentOffset = decision.nextOffset
                             fullSyncProgressText = formatFullSyncProgress(
                                 collectedCount = collected.size,
                                 currentOffset = currentOffset,
                                 expectedTotal = expectedTotal,
                                 retrying = false
                             )
-                            val total = expectedTotal
-                            if (
-                                (total != null && currentOffset >= total) ||
-                                pageData.items.size < safePageSize
-                            ) {
-                                reachedEnd = true
-                                completedAllPages = true
-                            }
+                            reachedEnd = decision.shouldStop
+                            completedAllPages = decision.completedAllPages
                             pageLoaded = true
                             break
                         }
@@ -826,15 +852,12 @@ fun ShaarliApp(
 
                     if (reachedEnd) break
                     if (!pageLoaded) {
-                        consecutiveFailedPages += 1
                         ShaarliDiagLog.diag(
-                            "FULL_SYNC_PAGE_SKIP offset=$currentOffset consecutiveFailed=$consecutiveFailedPages was401=$pageHad401 collected=${collected.size}"
+                            "FULL_SYNC_PAGE_FAILED offset=$currentOffset was401=$pageHad401 collected=${collected.size}"
                         )
-                        if (consecutiveFailedPages >= 5) break
-                        currentOffset += safePageSize
-                        if (expectedTotal != null && currentOffset >= expectedTotal) break
-                        if (currentOffset > 50_000) break
-                        continue
+                        // Ne jamais avancer l'offset après une page en échec : la reprise
+                        // doit repartir de la dernière page réellement persistée.
+                        break
                     }
 
                     val nextStepDelay = maxOf(safeSpacingMs, if (hadRetryOnPage) 600L else 250L)
@@ -843,13 +866,7 @@ fun ShaarliApp(
                     }
                 }
 
-                if (completedAllPages) {
-                    clearResumeOffset(context)
-                } else if (currentOffset > 0) {
-                    saveResumeOffset(context, cleanBaseUrl, currentOffset)
-                    ShaarliDiagLog.diag("FULL_SYNC_CHECKPOINT_SAVED resumeOffset=$currentOffset collected=${collected.size}")
-                }
-
+                var finalCount = existingBeforeSync.size
                 if (collected.isNotEmpty()) {
                     val merged = withContext(Dispatchers.Default) {
                         mergeListsFast(collected, existingBeforeSync)
@@ -859,6 +876,7 @@ fun ShaarliApp(
                     } else {
                         merged
                     }
+                    finalCount = finalList.size
                     allCachedLinksState = finalList
                     isInstanceViable = true
                     if (currentScreen == "links" && activeYouTubeTarget == null) {
@@ -869,11 +887,10 @@ fun ShaarliApp(
                             pageOffset = offset
                         )
                     }
-                    scope.launch(Dispatchers.IO) {
+                    withContext(Dispatchers.IO) {
                         cache.saveLinks(finalList)
                     }
 
-                    val finalCount = finalList.size
                     val cachedCandidates = withContext(Dispatchers.Default) {
                         finalList
                             .filter {
@@ -903,11 +920,22 @@ fun ShaarliApp(
                         }
                         globalThumbRefreshTick += 1
                     }
+                }
 
-                    if (notifyOnCompletion && (completedAllPages || finalCount >= existingBeforeSync.size)) {
+                if (completedAllPages) {
+                    clearResumeOffset(context)
+                } else {
+                    saveResumeOffset(context, cleanBaseUrl, currentOffset)
+                    ShaarliDiagLog.diag("FULL_SYNC_CHECKPOINT_SAVED resumeOffset=$currentOffset collected=${collected.size}")
+                }
+
+                if (notifyOnCompletion) {
+                    if (completedAllPages) {
                         snackbarHostState.showSnackbar(
                             context.getString(R.string.links_full_cache_synced, finalCount)
                         )
+                    } else {
+                        snackbarHostState.showSnackbar("Synchronisation partielle : reprise à l’offset $currentOffset")
                     }
                 }
             } finally {
@@ -1799,6 +1827,58 @@ fun ShaarliApp(
     }
 
     editingLink?.let { targetLink ->
+        val handleEditSaved: (EditableLink, Boolean) -> Unit = { savedLink, offlineFallback ->
+            val existingMatch = links.firstOrNull { it.id.toLong() == savedLink.id }
+            val updatedDomain = existingMatch?.let { savedLink.toShaarliLink(it) }
+                ?: savedLink.toDomainLink()
+            scope.launch {
+                try {
+                    val syncedDomain = if (offlineFallback) {
+                        if (offlineSyncManager.checkCurrentConnectivity()) {
+                            // L'erreur initiale peut être une réponse HTTP : ne jamais
+                            // rejouer une écriture en ligne depuis ce callback.
+                            snackbarHostState.showSnackbar("La mise à jour en ligne a échoué. Réessayez.")
+                            return@launch
+                        }
+                        offlineSyncManager.updateLinkOfflineFirst(updatedDomain)
+                    } else {
+                        // Le dialogue a déjà réussi la requête : ne pas la refaire.
+                        updatedDomain
+                    }
+                    val syncedIsNote = isNoteTitle(syncedDomain.title) ||
+                        isShaarliNoteUrl(syncedDomain.url, cleanBaseUrl)
+                    allCachedLinksState = listOf(syncedDomain) + allCachedLinksState.filterNot {
+                        it.id == syncedDomain.id ||
+                            (!syncedIsNote && syncedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(syncedDomain.url))
+                    }
+                    links = links.map { existing ->
+                        if (existing.id == syncedDomain.id || existing.id.toLong() == savedLink.id) {
+                            syncedDomain
+                        } else {
+                            existing
+                        }
+                    }
+                    withContext(Dispatchers.IO) {
+                        cache.upsertLink(syncedDomain)
+                    }
+                    errorMessage = null
+                    editingLink = null
+                    if (!offlineFallback) {
+                        isInstanceViable = true
+                        offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                        triggerLinksLoad(pageOffset = offset, preferCacheFirst = true)
+                        triggerTagsRefresh(delayMs = 1_200L)
+                        snackbarHostState.showSnackbar(linkUpdatedOnlineMsg)
+                    } else {
+                        isInstanceViable = false
+                        snackbarHostState.showSnackbar(linkUpdatedOfflineMsg)
+                    }
+                } catch (t: Throwable) {
+                    ShaarliDiagLog.diag("EDIT_LINK_ERR ${t.javaClass.simpleName}:${t.message.orEmpty().take(160)}")
+                    snackbarHostState.showSnackbar(t.message ?: "Erreur lors de la mise à jour")
+                }
+            }
+        }
         EditLinkDialog(
             link = targetLink,
             updater = linkUpdater,
@@ -1808,47 +1888,8 @@ fun ShaarliApp(
             availableTags = availableTags,
             pluginAlreadyHandlesDate = pluginAlreadyHandlesDate,
             onDismiss = { editingLink = null },
-            onSaved = { savedLink ->
-                val existingMatch = links.firstOrNull { it.id.toLong() == savedLink.id }
-                val updatedDomain = existingMatch?.let { savedLink.toShaarliLink(it) }
-                    ?: savedLink.toDomainLink()
-                scope.launch {
-                    try {
-                        val syncedDomain = offlineSyncManager.updateLinkOfflineFirst(updatedDomain)
-                        val syncedIsNote = isNoteTitle(syncedDomain.title) ||
-                            isShaarliNoteUrl(syncedDomain.url, cleanBaseUrl)
-                        allCachedLinksState = listOf(syncedDomain) + allCachedLinksState.filterNot {
-                            it.id == syncedDomain.id ||
-                                (!syncedIsNote && syncedDomain.url.isNotBlank() && normalizeComparableUrl(it.url) == normalizeComparableUrl(syncedDomain.url))
-                        }
-                        links = links.map { existing ->
-                            if (existing.id == syncedDomain.id || existing.id.toLong() == savedLink.id) {
-                                syncedDomain
-                            } else {
-                                existing
-                            }
-                        }
-                        withContext(Dispatchers.IO) {
-                            cache.upsertLink(syncedDomain)
-                        }
-                        errorMessage = null
-                        editingLink = null
-                        if (offlineSyncManager.checkCurrentConnectivity()) {
-                            isInstanceViable = true
-                            offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
-                            triggerLinksLoad(pageOffset = offset, preferCacheFirst = true)
-                            triggerTagsRefresh(delayMs = 1_200L)
-                            snackbarHostState.showSnackbar(linkUpdatedOnlineMsg)
-                        } else {
-                            isInstanceViable = false
-                            snackbarHostState.showSnackbar(linkUpdatedOfflineMsg)
-                        }
-                    } catch (t: Throwable) {
-                        ShaarliDiagLog.diag("EDIT_LINK_ERR ${t.javaClass.simpleName}:${t.message.orEmpty().take(160)}")
-                        snackbarHostState.showSnackbar(t.message ?: "Erreur lors de la mise à jour")
-                    }
-                }
-            }
+            onSaved = { savedLink -> handleEditSaved(savedLink, false) },
+            onOfflineSaved = { savedLink -> handleEditSaved(savedLink, true) }
         )
     }
 
