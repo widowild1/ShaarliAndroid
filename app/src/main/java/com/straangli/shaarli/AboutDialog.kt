@@ -1,6 +1,7 @@
 package com.straangli.shaarli
 
 import android.content.Intent
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -86,8 +87,11 @@ fun AboutDialog(
         val resolvedName = appVersionName.ifBlank { pkgInfo?.versionName.orEmpty() }
         val resolvedCode = if (appVersionCode != 0) {
             appVersionCode.toLong()
-        } else {
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             pkgInfo?.longVersionCode ?: 0L
+        } else {
+            @Suppress("DEPRECATION")
+            (pkgInfo?.versionCode ?: 0).toLong()
         }
         if (resolvedCode > 0L) "$resolvedName ($resolvedCode)" else resolvedName
     }
