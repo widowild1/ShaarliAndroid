@@ -8,8 +8,15 @@ on:
       - master
       - stable
       - fix/securite-tests
+      - feat/reseau-sauvegardes-synchronisation
     tags:
       - "v*"
+  pull_request:
+    branches:
+      - dev
+      - main
+      - master
+      - stable
   workflow_dispatch:
 
 jobs:
@@ -45,8 +52,8 @@ jobs:
       - name: Tests unitaires et lint
         run: |
           set -euo pipefail
-          export PATH="/root/.sdkman/candidates/gradle/current/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          gradle testDebugUnitTest lintDebug \
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          ./gradlew testDebugUnitTest lintDebug \
             -PappVersionCode=1 \
             -PappVersionName=0.1.0-tests \
             --no-daemon --stacktrace
@@ -60,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          export PATH="/root/.sdkman/candidates/gradle/current/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           RUN_NUM="${{ forgejo.run_number || github.run_number || '1' }}"
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           BRANCH_NAME="${{ github.ref_name }}"
@@ -79,7 +86,7 @@ jobs:
             export RELEASE_KEYSTORE_PATH="$KEYSTORE_TMP"
           fi
 
-          gradle assembleRelease \
+          ./gradlew assembleRelease \
             -PappVersionCode="$RUN_NUM" \
             -PappVersionName="$VERSION_NAME" \
             --no-daemon --stacktrace

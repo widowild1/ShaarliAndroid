@@ -333,7 +333,7 @@ fun SettingsDialog(
                     },
                     onApplyImportedBundle = { imported ->
                         if (imported.instanceUrl.isNotBlank()) baseUrl = imported.instanceUrl
-                        if (imported.shaarliToken.isNotBlank()) apiSecret = imported.shaarliToken
+                        if (imported.shaarliTokenPresent) apiSecret = imported.shaarliToken
                         defaultPrivateLinks = imported.defaultPrivateLinks
                         cacheAllMode = imported.cacheAllMode
                         autoDateTagEnabled = imported.autoDateTagEnabled
@@ -347,7 +347,7 @@ fun SettingsDialog(
                         val currentAi = LinkAiSummarizer.loadConfig(context)
                         aiEngine = imported.aiEngine.ifBlank { currentAi.primary.endpoint }
                         aiVersion = imported.aiVersion.ifBlank { currentAi.primary.model }
-                        aiToken = imported.aiToken.ifBlank { currentAi.primary.apiKey }
+                        if (imported.aiTokenPresent) aiToken = imported.aiToken
                     }
                 )
             }

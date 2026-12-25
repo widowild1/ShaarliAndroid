@@ -296,7 +296,8 @@ private fun SyncActionsDialog(
     onDismiss: () -> Unit,
     onSyncThumbnails: () -> Unit,
     onSyncAllThumbnails: () -> Unit,
-    onForceFullSync: () -> Unit
+    onForceFullSync: () -> Unit,
+    onRefreshLast20Links: (() -> Unit)? = null
 ) {
     val busy = isSyncingThumbnails || isFullSyncing
 
@@ -383,6 +384,44 @@ private fun SyncActionsDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+
+                if (onRefreshLast20Links != null) {
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = {
+                            onDismiss()
+                            onRefreshLast20Links?.invoke()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.menu_refresh_last_20),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.links_refresh_last_20_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -554,6 +593,7 @@ fun LinksScreen(
     onNextPage: () -> Unit = {},
     onRefresh: () -> Unit,
     onRefreshRecentLinks: (() -> Unit)? = null,
+    onRefreshLast20Links: (() -> Unit)? = null,
     onForceFullSync: () -> Unit = onRefresh,
     onSyncAllThumbnails: () -> Unit = onForceFullSync,
     onCheckViability: () -> Unit = onRefresh,
@@ -1444,7 +1484,8 @@ fun LinksScreen(
             onDismiss = { showSyncDialog = false },
             onSyncThumbnails = triggerVisibleThumbnailsSync,
             onSyncAllThumbnails = onSyncAllThumbnails,
-            onForceFullSync = onForceFullSync
+            onForceFullSync = onForceFullSync,
+            onRefreshLast20Links = onRefreshLast20Links
         )
     }
 

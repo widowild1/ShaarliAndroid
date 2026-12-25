@@ -101,7 +101,7 @@ class ConfigRepository(context: Context) {
             .commit()
     }
 
-    fun exportSettingsJson(context: Context): String {
+    fun exportSettingsJson(context: Context, includeSecrets: Boolean = false): String {
         val current = loadConfig()
         val aiState = LinkAiSummarizer.loadConfig(context)
         val bundle = AppSettingsBundle(
@@ -114,9 +114,11 @@ class ConfigRepository(context: Context) {
             cacheAllMode = current.cacheAllMode,
             autoDateTagEnabled = current.autoDateTagEnabled,
             autoDateTagPattern = current.autoDateTagPattern,
+            hiddenTagEnabled = current.hiddenTagEnabled,
+            hiddenTagName = current.hiddenTagName,
             appLanguage = current.appLanguage
         )
-        return AppSettingsBackupManager.exportJson(bundle)
+        return AppSettingsBackupManager.exportJson(bundle, includeSecrets = includeSecrets)
     }
 
     fun importSettingsJson(context: Context, rawJson: String): Result<ShaarliConfig> {
@@ -124,14 +126,18 @@ class ConfigRepository(context: Context) {
             val current = loadConfig()
             val updatedConfig = ShaarliConfig(
                 baseUrl = bundle.instanceUrl.ifBlank { current.baseUrl },
-                apiSecret = bundle.shaarliToken.ifBlank { current.apiSecret },
+                apiSecret = if (bundle.shaarliTokenPresent) {
+                    bundle.shaarliToken
+                } else {
+                    current.apiSecret
+                },
                 defaultPrivateLinks = bundle.defaultPrivateLinks,
                 appLanguage = bundle.appLanguage.ifBlank { current.appLanguage },
                 cacheAllMode = bundle.cacheAllMode,
                 autoDateTagEnabled = bundle.autoDateTagEnabled,
                 autoDateTagPattern = bundle.autoDateTagPattern.ifBlank { current.autoDateTagPattern },
-                hiddenTagEnabled = current.hiddenTagEnabled,
-                hiddenTagName = current.hiddenTagName
+                hiddenTagEnabled = bundle.hiddenTagEnabled,
+                hiddenTagName = bundle.hiddenTagName
             )
             saveConfig(updatedConfig)
 
@@ -142,7 +148,11 @@ class ConfigRepository(context: Context) {
                     primary = aiState.primary.copy(
                         endpoint = bundle.aiEngine.ifBlank { aiState.primary.endpoint },
                         model = bundle.aiVersion.ifBlank { aiState.primary.model },
-                        apiKey = bundle.aiToken.ifBlank { aiState.primary.apiKey }
+                        apiKey = if (bundle.aiTokenPresent) {
+                            bundle.aiToken
+                        } else {
+                            aiState.primary.apiKey
+                        }
                     )
                 )
             )
