@@ -275,6 +275,8 @@
     <string name="menu_daily">Daily</string>
     <string name="menu_sync_thumbnails">Sync thumbnails</string>
     <string name="menu_force_full_sync">Full cache scan</string>
+    <string name="menu_refresh_last_20">Refresh the 20 latest entries</string>
+    <string name="links_refresh_last_20_desc">Updates only the 20 most recent entries.</string>
     <string name="menu_activity_instance">Activity &amp; instance</string>
     <string name="menu_ai_summary_api">AI Summary (API)</string>
     <string name="menu_debug_logs">Debug logs</string>

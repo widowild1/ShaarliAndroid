@@ -1453,6 +1453,20 @@ fun ShaarliApp(
                         }
                     }
                 },
+                onRefreshLast20Links = {
+                    if (!isRefreshingRecentLinks && !isFullSyncing) {
+                        isRefreshingRecentLinks = true
+                        scope.launch {
+                            try {
+                                triggerRecentLinksRefresh(recentLimit = 20, notifyOnCompletion = true)
+                                delay(300L)
+                                triggerTagsRefresh(delayMs = 0L)
+                            } finally {
+                                isRefreshingRecentLinks = false
+                            }
+                        }
+                    }
+                },
                 onForceFullSync = {
                     scope.launch {
                         val hasNet = offlineSyncManager.checkCurrentConnectivity()

@@ -275,6 +275,8 @@
     <string name="menu_daily">Daily</string>
     <string name="menu_sync_thumbnails">Synchroniser les vignettes</string>
     <string name="menu_force_full_sync">Scan complet du cache</string>
+    <string name="menu_refresh_last_20">Rafraîchir les 20 dernières entrées</string>
+    <string name="links_refresh_last_20_desc">Met à jour uniquement les 20 entrées les plus récentes.</string>
     <string name="menu_activity_instance">Activité &amp; instance</string>
     <string name="menu_ai_summary_api">Résumé IA (API)</string>
     <string name="menu_debug_logs">Debug logs</string>
