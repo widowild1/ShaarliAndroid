@@ -1879,6 +1879,10 @@ fun ShaarliApp(
                     editingLink = null
                     if (!offlineFallback) {
                         isInstanceViable = true
+                        offlineSyncManager.applyDirectlySyncedLink(
+                            original = existingMatch ?: updatedDomain,
+                            synced = syncedDomain
+                        )
                         offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
                         triggerLinksLoad(pageOffset = offset, preferCacheFirst = true)
                         triggerTagsRefresh(delayMs = 1_200L)

@@ -76,6 +76,62 @@ class OfflineSyncQueueTest {
     }
 
     @Test
+    fun directSuccessReplacesTheStaleOfflineCacheWithoutAnotherRequest() {
+        val original = link(title = "ancienne version")
+        val synced = link(title = "version serveur")
+        val other = link(id = 2, url = "https://example.test/autre", title = "autre")
+        val confirmed = operation("confirmed", link = original)
+        val pendingOther = operation("other", link = other)
+
+        val result = applyDirectlySyncedLinkState(
+            currentLinks = listOf(original, other),
+            currentQueue = listOf(confirmed, pendingOther),
+            original = original,
+            synced = synced
+        )
+
+        assertEquals(listOf(synced, other), result.links)
+        assertEquals(listOf(pendingOther), result.queue)
+    }
+
+    @Test
+    fun directSuccessMatchesByIdentityWhenMetadataDiffer() {
+        val original = link(title = "avant")
+        val cached = original.copy(created = "ancienne date locale")
+        val synced = original.copy(title = "après", updated = "nouvelle date")
+
+        val result = applyDirectlySyncedLinkState(
+            currentLinks = listOf(cached),
+            currentQueue = emptyList(),
+            original = original,
+            synced = synced
+        )
+
+        assertEquals(listOf(synced), result.links)
+    }
+
+    @Test
+    fun directSuccessPreservesAConcurrentPendingEdit() {
+        val original = link(title = "version envoyée")
+        val synced = link(title = "version serveur")
+        val concurrent = link(title = "édition concurrente")
+        val confirmed = operation("confirmed", link = original)
+        val newer = operation("newer", link = concurrent, revision = 2L)
+        val currentLinks = listOf(original)
+        val currentQueue = listOf(confirmed, newer)
+
+        val result = applyDirectlySyncedLinkState(
+            currentLinks = currentLinks,
+            currentQueue = currentQueue,
+            original = original,
+            synced = synced
+        )
+
+        assertEquals(currentLinks, result.links)
+        assertEquals(currentQueue, result.queue)
+    }
+
+    @Test
     fun readsTypedAndMessageHttpErrors() {
         assertEquals(401, extractHttpStatusCode(TypedHttpException(401)))
         assertEquals(404, extractHttpStatusCode(IOException("Erreur HTTP 404")))

@@ -191,6 +191,54 @@ internal fun reconcileDirectlySyncedOperations(
     }
 }
 
+internal data class DirectlySyncedState(
+    val links: List<ShaarliLink>,
+    val queue: List<PendingLinkOperation>
+)
+
+/**
+ * Applique une édition déjà confirmée par le serveur aux deux états locaux.
+ * Une opération différente encore en file représente une modification concurrente
+ * et est conservée avec sa version locale.
+ */
+internal fun applyDirectlySyncedLinkState(
+    currentLinks: List<ShaarliLink>,
+    currentQueue: List<PendingLinkOperation>,
+    original: ShaarliLink,
+    synced: ShaarliLink,
+    instanceUrl: String? = null
+): DirectlySyncedState {
+    val normalizedInstance = instanceUrl?.let(::normalizeInstanceUrl)
+    val instanceOperations = currentQueue.filter { operation ->
+        operation.instanceUrl?.let(::normalizeInstanceUrl) == normalizedInstance &&
+            (samePendingLinkIdentity(operation.link, original) || samePendingLinkIdentity(operation.link, synced))
+    }
+    val hasConcurrentPendingEdit = instanceOperations.any { operation ->
+        operation.link != original && operation.link != synced
+    }
+    if (hasConcurrentPendingEdit) {
+        return DirectlySyncedState(currentLinks, currentQueue)
+    }
+
+    val matchIndex = currentLinks.indexOfFirst { cached ->
+        cached == original || samePendingLinkIdentity(cached, original) || samePendingLinkIdentity(cached, synced)
+    }
+    val updatedLinks = if (matchIndex < 0) {
+        listOf(synced) + currentLinks
+    } else {
+        currentLinks.mapIndexed { index, cached ->
+            if (index == matchIndex) synced else cached
+        }
+    }
+    val confirmedSnapshots = instanceOperations.filter { operation ->
+        operation.link == original || operation.link == synced
+    }
+    val updatedQueue = confirmedSnapshots.fold(currentQueue) { queue, snapshot ->
+        reconcileFlushedOperation(queue, snapshot, completed = true)
+    }
+    return DirectlySyncedState(updatedLinks, updatedQueue)
+}
+
 private val httpPrefixStatusRegex = Regex("(?i)\\bHTTP\\s*[:=#-]?\\s*(\\d{3})\\b")
 private val httpNumberStatusRegex = Regex("""\b([45]\d{2})\b""")
 
@@ -527,6 +575,26 @@ class OfflineSyncManager(
             throw cancellation
         } catch (error: Throwable) {
             Result.failure(error)
+        }
+    }
+
+    /**
+     * Enregistre localement une édition déjà confirmée par le serveur, sans refaire de PUT.
+     * Cette mise à jour est nécessaire car ShaarliApp privilégie ce cache lors du fallback.
+     */
+    suspend fun applyDirectlySyncedLink(original: ShaarliLink, synced: ShaarliLink) {
+        stateMutex.withLock {
+            val currentLinks = _cachedLinks.value
+            val currentQueue = _pendingOperations.value
+            val updated = applyDirectlySyncedLinkState(
+                currentLinks = currentLinks,
+                currentQueue = currentQueue,
+                original = original,
+                synced = synced,
+                instanceUrl = normalizedInstanceUrl
+            )
+            if (updated.links != currentLinks) saveLinksToDisk(updated.links)
+            if (updated.queue != currentQueue) saveQueueToDisk(updated.queue)
         }
     }
 
