@@ -97,7 +97,7 @@ jobs:
           echo "RELEASE_APK_OUT=$APK_OUT" >> "$GITHUB_ENV"
 
       - name: Upload Release APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v3
         with:
           name: shaarli-android-release-apk
           path: ${{ env.RELEASE_APK_OUT }}
