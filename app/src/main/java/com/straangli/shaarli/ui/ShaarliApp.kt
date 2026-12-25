@@ -1872,8 +1872,8 @@ fun ShaarliApp(
                         scope.launch {
                             try {
                                 offlineSyncManager.deleteLinkOfflineFirst(target)
-                                allCachedLinksState = allCachedLinksState.filterNot { it.id == target.id && it.url == target.url }
-                                links = links.filterNot { it.id == target.id && it.url == target.url }
+                                allCachedLinksState = allCachedLinksState.filterNot { it.id == target.id || it.url == target.url }
+                                links = links.filterNot { it.id == target.id || it.url == target.url }
                                 withContext(Dispatchers.IO) {
                                     cache.removeLink(target.id)
                                 }

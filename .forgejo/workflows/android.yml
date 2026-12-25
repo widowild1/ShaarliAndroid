@@ -7,6 +7,7 @@ on:
       - main
       - master
       - stable
+      - fix/securite-tests
     tags:
       - "v*"
   workflow_dispatch:
@@ -41,6 +42,15 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
+      - name: Tests unitaires et lint
+        run: |
+          set -euo pipefail
+          export PATH="/root/.sdkman/candidates/gradle/current/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          gradle testDebugUnitTest lintDebug \
+            -PappVersionCode=1 \
+            -PappVersionName=0.1.0-tests \
+            --no-daemon --stacktrace
+
       - name: Build Release APK
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -48,7 +58,8 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          set -e
+          set -euo pipefail
+          umask 077
           export PATH="/root/.sdkman/candidates/gradle/current/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           RUN_NUM="${{ forgejo.run_number || github.run_number || '1' }}"
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
@@ -86,7 +97,7 @@ jobs:
           echo "RELEASE_APK_OUT=$APK_OUT" >> "$GITHUB_ENV"
 
       - name: Upload Release APK artifact
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: shaarli-android-release-apk
           path: ${{ env.RELEASE_APK_OUT }}

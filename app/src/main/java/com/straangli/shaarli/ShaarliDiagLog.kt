@@ -72,25 +72,28 @@ object ShaarliDiagLog {
 
     fun jwt(message: String) {
         if (enabled) {
-            Log.d("ShaarliJwtDiag", message)
-            recordMemory("ShaarliJwtDiag", message)
-            ShaarliLocalLogFile.appendLine("ShaarliJwtDiag", message)
+            val safeMessage = ShaarliLogSanitizer.sanitize(message)
+            Log.d("ShaarliJwtDiag", safeMessage)
+            recordMemory("ShaarliJwtDiag", safeMessage)
+            ShaarliLocalLogFile.appendLine("ShaarliJwtDiag", safeMessage)
         }
     }
 
     fun http(message: String) {
         if (enabled) {
-            Log.d("ShaarliHttpDiag", message)
-            recordMemory("ShaarliHttpDiag", message)
-            ShaarliLocalLogFile.appendLine("ShaarliHttpDiag", message)
+            val safeMessage = ShaarliLogSanitizer.sanitize(message)
+            Log.d("ShaarliHttpDiag", safeMessage)
+            recordMemory("ShaarliHttpDiag", safeMessage)
+            ShaarliLocalLogFile.appendLine("ShaarliHttpDiag", safeMessage)
         }
     }
 
     fun diag(message: String) {
         if (enabled) {
-            Log.d("ShaarliDiag", message)
-            recordMemory("ShaarliDiag", message)
-            ShaarliLocalLogFile.appendLine("ShaarliDiag", message)
+            val safeMessage = ShaarliLogSanitizer.sanitize(message)
+            Log.d("ShaarliDiag", safeMessage)
+            recordMemory("ShaarliDiag", safeMessage)
+            ShaarliLocalLogFile.appendLine("ShaarliDiag", safeMessage)
         }
     }
 }

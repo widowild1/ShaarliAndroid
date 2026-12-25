@@ -81,7 +81,10 @@ object ShaarliBackup {
             val attrs = current.groupValues[1]
             val rawTitle = current.groupValues[2]
 
-            val href = extractAttr(hrefRegex, attrs)?.trim().orEmpty()
+            val href = extractAttr(hrefRegex, attrs)
+                ?.let { decodeHtmlEntities(it) }
+                ?.trim()
+                .orEmpty()
             val title = decodeHtmlEntities(stripInnerTags(rawTitle)).trim()
 
             val tagsRaw = extractAttr(tagsRegex, attrs).orEmpty()

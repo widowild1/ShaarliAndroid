@@ -105,7 +105,7 @@ internal object ShaarliJwtGate {
             nowEpochSeconds = safeIatSeconds
         )
         ShaarliDiagLog.jwt(
-            "iat=$safeIatSeconds secretLen=${cleanSecret.length} alg=HS512 bearer=<redacted>"
+            "iat=$safeIatSeconds alg=HS512 bearer=<redacted>"
         )
         token
     }

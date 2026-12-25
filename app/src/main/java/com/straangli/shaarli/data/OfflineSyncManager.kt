@@ -186,25 +186,18 @@ class OfflineSyncManager(
     }
 
     private fun writeAtomically(target: File, content: String) {
-        runCatching {
-            target.parentFile?.mkdirs()
-            val tmpFile = File(target.parentFile, "${target.name}.tmp")
-            tmpFile.writeText(content, Charsets.UTF_8)
-            if (!tmpFile.renameTo(target)) {
-                target.writeText(content, Charsets.UTF_8)
-                tmpFile.delete()
-            }
-        }
+        AtomicFileStore.writeTextAtomic(target, content)
     }
 
     private fun loadFromDisk() {
+        // Ne pas transformer silencieusement un fichier corrompu en liste vide.
         val loadedLinks = if (linksCacheFile.exists()) {
-            runCatching { parseLinksJson(linksCacheFile.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
+            parseLinksJson(linksCacheFile.readText(Charsets.UTF_8))
         } else {
             emptyList()
         }
         val loadedQueue = if (queueFile.exists()) {
-            runCatching { parseQueueJson(queueFile.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
+            parseQueueJson(queueFile.readText(Charsets.UTF_8))
         } else {
             emptyList()
         }
@@ -214,14 +207,14 @@ class OfflineSyncManager(
     }
 
     private fun saveLinksToDisk(links: List<ShaarliLink>) {
-        _cachedLinks.value = links
         writeAtomically(linksCacheFile, serializeLinksJson(links))
+        _cachedLinks.value = links
     }
 
     private fun saveQueueToDisk(queue: List<PendingLinkOperation>) {
+        writeAtomically(queueFile, serializeQueueJson(queue))
         _pendingOperations.value = queue
         refreshPendingIndices(queue)
-        writeAtomically(queueFile, serializeQueueJson(queue))
     }
 
     /**

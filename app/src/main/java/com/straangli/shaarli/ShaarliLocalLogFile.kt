@@ -67,7 +67,8 @@ object ShaarliLocalLogFile {
                     file.writeText(keepTail, Charsets.UTF_8)
                 }
                 val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
-                file.appendText("$ts [$tag] $message\n", Charsets.UTF_8)
+                val safeMessage = ShaarliLogSanitizer.sanitize(message)
+                file.appendText("$ts [$tag] $safeMessage\n", Charsets.UTF_8)
             }
         }
     }
@@ -79,7 +80,7 @@ object ShaarliLocalLogFile {
             synchronized(fileLock) {
                 file.readText(Charsets.UTF_8)
             }
-        }.getOrDefault("")
+        }.getOrDefault("").let { ShaarliLogSanitizer.sanitize(it) }
     }
 
     fun clearLogFile(context: Context? = null) {
@@ -101,8 +102,10 @@ object ShaarliLocalLogFile {
             }
             target
         }
+        val shareFile = File(file.parentFile, "shaarli_diagnostic_share.log")
+        shareFile.writeText(ShaarliLogSanitizer.sanitize(file.readText()), Charsets.UTF_8)
         val authority = "${context.packageName}.fileprovider"
-        val uri = FileProvider.getUriForFile(context, authority, file)
+        val uri = FileProvider.getUriForFile(context, authority, shareFile)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_STREAM, uri)
