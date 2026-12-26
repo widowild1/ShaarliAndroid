@@ -40,7 +40,12 @@ import com.straangli.shaarli.SharedPayload
 import com.straangli.shaarli.applyAppLanguage
 import com.straangli.shaarli.data.ClientBookmarkCache
 import com.straangli.shaarli.data.ConfigRepository
+import com.straangli.shaarli.data.applyPendingOperationsToLinks
+import com.straangli.shaarli.data.FavoriteLinkStore
 import com.straangli.shaarli.data.OfflineSyncManager
+import com.straangli.shaarli.data.linkFavoriteKeys
+import com.straangli.shaarli.data.linksHaveSameIdentity
+import com.straangli.shaarli.data.migrateLocalIdentity
 import com.straangli.shaarli.data.ShaarliApiClient
 import com.straangli.shaarli.data.ShaarliConfig
 import com.straangli.shaarli.data.ShaarliLink
@@ -57,7 +62,7 @@ private const val KEY_RESUME_OFFSET = "resume_offset"
 private const val KEY_RESUME_BASE_URL = "resume_base_url"
 
 private fun editableLinkFromSaved(values: List<*>): EditableLink? {
-    if (values.size != 10) return null
+    if (values.size !in 10..11) return null
     return EditableLink(
         id = (values[0] as? Number)?.toLong() ?: return null,
         url = values[1] as? String ?: return null,
@@ -68,7 +73,8 @@ private fun editableLinkFromSaved(values: List<*>): EditableLink? {
         instanceUrl = values[6] as? String ?: return null,
         shorturl = values[7] as? String ?: return null,
         created = values[8] as? String ?: return null,
-        updated = values[9] as? String ?: return null
+        updated = values[9] as? String ?: return null,
+        localId = (values.getOrNull(10) as? String).orEmpty()
     )
 }
 
@@ -85,7 +91,8 @@ private val editableLinkSaver = Saver<EditableLink?, List<Any?>>(
                 it.instanceUrl,
                 it.shorturl,
                 it.created,
-                it.updated
+                it.updated,
+                it.localId
             )
         }
     },
@@ -166,8 +173,10 @@ private fun ShaarliLink.toEditableLink(instanceUrl: String = ""): EditableLink =
     tags = tags,
     isPrivate = isPrivate,
     instanceUrl = instanceUrl,
+    shorturl = shorturl,
     created = created,
-    updated = updated
+    updated = updated,
+    localId = localId
 )
 
 private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink {
@@ -185,7 +194,8 @@ private fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink {
         tags = tags,
         isPrivate = isPrivate,
         created = resolvedCreated,
-        updated = resolvedUpdated
+        updated = resolvedUpdated,
+        localId = localId.ifBlank { original.localId }
     )
 }
 
@@ -195,17 +205,40 @@ private fun EditableLink.toDomainLink(
         .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
         ?: updated.trim().takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }.orEmpty(),
     updatedLabel: String = updated.trim()
-        .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }.orEmpty()
-): ShaarliLink = ShaarliLink(
-    id = originalId,
-    url = url,
-    title = title,
-    description = description,
-    tags = tags,
-    isPrivate = isPrivate,
-    created = createdLabel,
-    updated = updatedLabel
+        .takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }.orEmpty(),
+    localId: String = this.localId
+): ShaarliLink = migrateLocalIdentity(
+    ShaarliLink(
+        id = originalId,
+        url = url,
+        title = title,
+        description = description,
+        tags = tags,
+        isPrivate = isPrivate,
+        created = createdLabel,
+        updated = updatedLabel,
+        localId = localId
+    )
 )
+
+private fun preserveLocalIdentities(
+    fetched: List<ShaarliLink>,
+    existing: List<ShaarliLink>
+): List<ShaarliLink> = fetched.map { incoming ->
+    val match = existing.firstOrNull { candidate ->
+        (incoming.localId.isNotBlank() && candidate.localId == incoming.localId) ||
+            (incoming.id != 0 && candidate.id == incoming.id) ||
+            (incoming.url.isNotBlank() && candidate.url.equals(incoming.url, ignoreCase = true))
+    } ?: existing.firstOrNull { candidate ->
+        incoming.url.isBlank() && candidate.url.isBlank() &&
+            incoming.title == candidate.title && incoming.description == candidate.description
+    }
+    if (match == null) {
+        incoming
+    } else {
+        incoming.copy(localId = incoming.localId.ifBlank { match.localId })
+    }
+}
 
 private fun normalizeComparableUrl(rawUrl: String): String =
     rawUrl.trim()
@@ -288,34 +321,45 @@ internal fun buildIndexedLinks(
     }
 }
 
-private fun mergeListsFast(
+internal fun mergeListsFast(
     primary: List<ShaarliLink>,
     secondary: List<ShaarliLink>
 ): List<ShaarliLink> {
-    if (secondary.isEmpty()) return primary
-    if (primary.isEmpty()) return secondary
     val seenIds = HashSet<Int>(primary.size + secondary.size)
     val seenUrls = HashSet<String>(primary.size + secondary.size)
+    val localIdIndices = mutableMapOf<String, Int>()
     val out = ArrayList<ShaarliLink>(primary.size + secondary.size)
 
-    for (item in primary) {
+    fun addItem(item: ShaarliLink) {
         val isNoteEntry = isNoteTitle(item.title) || isShaarliNoteUrl(item.url)
-        val normUrl = if (item.url.isNotBlank() && !isNoteEntry) normalizeComparableUrl(item.url) else ""
+        val normUrl = if (item.url.isNotBlank() && !isNoteEntry) {
+            normalizeComparableUrl(item.url)
+        } else {
+            ""
+        }
+        val localId = item.localId.trim()
+        val existingLocalIndex = localIdIndices[localId]
+        if (localId.isNotEmpty() && existingLocalIndex != null) {
+            val existing = out[existingLocalIndex]
+            if (existing.id <= 0 && item.id > 0) {
+                out[existingLocalIndex] = item
+                seenIds.add(item.id)
+                if (normUrl.isNotEmpty()) seenUrls.add(normUrl)
+            }
+            return
+        }
+
         val idOk = item.id == 0 || seenIds.add(item.id)
         val urlOk = normUrl.isEmpty() || seenUrls.add(normUrl)
-        if (idOk && urlOk) {
-            out.add(item)
+        if (!idOk || !urlOk) return
+        out.add(item)
+        if (localId.isNotEmpty()) {
+            localIdIndices[localId] = out.lastIndex
         }
     }
-    for (item in secondary) {
-        if (item.id != 0 && item.id in seenIds) continue
-        val isNoteEntry = isNoteTitle(item.title) || isShaarliNoteUrl(item.url)
-        val normUrl = if (item.url.isNotBlank() && !isNoteEntry) normalizeComparableUrl(item.url) else ""
-        if (normUrl.isNotEmpty() && normUrl in seenUrls) continue
-        if (item.id != 0) seenIds.add(item.id)
-        if (normUrl.isNotEmpty()) seenUrls.add(normUrl)
-        out.add(item)
-    }
+
+    primary.forEach(::addItem)
+    secondary.forEach(::addItem)
     return out
 }
 
@@ -375,18 +419,35 @@ internal fun pageIndexedLinks(
     pageOffset: Int,
     limit: Int,
     hiddenTagEnabled: Boolean = false,
-    hiddenTag: String = ""
+    hiddenTag: String = "",
+    advancedDomain: String = "",
+    advancedDateFrom: String = "",
+    advancedDateTo: String = ""
 ): Pair<Int, List<ShaarliLink>> {
     val cleanQuery = query.trim().lowercase()
     val cleanTags = tags.map { it.trim().removePrefix("#").lowercase() }.filter { it.isNotEmpty() }
     val cleanHiddenTag = hiddenTag.trim().removePrefix("#").lowercase()
     val shouldHideTag = hiddenTagEnabled && cleanHiddenTag.isNotEmpty()
+    val advancedFrom = parseListingFilterDate(advancedDateFrom)
+    val advancedTo = parseListingFilterDate(advancedDateTo)
     val safeOffset = pageOffset.coerceAtLeast(0)
     val safeLimit = limit.coerceAtLeast(0)
+    if (!isListingDateFilterValid(advancedDateFrom) || !isListingDateFilterValid(advancedDateTo)) {
+        return 0 to emptyList()
+    }
     val page = ArrayList<ShaarliLink>(safeLimit)
     var total = 0
 
     for (entry in indexedSource) {
+        if (!linkMatchesAdvancedFilters(
+                link = entry.link,
+                domain = advancedDomain,
+                dateFrom = advancedFrom,
+                dateTo = advancedTo
+            )
+        ) {
+            continue
+        }
         if (!matchesIndexedLink(
                 entry = entry,
                 cleanQuery = cleanQuery,
@@ -423,6 +484,35 @@ private fun filterCachedLinks(
     hiddenTag = hiddenTag
 )
 
+internal fun filterLinksForListing(
+    source: List<ShaarliLink>,
+    query: String,
+    visibility: LinkVisibility,
+    tags: List<String>,
+    hiddenTagEnabled: Boolean = false,
+    hiddenTag: String = "",
+    advancedDomain: String = "",
+    advancedDateFrom: String = "",
+    advancedDateTo: String = ""
+): List<ShaarliLink> {
+    if (!isListingDateFilterValid(advancedDateFrom) || !isListingDateFilterValid(advancedDateTo)) {
+        return emptyList()
+    }
+    val base = filterIndexedLinks(
+        indexedSource = buildIndexedLinks(source),
+        query = query,
+        visibility = visibility,
+        tags = tags,
+        hiddenTagEnabled = hiddenTagEnabled,
+        hiddenTag = hiddenTag
+    )
+    val from = parseListingFilterDate(advancedDateFrom)
+    val to = parseListingFilterDate(advancedDateTo)
+    return base.filter { item ->
+        linkMatchesAdvancedFilters(item, advancedDomain, from, to)
+    }
+}
+
 private suspend fun checkAutotagDatePluginEnabled(
     baseUrl: String,
     apiSecret: String
@@ -446,8 +536,23 @@ fun ShaarliApp(
     backupViewModel: ShaarliBackupViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    var config by remember { mutableStateOf(configRepository.loadConfig()) }
     val cache = remember(context) { ClientBookmarkCache(context) }
+    val favoriteStore = remember(context, config.baseUrl) {
+        FavoriteLinkStore(context, config.baseUrl)
+    }
+    val syncNotifications = remember(context) { SyncNotificationManager(context) }
+    var favoriteLinks by remember(config.baseUrl) { mutableStateOf(favoriteStore.loadFavorites()) }
     val legacyApiClient = remember { ShaarliApiClient() }
+
+    fun isLinkFavorite(link: ShaarliLink): Boolean =
+        linkFavoriteKeys(link, config.baseUrl).any { it in favoriteLinks }
+
+    fun toggleLinkFavorite(link: ShaarliLink) {
+        val nextValue = !isLinkFavorite(link)
+        favoriteStore.setFavorite(link, nextValue)
+        favoriteLinks = favoriteStore.loadFavorites()
+    }
     val baseScope = rememberCoroutineScope()
     val exceptionHandler = remember {
         CoroutineExceptionHandler { _, throwable ->
@@ -467,11 +572,15 @@ fun ShaarliApp(
     var allCachedLinksState by remember { mutableStateOf(initialCachedLinks) }
     var currentScreen by remember { mutableStateOf("links") }
     var activeYouTubeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var config by remember { mutableStateOf(configRepository.loadConfig()) }
     var links by remember { mutableStateOf(initialCachedLinks.take(20)) }
     var availableTags by remember { mutableStateOf(initialCachedTags) }
     var autotagDateEnabled by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var searchDomain by rememberSaveable { mutableStateOf("") }
+    var searchDateFrom by rememberSaveable { mutableStateOf("") }
+    var searchDateTo by rememberSaveable { mutableStateOf("") }
+    var advancedSearchActive by remember { mutableStateOf(false) }
+    var advancedSearchSource by remember { mutableStateOf<List<ShaarliLink>?>(null) }
     var selectedVisibility by remember { mutableStateOf(LinkVisibility.ALL) }
     var selectedTags by remember { mutableStateOf<List<String>>(emptyList()) }
     var tagFilterInput by remember { mutableStateOf("") }
@@ -569,7 +678,8 @@ fun ShaarliApp(
                         created.toDomainLink(
                             originalId = created.id.toInt().takeIf { it != 0 } ?: link.id,
                             createdLabel = created.created.ifBlank { created.updated }.ifBlank { link.created },
-                            updatedLabel = created.updated.ifBlank { link.updated }
+                            updatedLabel = created.updated.ifBlank { link.updated },
+                            localId = link.localId
                         )
                     }
                 }
@@ -598,13 +708,17 @@ fun ShaarliApp(
                         pageSize = 100,
                         visibility = LinkVisibility.ALL
                     ).map { editables ->
-                        editables.mapIndexed { idx, editable ->
+                        val mapped = editables.mapIndexed { idx, editable ->
                             editable.toDomainLink(
                                 originalId = editable.id.toInt().takeIf { it != 0 } ?: (idx + 1),
                                 createdLabel = editable.created.ifBlank { editable.updated },
                                 updatedLabel = editable.updated
                             )
                         }
+                        preserveLocalIdentities(
+                            fetched = mapped,
+                            existing = allCachedLinksState.ifEmpty { cache.loadLinks() }
+                        )
                     }
                 }
             }
@@ -616,9 +730,29 @@ fun ShaarliApp(
     val isSyncOperationRunning by offlineSyncManager.isSyncing.collectAsState()
     val isOnline by offlineSyncManager.isOnline.collectAsState()
 
+    suspend fun flushQueueOrReportError(notify: Boolean = true): Boolean {
+        val result = try {
+            offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+        val hasPending = offlineSyncManager.pendingOperations.value.isNotEmpty()
+        if (result.isSuccess && !hasPending) return true
+
+        val message = result.exceptionOrNull()?.message
+            ?: context.getString(R.string.links_sync_pending_error)
+        errorMessage = message
+        if (notify) {
+            snackbarHostState.showSnackbar(message)
+            syncNotifications.notifySyncError(message)
+        }
+        return false
+    }
+
     var mergedCachedSource by remember { mutableStateOf(initialCachedLinks) }
     var indexedCachedSource by remember { mutableStateOf(buildIndexedLinks(initialCachedLinks)) }
-
     LaunchedEffect(allCachedLinksState, syncedOfflineLinks) {
         delay(120L)
         val computed = withContext(Dispatchers.Default) {
@@ -687,8 +821,16 @@ fun ShaarliApp(
         pageOffset: Int,
         requestedLimit: Int = limit
     ): Boolean {
-        val currentIndexed = indexedCachedSource
+        val currentIndexed = if (advancedSearchActive) {
+            buildIndexedLinks(advancedSearchSource ?: mergedCachedSource)
+        } else {
+            indexedCachedSource
+        }
         if (currentIndexed.isEmpty()) {
+            if (advancedSearchActive) {
+                totalCount = 0
+                links = emptyList()
+            }
             isShowingCachedFallback = useCacheEverything
             return false
         }
@@ -701,7 +843,10 @@ fun ShaarliApp(
                 pageOffset = pageOffset,
                 limit = requestedLimit,
                 hiddenTagEnabled = config.hiddenTagEnabled,
-                hiddenTag = config.hiddenTagName
+                hiddenTag = config.hiddenTagName,
+                advancedDomain = searchDomain,
+                advancedDateFrom = searchDateFrom,
+                advancedDateTo = searchDateTo
             )
         }
         totalCount = pageItems.first
@@ -763,14 +908,16 @@ fun ShaarliApp(
         if (!offlineSyncManager.checkCurrentConnectivity()) {
             isInstanceViable = false
             if (notifyOnCompletion) {
-                snackbarHostState.showSnackbar(context.getString(R.string.links_offline_recent_refresh))
+                val message = context.getString(R.string.links_offline_recent_refresh)
+                snackbarHostState.showSnackbar(message)
+                syncNotifications.notifySyncError(message)
             }
             return
         }
         isLoading = true
         errorMessage = null
         try {
-            offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+            if (!flushQueueOrReportError(notify = notifyOnCompletion)) return
             val res = restApi.fetchLinks(
                 offset = 0,
                 limit = recentLimit.coerceIn(1, 100),
@@ -811,13 +958,24 @@ fun ShaarliApp(
                 isInstanceViable = true
                 if (notifyOnCompletion) {
                     snackbarHostState.showSnackbar(context.getString(R.string.links_recent_refreshed, mapped.size))
+                    syncNotifications.notifySyncCompleted(mapped.size)
                 }
             }.onFailure { err ->
                 val msg = err.message ?: "Erreur lors du rafraîchissement"
                 errorMessage = msg
                 if (notifyOnCompletion) {
                     snackbarHostState.showSnackbar(msg)
+                    syncNotifications.notifySyncError(msg)
                 }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (err: Exception) {
+            val message = err.message ?: context.getString(R.string.links_sync_error_generic)
+            errorMessage = message
+            if (notifyOnCompletion) {
+                snackbarHostState.showSnackbar(message)
+                syncNotifications.notifySyncError(message)
             }
         } finally {
             isLoading = false
@@ -880,6 +1038,9 @@ fun ShaarliApp(
         fullSyncJob = scope.launch {
             if (!offlineSyncManager.checkCurrentConnectivity()) {
                 isInstanceViable = false
+                if (notifyOnCompletion) {
+                    syncNotifications.notifySyncError(context.getString(R.string.links_offline_recent_refresh))
+                }
                 return@launch
             }
             val existingBeforeSync = allCachedLinksState.ifEmpty {
@@ -905,6 +1066,7 @@ fun ShaarliApp(
                 val collected = ArrayList<ShaarliLink>()
                 var expectedTotal: Int? = null
                 var completedAllPages = false
+                var lastPageError: String? = null
                 val retryDelays = listOf(800L, 1_800L, 3_500L, 6_000L)
 
                 while (true) {
@@ -939,6 +1101,7 @@ fun ShaarliApp(
                         )
                         if (res.isSuccess) {
                             pageHad401 = false
+                            lastPageError = null
                             errorMessage = null
                             val pageData = res.getOrNull()
                             if (pageData == null) {
@@ -989,6 +1152,7 @@ fun ShaarliApp(
                         }
 
                         val errMsg = res.exceptionOrNull()?.message.orEmpty()
+                        lastPageError = errMsg.ifBlank { context.getString(R.string.links_sync_error_generic) }
                         pageHad401 = errMsg.contains("401", ignoreCase = true) ||
                             errMsg.contains("Not authorized", ignoreCase = true)
 
@@ -1082,9 +1246,17 @@ fun ShaarliApp(
                         snackbarHostState.showSnackbar(
                             context.getString(R.string.links_full_cache_synced, finalCount)
                         )
+                        syncNotifications.notifySyncCompleted(finalCount)
                     } else {
                         snackbarHostState.showSnackbar(context.getString(R.string.links_partial_sync_resume, currentOffset))
+                        lastPageError?.let(syncNotifications::notifySyncError)
                     }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (err: Exception) {
+                if (notifyOnCompletion) {
+                    syncNotifications.notifySyncError(err.message ?: context.getString(R.string.links_sync_error_generic))
                 }
             } finally {
                 isSyncingSyncThumbnails = false
@@ -1171,21 +1343,35 @@ fun ShaarliApp(
             errorMessage = null
 
             if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
+                val fetchAllForAdvanced = advancedSearchActive
                 restApi.fetchLinks(
-                    offset = pageOffset,
-                    limit = requestedLimit,
+                    offset = if (fetchAllForAdvanced) 0 else pageOffset,
+                    limit = if (fetchAllForAdvanced) 500 else requestedLimit,
                     searchTerm = query,
                     searchTags = tags,
-                    visibility = visibility
+                    visibility = visibility,
+                    fetchAllLimit = fetchAllForAdvanced
                 ).onSuccess { page ->
                     markLinksSynced()
                     val mapped = page.items.mapIndexed { idx, editable ->
                         editable.toDomainLink(
-                            originalId = editable.id.toInt().takeIf { it != 0 } ?: (pageOffset + idx + 1),
+                            originalId = editable.id.toInt().takeIf { it != 0 } ?:
+                                (if (fetchAllForAdvanced) idx + 1 else pageOffset + idx + 1),
                             createdLabel = editable.created.ifBlank { editable.updated },
                             updatedLabel = editable.updated
                         )
                     }
+                    if (fetchAllForAdvanced) {
+                        advancedSearchSource = mapped
+                        applyLocalCacheFallback(
+                            query = query,
+                            visibility = visibility,
+                            tags = tags,
+                            pageOffset = pageOffset,
+                            requestedLimit = requestedLimit
+                        )
+                        isShowingCachedFallback = useCacheEverything
+                    } else {
                     if (pageOffset == 0 && query.isBlank() && tags.isEmpty() && visibility == LinkVisibility.ALL && mapped.isNotEmpty()) {
                         val merged = withContext(Dispatchers.Default) {
                             mergeListsFast(mapped, allCachedLinksState)
@@ -1224,6 +1410,7 @@ fun ShaarliApp(
                             requestedLimit = requestedLimit
                         )
                     }
+                    }
                     errorMessage = null
                     isInstanceViable = true
                 }.onFailure { err ->
@@ -1251,6 +1438,9 @@ fun ShaarliApp(
                         scope.launch(Dispatchers.IO) {
                             cache.saveLinks(fetched)
                         }
+                        if (advancedSearchActive) {
+                            advancedSearchSource = fetched
+                        }
                         val pageItems = withContext(Dispatchers.Default) {
                             pageIndexedLinks(
                                 indexedSource = buildIndexedLinks(fetched),
@@ -1260,7 +1450,10 @@ fun ShaarliApp(
                                 pageOffset = pageOffset,
                                 limit = requestedLimit,
                                 hiddenTagEnabled = config.hiddenTagEnabled,
-                                hiddenTag = config.hiddenTagName
+                                hiddenTag = config.hiddenTagName,
+                                advancedDomain = searchDomain,
+                                advancedDateFrom = searchDateFrom,
+                                advancedDateTo = searchDateTo
                             )
                         }
                         totalCount = pageItems.first
@@ -1291,6 +1484,84 @@ fun ShaarliApp(
 
             isLoading = false
         }
+    }
+
+    fun onAdvancedFiltersChanged(domain: String, dateFrom: String, dateTo: String) {
+        val wasActive = advancedSearchActive
+        val isActive = domain.isNotBlank() || dateFrom.isNotBlank() || dateTo.isNotBlank()
+        searchDomain = domain
+        searchDateFrom = dateFrom
+        searchDateTo = dateTo
+        advancedSearchActive = isActive
+        if (wasActive || isActive) {
+            advancedSearchSource = null
+            offset = 0
+            triggerLinksLoad(pageOffset = 0, preferCacheFirst = true)
+        }
+    }
+
+    suspend fun loadAllLinksForExport(): List<ShaarliLink> {
+        fun cachedLinks(): List<ShaarliLink> = mergeListsFast(
+            offlineSyncManager.cachedLinks.value,
+            allCachedLinksState.ifEmpty { cache.loadLinks() }
+        )
+
+        if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
+            val flushResult = offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+            val cached = cachedLinks()
+            val remoteResult = restApi.fetchLinks(
+                offset = 0,
+                limit = 500,
+                searchTerm = searchQuery,
+                searchTags = selectedTags,
+                visibility = selectedVisibility,
+                fetchAllLimit = true
+            )
+            if (remoteResult.isSuccess) {
+                val mapped = remoteResult.getOrThrow().items.mapIndexed { index, editable ->
+                    editable.toDomainLink(
+                        originalId = editable.id.toInt().takeIf { it != 0 } ?: (index + 1)
+                    )
+                }
+                val pending = offlineSyncManager.pendingOperations.value
+                val exportLinks = if (flushResult.isFailure || pending.isNotEmpty()) {
+                    mergeListsFast(cached, mapped)
+                } else {
+                    mapped
+                }
+                return applyPendingOperationsToLinks(exportLinks, pending)
+            }
+            if (cached.isNotEmpty()) {
+                return applyPendingOperationsToLinks(cached, offlineSyncManager.pendingOperations.value)
+            }
+            val error = remoteResult.exceptionOrNull()
+            if (error != null) throw error
+            return emptyList()
+        }
+
+        val legacyResult = legacyApiClient.fetchLinks(
+            config = config,
+            query = searchQuery,
+            limit = 500,
+            searchTags = selectedTags,
+            visibility = selectedVisibility,
+            fetchAllLimit = true
+        )
+        if (legacyResult.isSuccess) {
+            val fetched = legacyResult.getOrThrow()
+            val pending = offlineSyncManager.pendingOperations.value
+            val exportLinks = if (pending.isNotEmpty()) {
+                mergeListsFast(cachedLinks(), fetched)
+            } else {
+                fetched
+            }
+            return applyPendingOperationsToLinks(exportLinks, pending)
+        }
+        val cached = cachedLinks()
+        if (cached.isNotEmpty()) {
+                return applyPendingOperationsToLinks(cached, offlineSyncManager.pendingOperations.value)
+            }
+        return legacyResult.getOrThrow()
     }
 
     fun scheduleDebouncedSearch(newQuery: String) {
@@ -1407,6 +1678,61 @@ fun ShaarliApp(
         return
     }
 
+    fun bulkTagLinks(targets: List<ShaarliLink>, rawTag: String) {
+        val cleanTag = rawTag.trim().removePrefix("#").trim()
+        if (cleanTag.isBlank() || targets.isEmpty()) return
+        scope.launch {
+            var updatedCount = 0
+            targets.forEach { target ->
+                val updated = target.copy(
+                    tags = (target.tags + cleanTag).distinctBy { it.trim().lowercase() }
+                )
+                runCatching {
+                    offlineSyncManager.updateLinkOfflineFirst(updated, original = target)
+                }.onSuccess { saved ->
+                    val savedWithIdentity = saved.copy(
+                        localId = target.localId.ifBlank { saved.localId }
+                    )
+                    cache.upsertLink(savedWithIdentity, original = target)
+                    links = links.map { current ->
+                        if (linksHaveSameIdentity(current, target)) savedWithIdentity else current
+                    }
+                    allCachedLinksState = allCachedLinksState.map { current ->
+                        if (linksHaveSameIdentity(current, target)) savedWithIdentity else current
+                    }
+                    updatedCount += 1
+                }
+            }
+            snackbarHostState.showSnackbar(
+                context.getString(R.string.links_bulk_tag_done, updatedCount)
+            )
+        }
+    }
+
+    fun bulkDeleteLinks(targets: List<ShaarliLink>) {
+        if (targets.isEmpty()) return
+        scope.launch {
+            var deletedCount = 0
+            targets.forEach { target ->
+                runCatching {
+                    offlineSyncManager.deleteLinkOfflineFirst(target)
+                }.onSuccess {
+                    cache.removeLink(target)
+                    links = links.filterNot { current ->
+                        linksHaveSameIdentity(current, target)
+                    }
+                    allCachedLinksState = allCachedLinksState.filterNot { current ->
+                        linksHaveSameIdentity(current, target)
+                    }
+                    deletedCount += 1
+                }
+            }
+            snackbarHostState.showSnackbar(
+                context.getString(R.string.links_bulk_delete_done, deletedCount)
+            )
+        }
+    }
+
     when (currentScreen) {
         "tags" -> {
             TagsScreen(
@@ -1513,6 +1839,9 @@ fun ShaarliApp(
                 fullSyncProgressText = fullSyncProgressText,
                 externalThumbRefreshTick = globalThumbRefreshTick,
                 links = links,
+                favoriteLinks = favoriteLinks,
+                favoriteInstanceUrl = cleanBaseUrl,
+                onToggleFavorite = ::toggleLinkFavorite,
                 availableTags = availableTags,
                 pendingSyncIds = pendingSyncIds,
                 pendingSyncUrls = pendingSyncUrls,
@@ -1546,6 +1875,8 @@ fun ShaarliApp(
                     offset = 0
                     triggerLinksLoad(pageOffset = 0, preferCacheFirst = false)
                 },
+                onAdvancedFiltersChange = ::onAdvancedFiltersChanged,
+                onLoadExportLinks = ::loadAllLinksForExport,
                 onVisibilityChange = { newVisibility ->
                     selectedVisibility = newVisibility
                     offset = 0
@@ -1598,7 +1929,7 @@ fun ShaarliApp(
                         val hasNet = offlineSyncManager.checkCurrentConnectivity()
                         if (hasNet) {
                             isInstanceViable = true
-                            offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                            if (!flushQueueOrReportError()) return@launch
                         } else {
                             isInstanceViable = false
                         }
@@ -1651,7 +1982,7 @@ fun ShaarliApp(
                         val hasNet = offlineSyncManager.checkCurrentConnectivity()
                         if (hasNet) {
                             isInstanceViable = true
-                            offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                            if (!flushQueueOrReportError()) return@launch
                         } else {
                             isInstanceViable = false
                         }
@@ -1681,7 +2012,10 @@ fun ShaarliApp(
                                 isInstanceViable = hasNet
                             }
                             if (hasNet) {
-                                offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                                if (!flushQueueOrReportError()) {
+                                    isCheckingViability = false
+                                    return@launch
+                                }
                                 triggerLinksLoad(pageOffset = offset, preferCacheFirst = false)
                                 linksJob?.join()
                                 delay(1_200L)
@@ -1793,7 +2127,9 @@ fun ShaarliApp(
                 },
                 onDeleteLink = { link ->
                     deletingLink = link
-                }
+                },
+                onBulkTag = ::bulkTagLinks,
+                onBulkDelete = ::bulkDeleteLinks
             )
         }
     }
@@ -2013,7 +2349,7 @@ fun ShaarliApp(
                         showAddDialog = false
                         if (offlineSyncManager.checkCurrentConnectivity()) {
                             isInstanceViable = true
-                            offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                            if (!flushQueueOrReportError()) return@launch
                             triggerLinksLoad(pageOffset = 0, preferCacheFirst = true)
                             triggerTagsRefresh(delayMs = 2_000L)
                             snackbarHostState.showSnackbar(linkAddedOnlineMsg)
@@ -2076,7 +2412,7 @@ fun ShaarliApp(
                             synced = syncedDomain
                         )
                         markLinksSynced()
-                        offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                        if (!flushQueueOrReportError()) return@launch
                         // Ne pas recharger immédiatement la page : une réponse GET encore
                         // ancienne peut réintroduire la version d’avant l’édition.
                         val refreshedCache = withContext(Dispatchers.Default) {
@@ -2141,16 +2477,18 @@ fun ShaarliApp(
                         scope.launch {
                             try {
                                 offlineSyncManager.deleteLinkOfflineFirst(target)
-                                allCachedLinksState = allCachedLinksState.filterNot { it.id == target.id || it.url == target.url }
-                                links = links.filterNot { it.id == target.id || it.url == target.url }
+                                allCachedLinksState = allCachedLinksState.filterNot {
+                                    linksHaveSameIdentity(it, target)
+                                }
+                                links = links.filterNot { linksHaveSameIdentity(it, target) }
                                 withContext(Dispatchers.IO) {
-                                    cache.removeLink(target.id)
+                                    cache.removeLink(target)
                                 }
                                 errorMessage = null
                                 deletingLink = null
                                 if (offlineSyncManager.checkCurrentConnectivity()) {
                                     isInstanceViable = true
-                                    offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
+                                    if (!flushQueueOrReportError()) return@launch
                                     snackbarHostState.showSnackbar(linkDeletedOnlineMsg)
                                 } else {
                                     isInstanceViable = false

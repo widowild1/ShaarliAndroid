@@ -634,7 +634,8 @@ class ShaarliRestApiV1(
             instanceUrl = fallback?.instanceUrl.orEmpty(),
             shorturl = shorturlVal,
             created = createdVal,
-            updated = updatedVal
+            updated = updatedVal,
+            localId = obj.optString("localId", fallback?.localId.orEmpty()).trim()
         )
     }
 

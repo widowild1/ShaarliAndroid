@@ -131,6 +131,29 @@
     <string name="links_replace_summary">Replace</string>
     <string name="links_filter_youtube">YouTube</string>
     <string name="links_filter_thumbnail">Thumbnail</string>
+    <string name="links_filter_favorites">Favorites</string>
+    <string name="links_favorite_cd">Favorite link</string>
+    <string name="links_favorite_action">Add to favorites</string>
+    <string name="links_unfavorite_action">Remove from favorites</string>
+    <string name="links_selection_mode_cd">Enable selection mode</string>
+    <string name="links_selection_cancel_cd">Cancel selection mode</string>
+    <string name="links_selection_count">%1$d selected</string>
+    <string name="links_select_all">Select all</string>
+    <string name="links_select_action">Select</string>
+    <string name="links_bulk_tag">Tag</string>
+    <string name="links_bulk_tag_title">Tag selected links</string>
+    <string name="links_bulk_tag_label">Tag to add</string>
+    <string name="links_bulk_delete_title">Delete selected links?</string>
+    <string name="links_bulk_delete_message">%1$d selected link(s) will be deleted.</string>
+    <string name="links_bulk_tag_done">%1$d link(s) tagged</string>
+    <string name="links_bulk_delete_done">%1$d link(s) deleted</string>
+    <string name="links_export_json">Export JSON</string>
+    <string name="links_export_csv">Export CSV</string>
+    <string name="links_export_search_json">Export search JSON</string>
+    <string name="links_export_search_csv">Export search CSV</string>
+    <string name="links_export_success">%1$d link(s) exported</string>
+    <string name="links_export_error">Export failed</string>
+    <string name="links_share_selection_title">Share selection</string>
     <string name="links_filter_sort_default">Sort: default</string>
     <string name="links_filter_sort_title">Sort: A-Z</string>
     <string name="links_filter_sort_description">Sort: summary</string>
@@ -343,5 +366,36 @@
     <string name="share_log_file_chooser">Share .log file</string>
     <string name="activity_error_load_info">Unable to load instance information</string>
     <string name="activity_error_actions_unavailable">Action log unavailable</string>
+
+    <!-- Advanced search, display density and dashboard -->
+    <string name="links_advanced_search_title">Advanced search</string>
+    <string name="links_filter_domain_label">Domain</string>
+    <string name="links_filter_date_from">From (YYYY-MM-DD)</string>
+    <string name="links_filter_date_to">To (YYYY-MM-DD)</string>
+    <string name="links_advanced_search_hint">Optional domain and dates; use YYYY-MM-DD.</string>
+    <string name="links_filter_domain">Filter by domain: %1$s</string>
+    <string name="links_filter_date_range">Dates: %1$s → %2$s</string>
+    <string name="links_display_density">List display</string>
+    <string name="links_density_compact">Compact</string>
+    <string name="links_density_comfortable">Classic</string>
+    <string name="links_density_grid">Thumbnail grid</string>
+    <string name="links_dashboard_title">Dashboard</string>
+    <string name="links_dashboard_hide_cd">Hide</string>
+    <string name="links_dashboard_total">Total</string>
+    <string name="links_dashboard_cache">Cached</string>
+    <string name="links_dashboard_pending">Pending</string>
+    <string name="links_dashboard_status">Synchronization</string>
+    <string name="links_dashboard_show">Show dashboard</string>
+    <string name="links_sync_error_generic">Synchronization error</string>
+    <string name="links_sync_pending_error">Some operations are still pending synchronization</string>
+    <string name="links_export_empty">No links match this search</string>
+    <string name="links_filter_date_invalid">Invalid date; use YYYY-MM-DD or YYYYMMDD.</string>
+    <string name="sync_notification_channel">Synchronization</string>
+    <string name="sync_notification_completed_title">Synchronization complete</string>
+    <string name="sync_notification_error_title">Synchronization error</string>
+    <plurals name="sync_notification_links_synchronized">
+        <item quantity="one">%1$d link synchronized</item>
+        <item quantity="other">%1$d links synchronized</item>
+    </plurals>
 
 </resources>

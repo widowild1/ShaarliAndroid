@@ -50,12 +50,8 @@ fun ShaarliLink.toNewShaarliLink(): NewShaarliLink = NewShaarliLink(
     isPrivate = isPrivate
 )
 
-internal fun samePendingLinkIdentity(a: ShaarliLink, b: ShaarliLink): Boolean {
-    if (a.id != 0 && b.id != 0 && a.id == b.id) return true
-    val urlA = a.url.trim()
-    val urlB = b.url.trim()
-    return urlA.isNotEmpty() && urlA == urlB
-}
+internal fun samePendingLinkIdentity(a: ShaarliLink, b: ShaarliLink): Boolean =
+    linksHaveSameIdentity(a, b)
 
 /** Normalise l'identité d'une instance sans dépendre du réseau ou d'Android. */
 internal fun normalizeInstanceUrl(instanceUrl: String): String {
@@ -516,6 +512,9 @@ class OfflineSyncManager(
         val loadedQueue = queueLoad.value
         queueStorageBlocked = !queueLoad.canWrite
         _cachedLinks.value = loadedLinks
+        if (loadedLinks.any { it.id <= 0 && it.localId.isBlank() }) {
+            saveLinksToDisk(loadedLinks.map(::migrateLocalIdentity))
+        }
         _pendingOperations.value = loadedQueue
         refreshPendingIndices(loadedQueue)
         if (queueFile.exists() && queueLoad.canWrite) {
@@ -527,10 +526,27 @@ class OfflineSyncManager(
         }
     }
 
+    private fun sameStoredIdentity(cached: ShaarliLink, incoming: ShaarliLink): Boolean {
+        if (incoming.localId.isNotBlank() && cached.localId == incoming.localId) return true
+        if (incoming.id != 0 && cached.id == incoming.id) return true
+        if (incoming.url.isNotBlank() && cached.url.equals(incoming.url, ignoreCase = true)) return true
+        return false
+    }
+
     private fun saveLinksToDisk(links: List<ShaarliLink>) {
-        writeAtomically(linksCacheFile, serializeLinksJson(links))
+        val identifiedLinks = links.map { incoming ->
+            val existing = _cachedLinks.value.firstOrNull { sameStoredIdentity(it, incoming) }
+                ?: _cachedLinks.value.firstOrNull { cached ->
+                    incoming.url.isBlank() && cached.url.isBlank() &&
+                        incoming.title == cached.title &&
+                        (incoming.description == cached.description ||
+                            incoming.description.isBlank() || cached.description.isBlank())
+                }
+            incoming.copy(localId = incoming.localId.ifBlank { existing?.localId.orEmpty() })
+        }.map(::ensureLocalIdentity)
+        writeAtomically(linksCacheFile, serializeLinksJson(identifiedLinks))
         cacheGeneration++
-        _cachedLinks.value = links
+        _cachedLinks.value = identifiedLinks
     }
 
     private fun saveQueueToDisk(queue: List<PendingLinkOperation>) {
@@ -546,7 +562,7 @@ class OfflineSyncManager(
     private suspend fun queuedSnapshotsFor(link: ShaarliLink): List<PendingLinkOperation> =
         stateMutex.withLock {
             _pendingOperations.value.filter { operation ->
-                operation.link == link &&
+                samePendingLinkIdentity(operation.link, link) &&
                     operation.instanceUrl?.let(::normalizeInstanceUrl) == normalizedInstanceUrl
             }
         }
@@ -603,7 +619,7 @@ class OfflineSyncManager(
         stateMutex.withLock {
             val currentLinks = _cachedLinks.value
             val updated = currentLinks.map { cached ->
-                if (cached == original) synced else cached
+                if (sameLinkIdentity(cached, original)) synced else cached
             }
             if (updated != currentLinks) saveLinksToDisk(updated)
         }
@@ -615,11 +631,13 @@ class OfflineSyncManager(
      * - Envoie au serveur si en ligne, sinon met en file d'attente pour rejeu automatique.
      */
     suspend fun createLinkOfflineFirst(draft: ShaarliLink): ShaarliLink {
-        val localLink = if (draft.id <= 0) {
-            draft.copy(id = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1)))
-        } else {
-            draft
-        }
+        val localLink = ensureLocalIdentity(
+            if (draft.id <= 0) {
+                draft.copy(id = -((System.currentTimeMillis() % 1_000_000_000L).toInt().coerceAtLeast(1)))
+            } else {
+                draft
+            }
+        )
 
         stateMutex.withLock {
             saveLinksToDisk(listOf(localLink) + _cachedLinks.value.filterNot { it.id == localLink.id })
@@ -630,10 +648,13 @@ class OfflineSyncManager(
             val remoteResult = callRemote { remoteAddLink(localLink) }
             if (remoteResult.isSuccess) {
                 val synced = remoteResult.getOrThrow()
-                applySyncedLink(localLink, synced)
+                val syncedWithIdentity = synced.copy(
+                    localId = localLink.localId.ifBlank { synced.localId }
+                )
+                applySyncedLink(localLink, syncedWithIdentity)
                 reconcileDirectlySynced(localLink, queuedSnapshots)
-                ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${synced.id}")
-                return synced
+                ShaarliDiagLog.diag("OFFLINE_ADD_SYNCED id=${syncedWithIdentity.id}")
+                return syncedWithIdentity
             }
             val reason = remoteResult.exceptionOrNull()?.message.orEmpty().take(120)
             if (isUnauthorizedError(remoteResult.exceptionOrNull())) {
@@ -646,41 +667,45 @@ class OfflineSyncManager(
         return localLink
     }
 
-    suspend fun updateLinkOfflineFirst(updated: ShaarliLink): ShaarliLink {
+    suspend fun updateLinkOfflineFirst(
+        updated: ShaarliLink,
+        original: ShaarliLink = updated
+    ): ShaarliLink {
+        val cachedUpdate = updated.copy(
+            localId = updated.localId.ifBlank { original.localId }
+        )
         stateMutex.withLock {
             saveLinksToDisk(
-                _cachedLinks.value.map {
-                    if (updated.id != 0 && it.id == updated.id) {
-                        updated
-                    } else if (updated.id == 0 && updated.url.isNotBlank() && it.url == updated.url) {
-                        updated
+                _cachedLinks.value.map { cached ->
+                    if (sameLinkIdentity(cached, original)) {
+                        cachedUpdate.copy(localId = cached.localId.ifBlank { cachedUpdate.localId })
                     } else {
-                        it
+                        cached
                     }
                 }
             )
         }
 
-        val isTempOfflineLink = updated.id < 0
-        val queuedSnapshots = queuedSnapshotsFor(updated)
+        val isTempOfflineLink = cachedUpdate.id < 0
+        val queuedSnapshots = queuedSnapshotsFor(original)
         if (!isTempOfflineLink && checkCurrentConnectivity()) {
-            val remoteResult = callRemote { remoteEditLink(updated) }
+            val remoteResult = callRemote { remoteEditLink(cachedUpdate) }
             if (remoteResult.isSuccess) {
                 val synced = remoteResult.getOrThrow()
-                applySyncedLink(updated, synced)
-                reconcileDirectlySynced(updated, queuedSnapshots)
+                applySyncedLink(cachedUpdate, synced)
+                reconcileDirectlySynced(cachedUpdate, queuedSnapshots)
                 ShaarliDiagLog.diag("OFFLINE_EDIT_SYNCED id=${synced.id}")
-                return synced
+                return synced.copy(localId = cachedUpdate.localId.ifBlank { synced.localId })
             }
             val reason = remoteResult.exceptionOrNull()?.message.orEmpty().take(120)
-            enqueueOperation(PendingActionType.EDIT, updated)
-            ShaarliDiagLog.diag("OFFLINE_EDIT_QUEUED id=${updated.id} reason=$reason")
-            return updated
+            enqueueOperation(PendingActionType.EDIT, cachedUpdate)
+            ShaarliDiagLog.diag("OFFLINE_EDIT_QUEUED id=${cachedUpdate.id} reason=$reason")
+            return cachedUpdate
         }
 
-        enqueueOperation(PendingActionType.EDIT, updated)
-        ShaarliDiagLog.diag("OFFLINE_EDIT_QUEUED id=${updated.id} reason=${if (isTempOfflineLink) "temp_id" else "offline"}")
-        return updated
+        enqueueOperation(PendingActionType.EDIT, cachedUpdate)
+        ShaarliDiagLog.diag("OFFLINE_EDIT_QUEUED id=${cachedUpdate.id} reason=${if (isTempOfflineLink) "temp_id" else "offline"}")
+        return cachedUpdate
     }
 
     suspend fun deleteLinkOfflineFirst(target: ShaarliLink) {
@@ -688,7 +713,7 @@ class OfflineSyncManager(
         val removedTempAdd = stateMutex.withLock {
             saveLinksToDisk(_cachedLinks.value.filterNot { sameLinkIdentity(it, target) })
             val pendingAddSnapshots = _pendingOperations.value.filter { operation ->
-                operation.type == PendingActionType.ADD && operation.link == target &&
+                operation.type == PendingActionType.ADD && sameLinkIdentity(operation.link, target) &&
                     operation.instanceUrl?.let(::normalizeInstanceUrl) == normalizedInstanceUrl
             }
             if (pendingAddSnapshots.isNotEmpty()) {
@@ -742,8 +767,11 @@ class OfflineSyncManager(
      * Sans idempotence côté serveur, ce rejeu ne garantit pas exactement-once.
      */
     suspend fun flushQueueAndRefresh(refreshRemote: Boolean = true): Result<List<ShaarliLink>> {
-        if (!checkCurrentConnectivity() || queueStorageBlocked) {
+        if (!checkCurrentConnectivity()) {
             return Result.success(_cachedLinks.value)
+        }
+        if (queueStorageBlocked) {
+            return Result.failure(IllegalStateException("Le stockage de la file de synchronisation est bloqué"))
         }
 
         return syncMutex.withLock {
@@ -831,6 +859,7 @@ class OfflineSyncManager(
                 }
 
                 val finalQueue = stateMutex.withLock { _pendingOperations.value.toList() }
+                var refreshError: Throwable? = null
                 if (refreshRemote && finalQueue.isEmpty() && !encountered401) {
                     val generationBeforeFetch = stateMutex.withLock { cacheGeneration }
                     val fetched = callRemote { remoteFetchAllLinks() }
@@ -844,10 +873,18 @@ class OfflineSyncManager(
                                 ShaarliDiagLog.diag("OFFLINE_REFRESH_SKIPPED_CONCURRENT_CHANGE")
                             }
                         }
+                    } else {
+                        refreshError = fetched.exceptionOrNull()
                     }
                 }
 
-                Result.success(_cachedLinks.value)
+                if (finalQueue.isNotEmpty() || refreshError != null) {
+                    Result.failure(
+                        refreshError ?: IllegalStateException("Des opérations de synchronisation sont encore en attente")
+                    )
+                } else {
+                    Result.success(_cachedLinks.value)
+                }
             } finally {
                 _isSyncing.value = false
             }
@@ -864,6 +901,7 @@ class OfflineSyncManager(
         put("created", link.created)
         put("updated", link.updated)
         put("shorturl", link.shorturl)
+        put("localId", link.localId)
     }
 
     private fun jsonToLink(obj: JSONObject): ShaarliLink {
@@ -888,7 +926,8 @@ class OfflineSyncManager(
             },
             created = obj.optString("created", ""),
             updated = obj.optString("updated", ""),
-            shorturl = obj.optString("shorturl", "").trim()
+            shorturl = obj.optString("shorturl", "").trim(),
+            localId = obj.optString("localId", "").trim()
         )
     }
 
@@ -928,7 +967,7 @@ class OfflineSyncManager(
                 val obj = arr.getJSONObject(i)
                 val type = PendingActionType.valueOf(obj.getString("type"))
                 val linkObj = obj.getJSONObject("link")
-                val link = jsonToLink(linkObj)
+                val link = migrateLocalIdentity(jsonToLink(linkObj))
                 val persistedInstanceUrl = if (obj.has("instanceUrl") && !obj.isNull("instanceUrl")) {
                     obj.getString("instanceUrl")
                 } else {

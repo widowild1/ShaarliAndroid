@@ -131,6 +131,29 @@
     <string name="links_replace_summary">Remplacer</string>
     <string name="links_filter_youtube">YouTube</string>
     <string name="links_filter_thumbnail">Vignette</string>
+    <string name="links_filter_favorites">Favoris</string>
+    <string name="links_favorite_cd">Lien favori</string>
+    <string name="links_favorite_action">Ajouter aux favoris</string>
+    <string name="links_unfavorite_action">Retirer des favoris</string>
+    <string name="links_selection_mode_cd">Activer le mode sélection</string>
+    <string name="links_selection_cancel_cd">Annuler le mode sélection</string>
+    <string name="links_selection_count">%1$d sélectionné(s)</string>
+    <string name="links_select_all">Tout sélectionner</string>
+    <string name="links_select_action">Sélectionner</string>
+    <string name="links_bulk_tag">Taguer</string>
+    <string name="links_bulk_tag_title">Taguer la sélection</string>
+    <string name="links_bulk_tag_label">Tag à ajouter</string>
+    <string name="links_bulk_delete_title">Supprimer la sélection ?</string>
+    <string name="links_bulk_delete_message">%1$d lien(s) sélectionné(s) seront supprimés.</string>
+    <string name="links_bulk_tag_done">%1$d lien(s) tagué(s)</string>
+    <string name="links_bulk_delete_done">%1$d lien(s) supprimé(s)</string>
+    <string name="links_export_json">Exporter JSON</string>
+    <string name="links_export_csv">Exporter CSV</string>
+    <string name="links_export_search_json">Exporter la recherche JSON</string>
+    <string name="links_export_search_csv">Exporter la recherche CSV</string>
+    <string name="links_export_success">%1$d lien(s) exporté(s)</string>
+    <string name="links_export_error">Échec de l’export</string>
+    <string name="links_share_selection_title">Partager la sélection</string>
     <string name="links_filter_sort_default">Tri : défaut</string>
     <string name="links_filter_sort_title">Tri : A-Z</string>
     <string name="links_filter_sort_description">Tri : résumé</string>
@@ -343,5 +366,36 @@
     <string name="share_log_file_chooser">Partager le fichier .log</string>
     <string name="activity_error_load_info">Impossible de charger les informations de l\'instance</string>
     <string name="activity_error_actions_unavailable">Journal d\'actions indisponible</string>
+
+    <!-- Recherche avancée, densité et tableau de bord -->
+    <string name="links_advanced_search_title">Recherche avancée</string>
+    <string name="links_filter_domain_label">Domaine</string>
+    <string name="links_filter_date_from">Du (AAAA-MM-JJ)</string>
+    <string name="links_filter_date_to">Au (AAAA-MM-JJ)</string>
+    <string name="links_advanced_search_hint">Domaine et dates facultatifs ; utiliser AAAA-MM-JJ.</string>
+    <string name="links_filter_domain">Filtrer par domaine : %1$s</string>
+    <string name="links_filter_date_range">Dates : %1$s → %2$s</string>
+    <string name="links_display_density">Affichage de la liste</string>
+    <string name="links_density_compact">Compacte</string>
+    <string name="links_density_comfortable">Classique</string>
+    <string name="links_density_grid">Grille de vignettes</string>
+    <string name="links_dashboard_title">Tableau de bord</string>
+    <string name="links_dashboard_hide_cd">Masquer</string>
+    <string name="links_dashboard_total">Total</string>
+    <string name="links_dashboard_cache">En cache</string>
+    <string name="links_dashboard_pending">En attente</string>
+    <string name="links_dashboard_status">Synchronisation</string>
+    <string name="links_dashboard_show">Afficher le tableau de bord</string>
+    <string name="links_sync_error_generic">Erreur de synchronisation</string>
+    <string name="links_sync_pending_error">Des opérations restent en attente de synchronisation</string>
+    <string name="links_export_empty">Aucun lien ne correspond à cette recherche</string>
+    <string name="links_filter_date_invalid">Date invalide ; utilisez AAAA-MM-JJ ou YYYYMMDD.</string>
+    <string name="sync_notification_channel">Synchronisation</string>
+    <string name="sync_notification_completed_title">Synchronisation terminée</string>
+    <string name="sync_notification_error_title">Erreur de synchronisation</string>
+    <plurals name="sync_notification_links_synchronized">
+        <item quantity="one">%1$d lien synchronisé</item>
+        <item quantity="other">%1$d liens synchronisés</item>
+    </plurals>
 
 </resources>

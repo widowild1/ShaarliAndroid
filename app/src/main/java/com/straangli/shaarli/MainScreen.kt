@@ -268,7 +268,12 @@ fun ShaarliLink.toEditableLink(): EditableLink = EditableLink(
     title = title,
     description = description,
     tags = tags,
-    isPrivate = isPrivate
+    isPrivate = isPrivate,
+    instanceUrl = "",
+    shorturl = shorturl,
+    created = created,
+    updated = updated,
+    localId = localId
 )
 
 fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = original.copy(
@@ -276,5 +281,6 @@ fun EditableLink.toShaarliLink(original: ShaarliLink): ShaarliLink = original.co
     title = title,
     description = description,
     tags = tags,
-    isPrivate = isPrivate
+    isPrivate = isPrivate,
+    localId = localId.ifBlank { original.localId }
 )

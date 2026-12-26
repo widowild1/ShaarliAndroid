@@ -18,7 +18,8 @@ data class ShaarliLink(
     val isPrivate: Boolean,
     val created: String,
     val updated: String = "",
-    val shorturl: String = ""
+    val shorturl: String = "",
+    val localId: String = ""
 )
 
 data class NewShaarliLink(
@@ -329,16 +330,19 @@ class ShaarliApiClient {
             val tag = tagsArray.optString(i, "").trim()
             if (tag.isNotEmpty()) tagsList.add(tag)
         }
-        return ShaarliLink(
-            id = obj.optInt("id", 0),
-            title = obj.optString("title", "").ifBlank { obj.optString("url", "") },
-            url = obj.optString("url", ""),
-            description = obj.optString("description", ""),
-            tags = tagsList,
-            isPrivate = obj.optBoolean("private", false),
-            created = obj.optString("created", ""),
-            updated = obj.optString("updated", ""),
-            shorturl = obj.optString("shorturl", "")
+        return migrateLocalIdentity(
+            ShaarliLink(
+                id = obj.optInt("id", 0),
+                title = obj.optString("title", "").ifBlank { obj.optString("url", "") },
+                url = obj.optString("url", ""),
+                description = obj.optString("description", ""),
+                tags = tagsList,
+                isPrivate = obj.optBoolean("private", false),
+                created = obj.optString("created", ""),
+                updated = obj.optString("updated", ""),
+                shorturl = obj.optString("shorturl", ""),
+                localId = obj.optString("localId", "")
+            )
         )
     }
 }

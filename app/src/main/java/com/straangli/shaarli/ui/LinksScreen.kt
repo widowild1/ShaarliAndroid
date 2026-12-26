@@ -4,6 +4,8 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -34,7 +36,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -46,6 +54,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
@@ -63,6 +72,8 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
@@ -70,6 +81,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -102,6 +114,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,6 +138,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.straangli.shaarli.AppBrandLogo
 import com.straangli.shaarli.LinkVisibility
 import com.straangli.shaarli.R
@@ -132,17 +146,31 @@ import com.straangli.shaarli.ShaarliDiagLog
 import com.straangli.shaarli.ShaarliOverflowMenu
 import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.data.ShaarliLink
+import com.straangli.shaarli.data.linkFavoriteKeys
+import com.straangli.shaarli.data.linkIdentityBase
+import java.net.IDN
+import java.net.URI
 import java.text.DateFormat
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class QuickMediaFilter {
     NONE,
     YOUTUBE,
     WITH_THUMBNAIL,
-    PENDING_SYNC
+    PENDING_SYNC,
+    FAVORITES
+}
+
+private enum class ListingDensity {
+    COMPACT,
+    COMFORTABLE,
+    GRID
 }
 
 private enum class LinksSortOrder {
@@ -172,6 +200,87 @@ internal fun filterHiddenTagLinks(
     if (cleanHiddenTag.isEmpty()) return source
     return source.filterNot { item ->
         item.tags.any { tag -> isHiddenTagName(tag, true, cleanHiddenTag) }
+    }
+}
+
+internal fun parseListingDate(raw: String): LocalDate? {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return null
+    runCatching { LocalDate.parse(clean.take(10)) }.getOrNull()?.let { return it }
+    val compactDate = clean.take(8)
+    if (compactDate.length == 8 && compactDate.all { it.isDigit() }) {
+        return runCatching {
+            LocalDate.parse(compactDate, DateTimeFormatter.BASIC_ISO_DATE)
+        }.getOrNull()
+    }
+    return null
+}
+
+internal fun parseListingFilterDate(raw: String): LocalDate? {
+    val clean = raw.trim()
+    return when {
+        Regex("""\d{4}-\d{2}-\d{2}""").matches(clean) ->
+            runCatching { LocalDate.parse(clean, DateTimeFormatter.ISO_LOCAL_DATE) }.getOrNull()
+        Regex("""\d{8}""").matches(clean) ->
+            runCatching { LocalDate.parse(clean, DateTimeFormatter.BASIC_ISO_DATE) }.getOrNull()
+        else -> null
+    }
+}
+
+internal fun isListingDateFilterValid(raw: String): Boolean =
+    raw.isBlank() || parseListingFilterDate(raw) != null
+
+internal fun listingLinkDate(link: ShaarliLink): LocalDate? =
+    parseListingDate(link.updated) ?: parseListingDate(link.created)
+
+private fun listingDomain(raw: String): String {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return ""
+    val candidate = if (clean.contains("://")) clean else "https://$clean"
+    val uriHost = runCatching { URI(candidate).host.orEmpty() }.getOrDefault("")
+    val authorityHost = clean.substringAfter("://", clean)
+        .substringBefore('/')
+        .substringAfterLast('@')
+        .substringBefore(':')
+    val rawHost = uriHost.ifEmpty { authorityHost }
+    return runCatching {
+        IDN.toASCII(rawHost)
+            .lowercase()
+            .removePrefix("www.")
+            .trimEnd('.')
+    }.getOrDefault(rawHost.lowercase().removePrefix("www.").trimEnd('.'))
+}
+
+internal fun linkMatchesAdvancedFilters(
+    link: ShaarliLink,
+    domain: String,
+    dateFrom: LocalDate?,
+    dateTo: LocalDate?
+): Boolean {
+    val cleanDomain = listingDomain(domain)
+    val host = listingDomain(link.url)
+    val matchesDomain = cleanDomain.isEmpty() ||
+        host == cleanDomain ||
+        host.endsWith(".$cleanDomain")
+    val linkDate = listingLinkDate(link)
+    val matchesFrom = dateFrom == null || (linkDate != null && !linkDate.isBefore(dateFrom))
+    val matchesTo = dateTo == null || (linkDate != null && !linkDate.isAfter(dateTo))
+    return matchesDomain && matchesFrom && matchesTo
+}
+
+private fun listingSelectionBase(item: ShaarliLink): String =
+    if (item.localId.isNotBlank()) "local-id:${item.localId}" else linkIdentityBase(item)
+
+internal fun listingSelectionKey(item: ShaarliLink, occurrence: Int = 0): String =
+    "${listingSelectionBase(item)}:$occurrence"
+
+internal fun listingSelectionKeys(items: List<ShaarliLink>): List<String> {
+    val occurrences = mutableMapOf<String, Int>()
+    return items.map { item ->
+        val base = listingSelectionBase(item)
+        val occurrence = occurrences[base] ?: 0
+        occurrences[base] = occurrence + 1
+        listingSelectionKey(item, occurrence)
     }
 }
 
@@ -681,6 +790,95 @@ private fun replaceDescriptionWithSummary(summary: String, existingDescription: 
     ExperimentalFoundationApi::class
 )
 @Composable
+private fun DashboardStat(label: String, value: String) {
+    Column(modifier = Modifier.padding(end = 20.dp)) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun ListingDashboard(
+    totalLinks: Int,
+    cachedLinks: Int,
+    pendingLinks: Int,
+    lastSyncLabel: String,
+    isOnline: Boolean?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        ),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.links_dashboard_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Default.Clear,
+                        contentDescription = stringResource(R.string.links_dashboard_hide_cd)
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState())
+            ) {
+                DashboardStat(
+                    label = stringResource(R.string.links_dashboard_total),
+                    value = totalLinks.toString()
+                )
+                DashboardStat(
+                    label = stringResource(R.string.links_dashboard_cache),
+                    value = cachedLinks.toString()
+                )
+                DashboardStat(
+                    label = stringResource(R.string.links_dashboard_pending),
+                    value = pendingLinks.toString()
+                )
+                DashboardStat(
+                    label = stringResource(R.string.links_dashboard_status),
+                    value = stringResource(
+                        when (isOnline) {
+                            true -> R.string.viability_badge_online
+                            false -> R.string.viability_badge_offline
+                            null -> R.string.viability_badge_checking
+                        }
+                    )
+                )
+            }
+            Text(
+                text = lastSyncLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+    }
+}
+
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalFoundationApi::class
+)
+@Composable
 fun LinksScreen(
     instanceLabel: String,
     isInstanceViable: Boolean? = null,
@@ -697,6 +895,9 @@ fun LinksScreen(
     fullSyncProgressText: String? = null,
     externalThumbRefreshTick: Int = 0,
     links: List<ShaarliLink>,
+    favoriteLinks: Set<String> = emptySet(),
+    favoriteInstanceUrl: String = "",
+    onToggleFavorite: (ShaarliLink) -> Unit = {},
     availableTags: List<ShaarliTagItem> = emptyList(),
     pendingSyncIds: Set<Int> = emptySet(),
     pendingSyncUrls: Set<String> = emptySet(),
@@ -716,6 +917,8 @@ fun LinksScreen(
     bearerToken: String? = null,
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
+    onAdvancedFiltersChange: (String, String, String) -> Unit = { _, _, _ -> },
+    onLoadExportLinks: suspend () -> List<ShaarliLink> = { emptyList() },
     onVisibilityChange: (LinkVisibility) -> Unit = {},
     onTagFilterInputChange: (String) -> Unit = {},
     onAddTagFilter: (String) -> Unit = {},
@@ -743,14 +946,24 @@ fun LinksScreen(
     onEditLink: (ShaarliLink) -> Unit = {},
     onApplySummaryOfflineFirst: ((ShaarliLink) -> Unit)? = null,
     onShareLink: (ShaarliLink) -> Unit = {},
-    onDeleteLink: (ShaarliLink) -> Unit = {}
+    onDeleteLink: (ShaarliLink) -> Unit = {},
+    onBulkTag: (List<ShaarliLink>, String) -> Unit = { _, _ -> },
+    onBulkDelete: (List<ShaarliLink>) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     val listState = rememberLazyListState()
-    val showScrollToTop by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 2 }
+    val gridState = rememberLazyGridState()
+    var displayDensity by rememberSaveable { mutableStateOf(ListingDensity.COMFORTABLE.name) }
+    val showScrollToTop by remember(displayDensity) {
+        derivedStateOf {
+            if (displayDensity == ListingDensity.GRID.name) {
+                gridState.firstVisibleItemIndex > 2
+            } else {
+                listState.firstVisibleItemIndex > 2
+            }
+        }
     }
 
     var previewLink by remember { mutableStateOf<ShaarliLink?>(null) }
@@ -759,8 +972,100 @@ fun LinksScreen(
     var quickMediaFilter by remember { mutableStateOf(QuickMediaFilter.NONE) }
     var sortOrder by remember { mutableStateOf(LinksSortOrder.DEFAULT) }
     var filtersExpanded by remember { mutableStateOf(false) }
+    var showDashboard by rememberSaveable { mutableStateOf(true) }
+    var searchDomain by rememberSaveable { mutableStateOf("") }
+    var searchDateFrom by rememberSaveable { mutableStateOf("") }
+    var searchDateTo by rememberSaveable { mutableStateOf("") }
     var hideThumbnails by remember(context) { mutableStateOf(ThumbnailPrefs.isHidden(context)) }
     var cardMenuLink by remember { mutableStateOf<ShaarliLink?>(null) }
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedLinkKeys by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var showBulkTagDialog by remember { mutableStateOf(false) }
+    var showBulkDeleteConfirm by remember { mutableStateOf(false) }
+    var bulkTagInput by rememberSaveable { mutableStateOf("") }
+    val exportViewModel = viewModel<ExportViewModel>()
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*")
+    ) { uri ->
+        val export = exportViewModel.pendingExport
+        if (uri != null && export != null) {
+            runCatching {
+                val content = if (export.format == LinkExportFormat.JSON) {
+                    linksToJson(export.links)
+                } else {
+                    linksToCsv(export.links)
+                }
+                context.contentResolver.openOutputStream(uri)?.use { output ->
+                    output.write(content.toByteArray(Charsets.UTF_8))
+                } ?: error("Impossible d’ouvrir la destination")
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.links_export_success, export.links.size)
+                    )
+                }
+            }.onFailure { error ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(error.message ?: context.getString(R.string.links_export_error))
+                }
+            }
+        }
+        exportViewModel.clear()
+    }
+
+    LaunchedEffect(exportViewModel.pendingExport, exportViewModel.pickerLaunchNeeded) {
+        val export = exportViewModel.pendingExport
+        if (export != null && exportViewModel.pickerLaunchNeeded) {
+            exportViewModel.markPickerLaunched()
+            exportLauncher.launch(exportFileName(export.format))
+        }
+    }
+
+    LaunchedEffect(exportViewModel.error, exportViewModel.errorMessage) {
+        val exportError = exportViewModel.error
+        if (exportError != null) {
+            val message = when (exportError) {
+                ExportViewModel.ExportError.EMPTY -> context.getString(R.string.links_export_empty)
+                ExportViewModel.ExportError.FAILURE -> exportViewModel.errorMessage
+                    ?: context.getString(R.string.links_export_error)
+            }
+            exportViewModel.clearError()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    fun requestExport(links: List<ShaarliLink>, format: LinkExportFormat) {
+        if (links.isEmpty()) return
+        exportViewModel.request(links, format)
+    }
+
+    fun shareLinks(linksToShare: List<ShaarliLink>) {
+        if (linksToShare.isEmpty()) return
+        val text = linksToShare.joinToString("\n\n") { link ->
+            if (link.title.isBlank()) link.url else "${link.title}\n${link.url}"
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(
+            Intent.createChooser(sendIntent, context.getString(R.string.links_share_selection_title))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    fun toggleLinkSelection(key: String) {
+        selectedLinkKeys = if (key in selectedLinkKeys) {
+            selectedLinkKeys - key
+        } else {
+            selectedLinkKeys + key
+        }
+    }
+
+    fun exitSelectionMode() {
+        selectionMode = false
+        selectedLinkKeys = emptyList()
+    }
 
     var isSyncingThumbnails by remember { mutableStateOf(false) }
     var thumbnailSyncJob by remember { mutableStateOf<Job?>(null) }
@@ -777,6 +1082,14 @@ fun LinksScreen(
     val cleanHiddenTag = remember(hiddenTagEnabled, hiddenTagName) {
         if (hiddenTagEnabled) hiddenTagName.trim().removePrefix("#") else ""
     }
+
+    LaunchedEffect(searchDomain, searchDateFrom, searchDateTo) {
+        delay(350L)
+        onAdvancedFiltersChange(searchDomain, searchDateFrom, searchDateTo)
+    }
+
+    fun isFavoriteLink(item: ShaarliLink): Boolean =
+        linkFavoriteKeys(item, favoriteInstanceUrl).any { it in favoriteLinks }
 
     val triggerVisibleThumbnailsSync: () -> Unit = {
         val visibleForSync = filterHiddenTagLinks(links, hiddenTagEnabled, hiddenTagName)
@@ -850,35 +1163,58 @@ fun LinksScreen(
         quickMediaFilter,
         sortOrder,
         hiddenTagEnabled,
-        hiddenTagName
+        hiddenTagName,
+        displayDensity
     ) {
-        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+        if (displayDensity == ListingDensity.GRID.name) {
+            if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+                gridState.scrollToItem(0)
+            }
+        } else if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
             listState.scrollToItem(0)
         }
     }
 
-    val displayedLinks = remember(
-        links,
-        quickMediaFilter,
-        sortOrder,
-        pendingSyncIds,
-        pendingSyncUrls,
-        effectiveThumbRefreshTick,
-        hiddenTagEnabled,
-        hiddenTagName
-    ) {
-        val guardFiltered = filterHiddenTagLinks(links, hiddenTagEnabled, hiddenTagName)
-        val filtered = when (quickMediaFilter) {
-            QuickMediaFilter.NONE -> guardFiltered
-            QuickMediaFilter.YOUTUBE -> guardFiltered.filter { extractYouTubeVideoId(it.url) != null }
-            QuickMediaFilter.WITH_THUMBNAIL -> guardFiltered.filter {
-                !EntryThumbnailResolver.resolveThumbnailUrl(it.url, it.description).isNullOrBlank()
-            }
-            QuickMediaFilter.PENDING_SYNC -> guardFiltered.filter { item ->
-                isPendingListingLink(item, pendingSyncIds, pendingSyncUrls)
+    fun filterLinksForDisplay(source: List<ShaarliLink>, applyBaseFilters: Boolean): List<ShaarliLink> {
+        if (!isListingDateFilterValid(searchDateFrom) || !isListingDateFilterValid(searchDateTo)) {
+            return emptyList()
+        }
+        val baseFiltered = if (applyBaseFilters) {
+            filterLinksForListing(
+                source = source,
+                query = searchQuery,
+                visibility = selectedVisibility,
+                tags = selectedTags,
+                hiddenTagEnabled = hiddenTagEnabled,
+                hiddenTag = hiddenTagName,
+                advancedDomain = searchDomain,
+                advancedDateFrom = searchDateFrom,
+                advancedDateTo = searchDateTo
+            )
+        } else {
+            filterHiddenTagLinks(source, hiddenTagEnabled, hiddenTagName).filter { item ->
+                linkMatchesAdvancedFilters(
+                    link = item,
+                    domain = searchDomain,
+                    dateFrom = parseListingFilterDate(searchDateFrom),
+                    dateTo = parseListingFilterDate(searchDateTo)
+                )
             }
         }
-        when (sortOrder) {
+        val filtered = when (quickMediaFilter) {
+            QuickMediaFilter.NONE -> baseFiltered
+            QuickMediaFilter.YOUTUBE -> baseFiltered.filter { extractYouTubeVideoId(it.url) != null }
+            QuickMediaFilter.WITH_THUMBNAIL -> baseFiltered.filter {
+                !EntryThumbnailResolver.resolveThumbnailUrl(it.url, it.description).isNullOrBlank()
+            }
+            QuickMediaFilter.PENDING_SYNC -> baseFiltered.filter { item ->
+                isPendingListingLink(item, pendingSyncIds, pendingSyncUrls)
+            }
+            QuickMediaFilter.FAVORITES -> baseFiltered.filter { item ->
+                isFavoriteLink(item)
+            }
+        }
+        val sorted = when (sortOrder) {
             LinksSortOrder.DEFAULT -> filtered
             LinksSortOrder.TITLE_ASC -> filtered.sortedBy {
                 it.title.ifBlank { it.url }.lowercase()
@@ -886,6 +1222,76 @@ fun LinksScreen(
             LinksSortOrder.WITH_DESC_FIRST -> filtered.sortedByDescending {
                 it.description.isNotBlank()
             }
+        }
+        return sorted.sortedBy { if (isFavoriteLink(it)) 0 else 1 }
+    }
+
+    val displayedLinks = remember(
+        links,
+        searchQuery,
+        selectedVisibility,
+        selectedTags,
+        quickMediaFilter,
+        sortOrder,
+        pendingSyncIds,
+        pendingSyncUrls,
+        favoriteLinks,
+        favoriteInstanceUrl,
+        searchDomain,
+        searchDateFrom,
+        searchDateTo,
+        effectiveThumbRefreshTick,
+        hiddenTagEnabled,
+        hiddenTagName
+    ) {
+        filterLinksForDisplay(links, applyBaseFilters = false)
+    }
+
+    fun requestExportFromLoader(format: LinkExportFormat) {
+        exportViewModel.loadAndRequest(
+            loader = {
+                val allLinks = onLoadExportLinks()
+                filterLinksForDisplay(allLinks, applyBaseFilters = true)
+            },
+            format = format
+        )
+    }
+
+    val displayedSelectionKeys = remember(displayedLinks) {
+        listingSelectionKeys(displayedLinks)
+    }
+
+    fun selectionKeyFor(item: ShaarliLink): String {
+        val identityIndex = displayedLinks.indexOfFirst { it === item }
+        val index = if (identityIndex >= 0) {
+            identityIndex
+        } else {
+            displayedLinks.indexOfFirst { it == item }
+        }
+        return if (index >= 0) displayedSelectionKeys[index] else listingSelectionKey(item)
+    }
+
+    val selectedLinks = displayedLinks.filterIndexed { index, _ ->
+        displayedSelectionKeys[index] in selectedLinkKeys
+    }
+
+    LaunchedEffect(
+        offset,
+        searchQuery,
+        selectedVisibility,
+        selectedTags,
+        quickMediaFilter,
+        searchDomain,
+        searchDateFrom,
+        searchDateTo,
+        sortOrder,
+        hiddenTagEnabled,
+        hiddenTagName,
+        favoriteLinks
+    ) {
+        if (selectedLinkKeys.isNotEmpty()) {
+            selectedLinkKeys = emptyList()
+            selectionMode = false
         }
     }
 
@@ -951,16 +1357,24 @@ fun LinksScreen(
     val hasActiveFilter = selectedTags.isNotEmpty() ||
         selectedVisibility != LinkVisibility.ALL ||
         searchQuery.isNotBlank() ||
+        searchDomain.isNotBlank() ||
+        searchDateFrom.isNotBlank() ||
+        searchDateTo.isNotBlank() ||
         quickMediaFilter != QuickMediaFilter.NONE ||
         sortOrder != LinksSortOrder.DEFAULT
     val activeFilterCount = selectedTags.size +
         (if (selectedVisibility != LinkVisibility.ALL) 1 else 0) +
         (if (searchQuery.isNotBlank()) 1 else 0) +
+        (if (searchDomain.isNotBlank()) 1 else 0) +
+        (if (searchDateFrom.isNotBlank() || searchDateTo.isNotBlank()) 1 else 0) +
         (if (quickMediaFilter != QuickMediaFilter.NONE) 1 else 0) +
         (if (sortOrder != LinksSortOrder.DEFAULT) 1 else 0)
     val clearAllFilters: () -> Unit = {
         quickMediaFilter = QuickMediaFilter.NONE
         sortOrder = LinksSortOrder.DEFAULT
+        searchDomain = ""
+        searchDateFrom = ""
+        searchDateTo = ""
         onClearAllFilters()
     }
     val lastSyncDateLabel = remember(lastSyncAtMs) {
@@ -1045,6 +1459,22 @@ fun LinksScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            if (selectionMode) {
+                                exitSelectionMode()
+                            } else {
+                                selectionMode = true
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = if (selectionMode) Icons.Default.Clear else Icons.Default.CheckBox,
+                            contentDescription = stringResource(
+                                if (selectionMode) R.string.links_selection_cancel_cd else R.string.links_selection_mode_cd
+                            )
+                        )
+                    }
                     ShaarliOverflowMenu(
                         onOpenSettings = onOpenSettingsDialog,
                         onOpenTags = onOpenTagsScreen,
@@ -1068,7 +1498,11 @@ fun LinksScreen(
                     SmallFloatingActionButton(
                         onClick = {
                             scope.launch {
-                                listState.animateScrollToItem(0)
+                                if (displayDensity == ListingDensity.GRID.name) {
+                                    gridState.animateScrollToItem(0)
+                                } else {
+                                    listState.animateScrollToItem(0)
+                                }
                             }
                         }
                     ) {
@@ -1101,6 +1535,28 @@ fun LinksScreen(
                     }
                 )
         ) {
+            if (showDashboard) {
+                ListingDashboard(
+                    totalLinks = totalCount ?: cachedLinksCount.coerceAtLeast(displayedLinks.size),
+                    cachedLinks = cachedLinksCount,
+                    pendingLinks = pendingSyncCount,
+                    lastSyncLabel = lastSyncLabel,
+                    isOnline = isInstanceViable,
+                    onDismiss = { showDashboard = false },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                )
+            } else {
+                TextButton(
+                    onClick = { showDashboard = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Text(stringResource(R.string.links_dashboard_show))
+                }
+            }
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
@@ -1253,6 +1709,17 @@ fun LinksScreen(
                     label = { Text(stringResource(R.string.links_badge_pending_sync)) }
                 )
                 FilterChip(
+                    selected = quickMediaFilter == QuickMediaFilter.FAVORITES,
+                    onClick = {
+                        quickMediaFilter = if (quickMediaFilter == QuickMediaFilter.FAVORITES) {
+                            QuickMediaFilter.NONE
+                        } else {
+                            QuickMediaFilter.FAVORITES
+                        }
+                    },
+                    label = { Text(stringResource(R.string.links_filter_favorites)) }
+                )
+                FilterChip(
                     selected = sortOrder != LinksSortOrder.DEFAULT,
                     onClick = {
                         sortOrder = when (sortOrder) {
@@ -1289,6 +1756,36 @@ fun LinksScreen(
                         selected = limit == pageSize,
                         onClick = { onPageSizeChange(pageSize) },
                         label = { Text(stringResource(R.string.links_page_size_option, pageSize)) }
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.links_display_density),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 4.dp)
+            ) {
+                ListingDensity.values().forEach { density ->
+                    FilterChip(
+                        selected = displayDensity == density.name,
+                        onClick = { displayDensity = density.name },
+                        label = {
+                            Text(
+                                stringResource(
+                                    when (density) {
+                                        ListingDensity.COMPACT -> R.string.links_density_compact
+                                        ListingDensity.COMFORTABLE -> R.string.links_density_comfortable
+                                        ListingDensity.GRID -> R.string.links_density_grid
+                                    }
+                                )
+                            )
+                        }
                     )
                 }
             }
@@ -1477,6 +1974,55 @@ fun LinksScreen(
                 }
             }
 
+            Text(
+                text = stringResource(R.string.links_advanced_search_title),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 10.dp)
+            )
+            OutlinedTextField(
+                value = searchDomain,
+                onValueChange = { searchDomain = it },
+                label = { Text(stringResource(R.string.links_filter_domain_label)) },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            )
+            OutlinedTextField(
+                value = searchDateFrom,
+                onValueChange = { searchDateFrom = it },
+                label = { Text(stringResource(R.string.links_filter_date_from)) },
+                placeholder = { Text("AAAA-MM-JJ") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            )
+            OutlinedTextField(
+                value = searchDateTo,
+                onValueChange = { searchDateTo = it },
+                label = { Text(stringResource(R.string.links_filter_date_to)) },
+                placeholder = { Text("AAAA-MM-JJ") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            )
+            if (!isListingDateFilterValid(searchDateFrom) || !isListingDateFilterValid(searchDateTo)) {
+                Text(
+                    text = stringResource(R.string.links_filter_date_invalid),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            Text(
+                text = stringResource(R.string.links_advanced_search_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+
             val visibilityFilterLabel = stringResource(
                 R.string.links_filter_visibility,
                 stringResource(
@@ -1491,6 +2037,7 @@ fun LinksScreen(
                 QuickMediaFilter.YOUTUBE -> stringResource(R.string.links_filter_youtube)
                 QuickMediaFilter.WITH_THUMBNAIL -> stringResource(R.string.links_filter_thumbnail)
                 QuickMediaFilter.PENDING_SYNC -> stringResource(R.string.links_badge_pending_sync)
+                QuickMediaFilter.FAVORITES -> stringResource(R.string.links_filter_favorites)
                 QuickMediaFilter.NONE -> ""
             }
             val sortFilterLabel = when (sortOrder) {
@@ -1538,6 +2085,29 @@ fun LinksScreen(
                             }
                         )
                     }
+                    if (searchDomain.isNotBlank()) {
+                        val domainLabel = stringResource(R.string.links_filter_domain, searchDomain)
+                        RemovableFilterChip(
+                            label = domainLabel,
+                            removeDescription = stringResource(R.string.links_remove_filter_cd, domainLabel),
+                            onRemove = { searchDomain = "" }
+                        )
+                    }
+                    if (searchDateFrom.isNotBlank() || searchDateTo.isNotBlank()) {
+                        val dateLabel = stringResource(
+                            R.string.links_filter_date_range,
+                            searchDateFrom.ifBlank { "…" },
+                            searchDateTo.ifBlank { "…" }
+                        )
+                        RemovableFilterChip(
+                            label = dateLabel,
+                            removeDescription = stringResource(R.string.links_remove_filter_cd, dateLabel),
+                            onRemove = {
+                                searchDateFrom = ""
+                                searchDateTo = ""
+                            }
+                        )
+                    }
                     selectedTags.filterNot {
                         isHiddenTagName(it, hiddenTagEnabled, hiddenTagName)
                     }.forEach { tag ->
@@ -1564,6 +2134,18 @@ fun LinksScreen(
                         },
                         label = { Text(stringResource(R.string.links_reset_filters)) }
                     )
+                    TextButton(
+                        enabled = !isLoading && !exportViewModel.isLoading,
+                        onClick = { requestExportFromLoader(LinkExportFormat.JSON) }
+                    ) {
+                        Text(stringResource(R.string.links_export_search_json))
+                    }
+                    TextButton(
+                        enabled = !isLoading && !exportViewModel.isLoading,
+                        onClick = { requestExportFromLoader(LinkExportFormat.CSV) }
+                    ) {
+                        Text(stringResource(R.string.links_export_search_csv))
+                    }
                 }
             }
 
@@ -1613,6 +2195,72 @@ fun LinksScreen(
                                     stringResource(R.string.links_retry_connection)
                                 }
                             )
+                        }
+                    }
+                }
+            }
+
+            if (selectionMode) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = stringResource(R.string.links_selection_count, selectedLinks.size),
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    selectedLinkKeys = displayedSelectionKeys.distinct()
+                                }
+                            ) {
+                                Text(stringResource(R.string.links_select_all))
+                            }
+                            TextButton(onClick = ::exitSelectionMode) {
+                                Text(stringResource(R.string.action_cancel))
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            TextButton(
+                                enabled = selectedLinks.isNotEmpty(),
+                                onClick = { showBulkTagDialog = true }
+                            ) {
+                                Text(stringResource(R.string.links_bulk_tag))
+                            }
+                            TextButton(
+                                enabled = selectedLinks.isNotEmpty(),
+                                onClick = { shareLinks(selectedLinks) }
+                            ) {
+                                Text(stringResource(R.string.links_action_share))
+                            }
+                            TextButton(
+                                enabled = selectedLinks.isNotEmpty(),
+                                onClick = { showBulkDeleteConfirm = true }
+                            ) {
+                                Text(stringResource(R.string.links_action_delete))
+                            }
+                            TextButton(
+                                enabled = selectedLinks.isNotEmpty() && !exportViewModel.isLoading,
+                                onClick = { requestExport(selectedLinks, LinkExportFormat.JSON) }
+                            ) {
+                                Text(stringResource(R.string.links_export_json))
+                            }
+                            TextButton(
+                                enabled = selectedLinks.isNotEmpty() && !exportViewModel.isLoading,
+                                onClick = { requestExport(selectedLinks, LinkExportFormat.CSV) }
+                            ) {
+                                Text(stringResource(R.string.links_export_csv))
+                            }
                         }
                     }
                 }
@@ -1686,19 +2334,26 @@ fun LinksScreen(
                     val privateLabel = stringResource(R.string.links_visibility_private)
                     val publicLabel = stringResource(R.string.links_visibility_public)
                     val pendingSyncLabel = stringResource(R.string.links_badge_pending_sync)
+                    val isCompactDensity = displayDensity == ListingDensity.COMPACT.name
+                    val collapsedTagLimit = if (isCompactDensity) 1 else 2
 
-                    LazyColumn(
+                    if (displayDensity != ListingDensity.GRID.name) {
+                        LazyColumn(
                         state = listState,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(displayedLinks, key = { "${it.id}-${it.url}" }) { item ->
+                        itemsIndexed(
+                            displayedLinks,
+                            key = { index, _ -> displayedSelectionKeys[index] }
+                        ) { _, item ->
                             val isPendingSync = isPendingListingLink(
                                 item = item,
                                 pendingSyncIds = pendingSyncIds,
                                 pendingSyncUrls = pendingSyncUrls
                             )
+                            val isFavorite = isFavoriteLink(item)
                             val ytVideoId = remember(item.url) { extractYouTubeVideoId(item.url) }
                             val resolvedThumbUrl = remember(item.url, item.description, effectiveThumbRefreshTick) {
                                 EntryThumbnailResolver.resolveThumbnailUrl(item.url, item.description)
@@ -1712,16 +2367,20 @@ fun LinksScreen(
                                     .fillMaxWidth()
                                     .combinedClickable(
                                         onClick = {
-                                            ShaarliDiagLog.diag("OPEN_LINK id=${item.id} url=${item.url}")
-                                            openLinkInBrowser(
-                                                context = context,
-                                                rawUrl = item.url,
-                                                scope = scope,
-                                                snackbarHostState = snackbarHostState,
-                                                emptyUrlMessage = emptyUrlMsg,
-                                                unsupportedSchemeMessage = unsupportedSchemeMsg,
-                                                noBrowserMessage = noBrowserMsg
-                                            )
+                                            if (selectionMode) {
+                                                toggleLinkSelection(selectionKeyFor(item))
+                                            } else {
+                                                ShaarliDiagLog.diag("OPEN_LINK id=${item.id} url=${item.url}")
+                                                openLinkInBrowser(
+                                                    context = context,
+                                                    rawUrl = item.url,
+                                                    scope = scope,
+                                                    snackbarHostState = snackbarHostState,
+                                                    emptyUrlMessage = emptyUrlMsg,
+                                                    unsupportedSchemeMessage = unsupportedSchemeMsg,
+                                                    noBrowserMessage = noBrowserMsg
+                                                )
+                                            }
                                         },
                                         onLongClick = {
                                             ShaarliDiagLog.diag("PREVIEW_OPEN id=${item.id} tags=${item.tags.size} url=${item.url}")
@@ -1735,11 +2394,17 @@ fun LinksScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
+                                            if (selectionMode) {
+                                                Checkbox(
+                                                    checked = selectionKeyFor(item) in selectedLinkKeys,
+                                                    onCheckedChange = { toggleLinkSelection(selectionKeyFor(item)) }
+                                                )
+                                            }
                                             Text(
                                                 text = item.title.ifBlank { item.url },
                                                 style = MaterialTheme.typography.titleMedium,
                                                 fontWeight = FontWeight.Medium,
-                                                maxLines = 2,
+                                                maxLines = if (isCompactDensity) 1 else 2,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -1803,6 +2468,14 @@ fun LinksScreen(
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
+                                            if (isFavorite) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Star,
+                                                    contentDescription = stringResource(R.string.links_favorite_cd),
+                                                    tint = MaterialTheme.colorScheme.tertiary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                             Icon(
                                                 imageVector = if (item.isPrivate) {
                                                     Icons.Default.Lock
@@ -1851,7 +2524,13 @@ fun LinksScreen(
                                     EntryThumbnail(
                                         linkUrl = item.url,
                                         description = item.description,
-                                        height = if (cardExpanded) 160.dp else 96.dp,
+                                        height = if (cardExpanded) {
+                                            160.dp
+                                        } else if (isCompactDensity) {
+                                            64.dp
+                                        } else {
+                                            96.dp
+                                        },
                                         refreshKey = effectiveThumbRefreshTick,
                                         showThumbnails = !hideThumbnails,
                                         contentDescription = stringResource(
@@ -1865,12 +2544,18 @@ fun LinksScreen(
                                         Spacer(modifier = Modifier.height(4.dp))
                                         MarkdownDescriptionText(
                                             markdown = item.description,
-                                            maxLines = if (cardExpanded) Int.MAX_VALUE else 2,
+                                            maxLines = if (cardExpanded) {
+                                                Int.MAX_VALUE
+                                            } else if (isCompactDensity) {
+                                                1
+                                            } else {
+                                                2
+                                            },
                                             compact = !cardExpanded,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    if (item.description.isNotBlank() || item.tags.size > 2) {
+                                    if (item.description.isNotBlank() || item.tags.size > collapsedTagLimit) {
                                         TextButton(
                                             onClick = { cardExpanded = !cardExpanded },
                                             modifier = Modifier.heightIn(min = 48.dp)
@@ -1878,8 +2563,8 @@ fun LinksScreen(
                                             Text(
                                                 text = when {
                                                     cardExpanded -> stringResource(R.string.links_show_less)
-                                                    item.description.isBlank() && item.tags.size > 2 ->
-                                                        stringResource(R.string.links_more_tags, item.tags.size - 2)
+                                                    item.description.isBlank() && item.tags.size > collapsedTagLimit ->
+                                                        stringResource(R.string.links_more_tags, item.tags.size - collapsedTagLimit)
                                                     else -> stringResource(R.string.links_show_more)
                                                 }
                                             )
@@ -1888,7 +2573,7 @@ fun LinksScreen(
                                     if (item.tags.isNotEmpty()) {
                                         Spacer(modifier = Modifier.height(6.dp))
                                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            item.tags.take(if (cardExpanded) Int.MAX_VALUE else 2).forEach { tag ->
+                                            item.tags.take(if (cardExpanded) Int.MAX_VALUE else collapsedTagLimit).forEach { tag ->
                                                 AssistChip(
                                                     onClick = {
                                                         ShaarliDiagLog.diag("TAG_FILTER_SELECT source=card id=${item.id} tag=$tag")
@@ -1930,14 +2615,154 @@ fun LinksScreen(
                             }
                         }
                     }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            state = gridState,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(top = 8.dp, bottom = 84.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            gridItemsIndexed(
+                                displayedLinks,
+                                key = { index, _ -> displayedSelectionKeys[index] }
+                            ) { _, item ->
+                                val isPendingSync = isPendingListingLink(
+                                    item = item,
+                                    pendingSyncIds = pendingSyncIds,
+                                    pendingSyncUrls = pendingSyncUrls
+                                )
+                                GridLinkCard(
+                                    item = item,
+                                    isFavorite = isFavoriteLink(item),
+                                    isPendingSync = isPendingSync,
+                                    selectionMode = selectionMode,
+                                    selected = selectionKeyFor(item) in selectedLinkKeys,
+                                    hideThumbnails = hideThumbnails,
+                                    externalThumbRefreshTick = effectiveThumbRefreshTick,
+                                    onClick = {
+                                        if (selectionMode) {
+                                            toggleLinkSelection(selectionKeyFor(item))
+                                        } else {
+                                            openLinkInBrowser(
+                                                context = context,
+                                                rawUrl = item.url,
+                                                scope = scope,
+                                                snackbarHostState = snackbarHostState,
+                                                emptyUrlMessage = emptyUrlMsg,
+                                                unsupportedSchemeMessage = unsupportedSchemeMsg,
+                                                noBrowserMessage = noBrowserMsg
+                                            )
+                                        }
+                                    },
+                                    onLongClick = { previewLink = item },
+                                    onToggleSelection = { toggleLinkSelection(selectionKeyFor(item)) },
+                                    onEdit = { onEditLink(item) },
+                                    onMore = { cardMenuLink = item },
+                                    onAddTagFilter = onAddTagFilter
+                                )
+                            }
+                            item(
+                                key = "pagination-controls",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        enabled = hasPrevious && !isLoading,
+                                        onClick = onPreviousPage
+                                    ) {
+                                        Text(stringResource(R.string.links_page_previous))
+                                    }
+                                    Text(
+                                        text = pageText,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Button(
+                                        enabled = hasNext && !isLoading,
+                                        onClick = onNextPage
+                                    ) {
+                                        Text(stringResource(R.string.links_page_next))
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
+    if (showBulkTagDialog) {
+        AlertDialog(
+            onDismissRequest = { showBulkTagDialog = false },
+            title = { Text(stringResource(R.string.links_bulk_tag_title)) },
+            text = {
+                OutlinedTextField(
+                    value = bulkTagInput,
+                    onValueChange = { bulkTagInput = it.removePrefix("#") },
+                    label = { Text(stringResource(R.string.links_bulk_tag_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = bulkTagInput.trim().removePrefix("#").isNotEmpty() && selectedLinks.isNotEmpty(),
+                    onClick = {
+                        onBulkTag(selectedLinks, bulkTagInput.trim().removePrefix("#"))
+                        bulkTagInput = ""
+                        showBulkTagDialog = false
+                        exitSelectionMode()
+                    }
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkTagDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (showBulkDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showBulkDeleteConfirm = false },
+            title = { Text(stringResource(R.string.links_bulk_delete_title)) },
+            text = {
+                Text(stringResource(R.string.links_bulk_delete_message, selectedLinks.size))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onBulkDelete(selectedLinks)
+                        showBulkDeleteConfirm = false
+                        exitSelectionMode()
+                    }
+                ) {
+                    Text(stringResource(R.string.links_action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkDeleteConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
     cardMenuLink?.let { link ->
         val linkYoutubeId = extractYouTubeVideoId(link.url)
         val linkThumbnailUrl = EntryThumbnailResolver.resolveThumbnailUrl(link.url, link.description)
+        val linkIsFavorite = isFavoriteLink(link)
         ModalBottomSheet(
             onDismissRequest = { cardMenuLink = null },
             modifier = Modifier.navigationBarsPadding()
@@ -1972,6 +2797,28 @@ fun LinksScreen(
                     onClick = {
                         cardMenuLink = null
                         onEditLink(link)
+                    }
+                )
+                CardActionRow(
+                    icon = if (linkIsFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                    label = stringResource(
+                        if (linkIsFavorite) R.string.links_unfavorite_action else R.string.links_favorite_action
+                    ),
+                    onClick = {
+                        cardMenuLink = null
+                        onToggleFavorite(link)
+                    }
+                )
+                CardActionRow(
+                    icon = Icons.Default.CheckBox,
+                    label = stringResource(R.string.links_select_action),
+                    onClick = {
+                        cardMenuLink = null
+                        selectionMode = true
+                        val selectionKey = selectionKeyFor(link)
+                        if (selectionKey !in selectedLinkKeys) {
+                            selectedLinkKeys = selectedLinkKeys + selectionKey
+                        }
                     }
                 )
                 if (linkYoutubeId != null) {
@@ -2147,6 +2994,162 @@ fun LinksScreen(
                 onEditLink(target)
             }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+private fun GridLinkCard(
+    item: ShaarliLink,
+    isFavorite: Boolean,
+    isPendingSync: Boolean,
+    selectionMode: Boolean,
+    selected: Boolean,
+    hideThumbnails: Boolean,
+    externalThumbRefreshTick: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleSelection: () -> Unit,
+    onEdit: () -> Unit,
+    onMore: () -> Unit,
+    onAddTagFilter: (String) -> Unit
+) {
+    var expanded by remember(item.id, item.url) { mutableStateOf(false) }
+    val privateLabel = stringResource(R.string.links_visibility_private)
+    val publicLabel = stringResource(R.string.links_visibility_public)
+    val pendingSyncLabel = stringResource(R.string.links_badge_pending_sync)
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+    ) {
+        Column(modifier = Modifier.padding(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onToggleSelection() }
+                    )
+                }
+                Text(
+                    text = item.title.ifBlank { item.url },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = stringResource(R.string.links_action_edit),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onMore,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.links_more_actions_cd)
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(top = 2.dp)
+            ) {
+                Icon(
+                    imageVector = if (isPendingSync) Icons.Default.Sync else Icons.Default.CloudDone,
+                    contentDescription = if (isPendingSync) {
+                        pendingSyncLabel
+                    } else {
+                        stringResource(R.string.links_synced_data_notice)
+                    },
+                    tint = if (isPendingSync) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.size(16.dp)
+                )
+                if (isFavorite) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = stringResource(R.string.links_favorite_cd),
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Icon(
+                    imageVector = if (item.isPrivate) Icons.Default.Lock else Icons.Default.Public,
+                    contentDescription = if (item.isPrivate) privateLabel else publicLabel,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = item.url,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            EntryThumbnail(
+                linkUrl = item.url,
+                description = item.description,
+                height = if (expanded) 180.dp else 120.dp,
+                refreshKey = externalThumbRefreshTick,
+                showThumbnails = !hideThumbnails,
+                contentDescription = stringResource(
+                    R.string.thumbnail_preview_for_cd,
+                    item.title.ifBlank { item.url }
+                ),
+                showUnavailable = expanded,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+            if (item.description.isNotBlank()) {
+                MarkdownDescriptionText(
+                    markdown = item.description,
+                    maxLines = if (expanded) Int.MAX_VALUE else 2,
+                    compact = !expanded,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (item.description.isNotBlank() || item.tags.size > 2) {
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = if (expanded) {
+                            stringResource(R.string.links_show_less)
+                        } else {
+                            stringResource(R.string.links_show_more)
+                        }
+                    )
+                }
+            }
+            if (item.tags.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    item.tags.take(if (expanded) Int.MAX_VALUE else 2).forEach { tag ->
+                        AssistChip(
+                            onClick = { onAddTagFilter(tag) },
+                            label = { Text("#$tag") }
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

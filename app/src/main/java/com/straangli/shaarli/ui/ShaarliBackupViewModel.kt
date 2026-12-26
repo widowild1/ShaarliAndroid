@@ -130,7 +130,8 @@ class ShaarliBackupViewModel(
         isPrivate = isPrivate,
         created = created,
         updated = updated,
-        shorturl = shorturl
+        shorturl = shorturl,
+        localId = localId
     )
 
     private fun exportLinksViaRestApi(

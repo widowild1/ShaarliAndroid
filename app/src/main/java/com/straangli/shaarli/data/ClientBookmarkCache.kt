@@ -103,40 +103,55 @@ class ClientBookmarkCache(context: Context) {
                             isPrivate = privateFlag,
                             created = cleanDateString(obj.optString("created", "")),
                             updated = cleanDateString(obj.optString("updated", "")),
-                            shorturl = obj.optString("shorturl", "").trim()
+                            shorturl = obj.optString("shorturl", "").trim(),
+                            localId = obj.optString("localId", "").trim()
                         )
                     )
                 }
-            }.also { memoryLinks = it }
+            }.also { parsed ->
+                val identified = parsed.map(::migrateLocalIdentity)
+                memoryLinks = identified
+                if (identified != parsed) saveLinks(identified)
+            }
         }.getOrDefault(emptyList())
     }
 
     fun saveLinks(items: List<ShaarliLink>) = synchronized(lock) {
-        val existingById = (memoryLinks ?: emptyList()).associateBy { it.id }
+        val existingLinks = memoryLinks ?: emptyList()
+        val existingById = existingLinks.associateBy { it.id }
         val deduped = linkedMapOf<String, ShaarliLink>()
         for (link in items) {
-            val cleanUrl = link.url.trim()
+            val previous = existingLinks.firstOrNull { linksHaveSameIdentity(it, link) }
+            val identifiedLink = ensureLocalIdentity(
+                if (link.localId.isBlank()) link.copy(localId = previous?.localId.orEmpty()) else link
+            )
+            val cleanUrl = identifiedLink.url.trim()
             val key = when {
-                link.id != 0 -> "id:${link.id}"
+                identifiedLink.id != 0 -> "id:${identifiedLink.id}"
+                identifiedLink.localId.isNotBlank() -> "local:${identifiedLink.localId}"
                 cleanUrl.isNotEmpty() -> "url:${cleanUrl.lowercase()}"
                 else -> "idx:${deduped.size}"
             }
             if (key !in deduped) {
-                val prev = if (link.id != 0) existingById[link.id] else null
-                val cleanCreated = cleanDateString(link.created)
+                val prev = if (identifiedLink.id != 0) {
+                    existingById[identifiedLink.id] ?: previous
+                } else {
+                    previous
+                }
+                val cleanCreated = cleanDateString(identifiedLink.created)
                 val finalCreated = if (cleanCreated.isBlank() && prev != null) {
                     cleanDateString(prev.created)
                 } else {
                     cleanCreated
                 }
-                val cleanUpdated = cleanDateString(link.updated)
+                val cleanUpdated = cleanDateString(identifiedLink.updated)
                 val finalUpdated = if (cleanUpdated.isBlank() && prev != null) {
                     cleanDateString(prev.updated)
                 } else {
                     cleanUpdated
                 }
-                val cleanShorturl = link.shorturl.trim().ifBlank { prev?.shorturl.orEmpty().trim() }
-                deduped[key] = link.copy(
+                val cleanShorturl = identifiedLink.shorturl.trim().ifBlank { prev?.shorturl.orEmpty().trim() }
+                deduped[key] = identifiedLink.copy(
                     created = finalCreated,
                     updated = finalUpdated,
                     shorturl = cleanShorturl
@@ -159,18 +174,16 @@ class ClientBookmarkCache(context: Context) {
                         .put("created", cleanDateString(link.created))
                         .put("updated", cleanDateString(link.updated))
                         .put("shorturl", link.shorturl.trim())
+                        .put("localId", link.localId.trim())
                 )
             }
             writeAtomicallyIfWithinLimit(linksFile, array.toString())
         }
     }
 
-    fun upsertLink(link: ShaarliLink) = synchronized(lock) {
+    fun upsertLink(link: ShaarliLink, original: ShaarliLink = link) = synchronized(lock) {
         val current = loadLinks()
-        val existingMatch = current.firstOrNull {
-            (link.id != 0 && it.id == link.id) ||
-                (link.url.isNotBlank() && it.url.equals(link.url, ignoreCase = true))
-        }
+        val existingMatch = current.firstOrNull { linksHaveSameIdentity(it, original) }
         val mergedLink = if (
             cleanDateString(link.created).isBlank() &&
             existingMatch != null &&
@@ -188,17 +201,39 @@ class ClientBookmarkCache(context: Context) {
                 shorturl = link.shorturl.trim().ifBlank { existingMatch?.shorturl.orEmpty().trim().orEmpty() }
             )
         }
-        val updated = if (current.any { it.id == mergedLink.id && mergedLink.id != 0 }) {
-            current.map { if (it.id == mergedLink.id) mergedLink else it }
+        val identifiedMatch = if (mergedLink.localId.isBlank()) {
+            mergedLink.copy(localId = original.localId.ifBlank { existingMatch?.localId.orEmpty() })
         } else {
-            listOf(mergedLink) + current.filterNot { it.url == mergedLink.url && it.url.isNotBlank() }
+            mergedLink
+        }
+        val updated = if (current.any {
+                linksHaveSameIdentity(it, original) || linksHaveSameIdentity(it, identifiedMatch)
+            }
+        ) {
+            current.map {
+                if (linksHaveSameIdentity(it, original) || linksHaveSameIdentity(it, identifiedMatch)) {
+                    identifiedMatch
+                } else {
+                    it
+                }
+            }
+        } else {
+            listOf(identifiedMatch) + current.filterNot {
+                linksHaveSameIdentity(it, original) || linksHaveSameIdentity(it, identifiedMatch)
+            }
         }
         saveLinks(updated)
     }
 
     fun removeLink(linkId: Int) = synchronized(lock) {
+        if (linkId <= 0) return@synchronized
         val current = loadLinks()
         saveLinks(current.filterNot { it.id == linkId })
+    }
+
+    fun removeLink(link: ShaarliLink) = synchronized(lock) {
+        val current = loadLinks()
+        saveLinks(current.filterNot { linksHaveSameIdentity(it, link) })
     }
 
     fun loadTags(): List<ShaarliTagItem> = synchronized(lock) {
