@@ -1617,6 +1617,7 @@ fun LinksScreen(
                                         MarkdownDescriptionText(
                                             markdown = item.description,
                                             maxLines = if (cardExpanded) Int.MAX_VALUE else 2,
+                                            compact = !cardExpanded,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
@@ -2343,6 +2344,7 @@ private fun MarkdownDescriptionText(
     markdown: String,
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
+    compact: Boolean = false,
     overflow: TextOverflow = TextOverflow.Clip
 ) {
     val heading1Style = MaterialTheme.typography.titleMedium
@@ -2360,8 +2362,15 @@ private fun MarkdownDescriptionText(
         )
     }
 
-    val visibleBlocks = remember(blocks, maxLines) {
-        if (maxLines == Int.MAX_VALUE) blocks else blocks.take(maxLines * 2)
+    val visibleBlocks = remember(blocks, maxLines, compact) {
+        when {
+            compact -> blocks.filterIsInstance<MarkdownBlock.LineBlock>()
+                .firstOrNull { it.text.isNotBlank() }
+                ?.let(::listOf)
+                .orEmpty()
+            maxLines == Int.MAX_VALUE -> blocks
+            else -> blocks.take(maxLines * 2)
+        }
     }
 
     Column(
@@ -2456,7 +2465,11 @@ private fun MarkdownDescriptionText(
                             } else {
                                 MaterialTheme.colorScheme.onSurface
                             },
-                            maxLines = if (maxLines == Int.MAX_VALUE) Int.MAX_VALUE else 3,
+                            maxLines = when {
+                                compact -> 2
+                                maxLines == Int.MAX_VALUE -> Int.MAX_VALUE
+                                else -> 3
+                            },
                             overflow = overflow
                         )
                     }
