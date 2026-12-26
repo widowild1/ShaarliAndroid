@@ -97,6 +97,7 @@
     <string name="links_error_no_browser">Aucun navigateur disponible pour ouvrir ce lien.</string>
     <string name="links_manage_tags_cd">Gérer les tags</string>
     <string name="links_search_placeholder_short">Rechercher un lien...</string>
+    <string name="links_search_local_hint">Résultats locaux — appuyez sur Recherche pour interroger l’instance.</string>
     <string name="links_clear_cd">Effacer</string>
     <string name="links_filter_tag_placeholder">Filtrer par tag...</string>
     <string name="links_clear_tag_cd">Effacer tag</string>
@@ -149,10 +150,17 @@
     <string name="links_pending_sync_count">%1$d opération(s) en attente</string>
     <string name="links_sync_in_progress_notice">Synchronisation en cours…</string>
     <string name="links_more_actions_cd">Plus d’actions pour cette entrée</string>
+    <string name="links_show_more">Afficher plus</string>
+    <string name="links_show_less">Afficher moins</string>
+    <string name="links_more_tags">+%1$d tag(s)</string>
+    <string name="links_card_actions_title">Actions pour : %1$s</string>
     <string name="links_offline_recent_refresh">Hors ligne : impossible de rafraîchir les dernières entrées</string>
     <string name="links_recent_refreshed">Dernières entrées mises à jour (%1$d)</string>
     <string name="links_partial_sync_resume">Synchronisation partielle : reprise à l’offset %1$d</string>
     <string name="links_edit_online_failed">La mise à jour en ligne a échoué. Réessayez.</string>
+    <string name="links_retry">Réessayer</string>
+    <string name="links_retry_connection">Réessayer la connexion</string>
+    <string name="links_offline_error_hint">Vous êtes hors ligne. Vérifiez votre connexion puis réessayez.</string>
 
     <!-- Entrées par période (Jour / Semaine / Mois) -->
     <string name="period_screen_daily_title">Quotidien (%1$d)</string>
@@ -187,6 +195,9 @@
     <string name="links_full_sync_thumbnails_progress">%1$d / %2$d (%3$d %%)</string>
     <string name="links_sync_dialog_title">Synchronisation</string>
     <string name="links_sync_dialog_desc">Choisissez l\'opération de synchronisation à lancer :</string>
+    <string name="links_refresh_page">Actualiser la page</string>
+    <string name="links_refresh_page_desc">Recharge uniquement les entrées visibles.</string>
+    <string name="links_cancel_sync">Annuler la synchronisation</string>
     <string name="links_sync_thumbnails_desc">Actualise les vignettes des liens visibles (%1$d liens).</string>
     <string name="links_force_full_sync_desc">Relit toutes les pages depuis l\'instance sans s\'arrêter au cache.</string>
 
@@ -309,7 +320,7 @@
     <string name="menu_sync_options">Synchronisation</string>
     <string name="menu_daily">Daily</string>
     <string name="menu_sync_thumbnails">Synchroniser les vignettes</string>
-    <string name="menu_force_full_sync">Scan complet du cache</string>
+    <string name="menu_force_full_sync">Synchroniser tout le cache</string>
     <string name="menu_refresh_last_20">Rafraîchir les 20 dernières entrées</string>
     <string name="links_refresh_last_20_desc">Met à jour uniquement les 20 entrées les plus récentes.</string>
     <string name="menu_activity_instance">Activité &amp; instance</string>

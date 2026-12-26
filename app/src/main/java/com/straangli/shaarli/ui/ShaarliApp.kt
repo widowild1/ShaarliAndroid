@@ -818,6 +818,14 @@ fun ShaarliApp(
         }
     }
 
+    fun cancelFullSync() {
+        fullSyncJob?.cancel()
+        fullSyncJob = null
+        isFullSyncing = false
+        isSyncingSyncThumbnails = false
+        fullSyncProgressText = null
+    }
+
     fun triggerFullLinksCacheSync(
         notifyOnCompletion: Boolean = true,
         incremental: Boolean = false,
@@ -1247,14 +1255,16 @@ fun ShaarliApp(
                 tags = selectedTags,
                 pageOffset = 0
             )
-            delay(450L)
-            triggerLinksLoad(
-                query = newQuery,
-                visibility = selectedVisibility,
-                tags = selectedTags,
-                pageOffset = 0,
-                preferCacheFirst = false
-            )
+            if (newQuery.isBlank()) {
+                delay(300L)
+                triggerLinksLoad(
+                    query = newQuery,
+                    visibility = selectedVisibility,
+                    tags = selectedTags,
+                    pageOffset = 0,
+                    preferCacheFirst = false
+                )
+            }
         }
     }
 
@@ -1519,6 +1529,7 @@ fun ShaarliApp(
                     offset = nextOffset
                     triggerLinksLoad(pageOffset = nextOffset)
                 },
+                onCancelFullSync = ::cancelFullSync,
                 onRefresh = {
                     scope.launch {
                         val hasNet = offlineSyncManager.checkCurrentConnectivity()

@@ -40,11 +40,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.straangli.shaarli.data.ShaarliConfig
@@ -598,12 +601,14 @@ fun AddLinkDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val fetchingDescriptionCd = stringResource(R.string.action_fetching_description)
+    val summarizingAiCd = stringResource(R.string.links_summarizing_ai)
 
-    var url by remember(initialUrl) { mutableStateOf(initialUrl) }
-    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
-    var description by remember { mutableStateOf("") }
-    var tagInput by remember { mutableStateOf("") }
-    var tags by remember(initialUrl, autoDateTagEnabled, autoDateTagPattern) {
+    var url by rememberSaveable(initialUrl) { mutableStateOf(initialUrl) }
+    var title by rememberSaveable(initialTitle) { mutableStateOf(initialTitle) }
+    var description by rememberSaveable { mutableStateOf("") }
+    var tagInput by rememberSaveable { mutableStateOf("") }
+    var tags by rememberSaveable(initialUrl, autoDateTagEnabled, autoDateTagPattern) {
         mutableStateOf(
             resolveDateTagIfNeeded(
                 existingTags = emptyList(),
@@ -629,7 +634,7 @@ fun AddLinkDialog(
             }
         }
     }
-    var isPrivate by remember(defaultPrivate) { mutableStateOf(defaultPrivate) }
+    var isPrivate by rememberSaveable(defaultPrivate) { mutableStateOf(defaultPrivate) }
     var isFetchingMeta by remember { mutableStateOf(false) }
     var isGeneratingAi by remember { mutableStateOf(false) }
     var generatedAiSummary by remember { mutableStateOf<String?>(null) }
@@ -731,7 +736,8 @@ fun AddLinkDialog(
                             CircularProgressIndicator(
                                 modifier = Modifier
                                     .size(16.dp)
-                                    .padding(end = 6.dp),
+                                    .padding(end = 6.dp)
+                                    .semantics { contentDescription = fetchingDescriptionCd },
                                 strokeWidth = 2.dp
                             )
                             Text(stringResource(R.string.dialog_reading_short), maxLines = 1)
@@ -779,7 +785,8 @@ fun AddLinkDialog(
                             CircularProgressIndicator(
                                 modifier = Modifier
                                     .size(16.dp)
-                                    .padding(end = 6.dp),
+                                    .padding(end = 6.dp)
+                                    .semantics { contentDescription = summarizingAiCd },
                                 strokeWidth = 2.dp
                             )
                             Text(stringResource(R.string.dialog_ai_loading_short), maxLines = 1)
@@ -1020,17 +1027,19 @@ fun EditLinkDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val fetchingDescriptionCd = stringResource(R.string.action_fetching_description)
+    val summarizingAiCd = stringResource(R.string.links_summarizing_ai)
 
-    var url by remember(link.id) { mutableStateOf(link.url) }
-    var title by remember(link.id) { mutableStateOf(link.title) }
-    var description by remember(link.id) { mutableStateOf(link.description) }
-    var tagInput by remember(link.id) { mutableStateOf("") }
-    var tags by remember(link.id) { mutableStateOf(link.tags) }
-    var isPrivate by remember(link.id) { mutableStateOf(link.isPrivate) }
+    var url by rememberSaveable(link.id) { mutableStateOf(link.url) }
+    var title by rememberSaveable(link.id) { mutableStateOf(link.title) }
+    var description by rememberSaveable(link.id) { mutableStateOf(link.description) }
+    var tagInput by rememberSaveable(link.id) { mutableStateOf("") }
+    var tags by rememberSaveable(link.id) { mutableStateOf(link.tags) }
+    var isPrivate by rememberSaveable(link.id) { mutableStateOf(link.isPrivate) }
     var isSaving by remember { mutableStateOf(false) }
     var isFetchingMeta by remember { mutableStateOf(false) }
     var isGeneratingAi by remember { mutableStateOf(false) }
-    var generatedAiSummary by remember(link.id) { mutableStateOf<String?>(null) }
+    var generatedAiSummary by rememberSaveable(link.id) { mutableStateOf<String?>(null) }
     var saveError by remember { mutableStateOf<String?>(null) }
 
     val effectiveInstanceUrl = remember(instanceUrl, link.instanceUrl) {
@@ -1110,7 +1119,8 @@ fun EditLinkDialog(
                             CircularProgressIndicator(
                                 modifier = Modifier
                                     .size(16.dp)
-                                    .padding(end = 6.dp),
+                                    .padding(end = 6.dp)
+                                    .semantics { contentDescription = fetchingDescriptionCd },
                                 strokeWidth = 2.dp
                             )
                             Text(stringResource(R.string.dialog_reading_short), maxLines = 1)
@@ -1158,7 +1168,8 @@ fun EditLinkDialog(
                             CircularProgressIndicator(
                                 modifier = Modifier
                                     .size(16.dp)
-                                    .padding(end = 6.dp),
+                                    .padding(end = 6.dp)
+                                    .semantics { contentDescription = summarizingAiCd },
                                 strokeWidth = 2.dp
                             )
                             Text(stringResource(R.string.dialog_ai_loading_short), maxLines = 1)

@@ -97,6 +97,7 @@
     <string name="links_error_no_browser">No browser available to open this link.</string>
     <string name="links_manage_tags_cd">Manage tags</string>
     <string name="links_search_placeholder_short">Search a link...</string>
+    <string name="links_search_local_hint">Local results — press Search to query the instance.</string>
     <string name="links_clear_cd">Clear</string>
     <string name="links_filter_tag_placeholder">Filter by tag...</string>
     <string name="links_clear_tag_cd">Clear tag</string>
@@ -149,10 +150,17 @@
     <string name="links_pending_sync_count">%1$d operation(s) pending</string>
     <string name="links_sync_in_progress_notice">Synchronization in progress…</string>
     <string name="links_more_actions_cd">More actions for this entry</string>
+    <string name="links_show_more">Show more</string>
+    <string name="links_show_less">Show less</string>
+    <string name="links_more_tags">+%1$d tag(s)</string>
+    <string name="links_card_actions_title">Actions for: %1$s</string>
     <string name="links_offline_recent_refresh">Offline: unable to refresh recent entries</string>
     <string name="links_recent_refreshed">Recent entries updated (%1$d)</string>
     <string name="links_partial_sync_resume">Partial synchronization: resume at offset %1$d</string>
     <string name="links_edit_online_failed">The online update failed. Please try again.</string>
+    <string name="links_retry">Retry</string>
+    <string name="links_retry_connection">Retry connection</string>
+    <string name="links_offline_error_hint">You are offline. Check your connection and try again.</string>
 
     <!-- Period entries (Daily / Weekly / Monthly) -->
     <string name="period_screen_daily_title">Daily (%1$d)</string>
@@ -187,6 +195,9 @@
     <string name="links_full_sync_thumbnails_progress">%1$d / %2$d (%3$d %%)</string>
     <string name="links_sync_dialog_title">Synchronization</string>
     <string name="links_sync_dialog_desc">Choose which synchronization action to run:</string>
+    <string name="links_refresh_page">Refresh page</string>
+    <string name="links_refresh_page_desc">Reloads only the visible entries.</string>
+    <string name="links_cancel_sync">Cancel synchronization</string>
     <string name="links_sync_thumbnails_desc">Refreshes thumbnails for visible links (%1$d links).</string>
     <string name="links_force_full_sync_desc">Fetches all pages from the instance without stopping at the cache.</string>
 
@@ -309,7 +320,7 @@
     <string name="menu_sync_options">Synchronization</string>
     <string name="menu_daily">Daily</string>
     <string name="menu_sync_thumbnails">Sync thumbnails</string>
-    <string name="menu_force_full_sync">Full cache scan</string>
+    <string name="menu_force_full_sync">Synchronize entire cache</string>
     <string name="menu_refresh_last_20">Refresh the 20 latest entries</string>
     <string name="links_refresh_last_20_desc">Updates only the 20 most recent entries.</string>
     <string name="menu_activity_instance">Activity &amp; instance</string>

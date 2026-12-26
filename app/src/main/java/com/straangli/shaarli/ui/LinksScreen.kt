@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,6 +38,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -67,8 +70,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -79,6 +80,7 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -104,7 +106,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -116,6 +118,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -131,8 +134,6 @@ import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-
-private val ViableGreen = Color(0xFF2E7D32)
 
 private enum class QuickMediaFilter {
     NONE,
@@ -169,6 +170,27 @@ private fun parseSyncRatio(progressText: String?): Float? {
     val total = match.groupValues[2].toFloatOrNull() ?: return null
     if (total <= 0f) return null
     return (current / total).coerceIn(0f, 1f)
+}
+
+@Composable
+private fun CardActionRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.padding(end = 12.dp)
+        )
+        Text(label)
+    }
 }
 
 @Composable
@@ -305,6 +327,8 @@ private fun SyncActionsDialog(
     onSyncThumbnails: () -> Unit,
     onSyncAllThumbnails: () -> Unit,
     onForceFullSync: () -> Unit,
+    onRefreshPage: () -> Unit,
+    onCancelFullSync: () -> Unit,
     onRefreshLast20Links: (() -> Unit)? = null
 ) {
     val busy = isSyncingThumbnails || isFullSyncing
@@ -322,6 +346,42 @@ private fun SyncActionsDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        onDismiss()
+                        onRefreshPage()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.links_refresh_page),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.links_refresh_page_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
 
                 OutlinedButton(
                     enabled = !busy && visibleLinksCount > 0,
@@ -470,8 +530,19 @@ private fun SyncActionsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_close))
+            if (isFullSyncing) {
+                TextButton(
+                    onClick = {
+                        onCancelFullSync()
+                        onDismiss()
+                    }
+                ) {
+                    Text(stringResource(R.string.links_cancel_sync))
+                }
+            } else {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.action_close))
+                }
             }
         }
     )
@@ -504,7 +575,7 @@ private fun InstanceViabilityBadge(
     val statusText = viabilityStatusLabel(isViable = isViable, isChecking = isChecking)
     val dotColor = when {
         isChecking -> MaterialTheme.colorScheme.outline
-        isViable == true -> ViableGreen
+        isViable == true -> MaterialTheme.colorScheme.primary
         isViable == false -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.outline
     }
@@ -604,6 +675,7 @@ fun LinksScreen(
     onPreviousPage: () -> Unit = {},
     onNextPage: () -> Unit = {},
     onRefresh: () -> Unit,
+    onCancelFullSync: () -> Unit = {},
     onRefreshRecentLinks: (() -> Unit)? = null,
     onRefreshLast20Links: (() -> Unit)? = null,
     onForceFullSync: () -> Unit = onRefresh,
@@ -868,7 +940,7 @@ fun LinksScreen(
                                     fontWeight = FontWeight.Medium,
                                     color = when {
                                         isCheckingViability -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        isInstanceViable == true -> ViableGreen
+                                        isInstanceViable == true -> MaterialTheme.colorScheme.primary
                                         isInstanceViable == false -> MaterialTheme.colorScheme.error
                                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
@@ -949,6 +1021,8 @@ fun LinksScreen(
                 onValueChange = onSearchQueryChange,
                 placeholder = { Text(stringResource(R.string.links_search_placeholder_short)) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearchSubmit() }),
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -967,6 +1041,15 @@ fun LinksScreen(
                     .fillMaxWidth()
                     .padding(top = 8.dp)
             )
+
+            if (searchQuery.isNotBlank()) {
+                Text(
+                    text = stringResource(R.string.links_search_local_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1265,14 +1348,49 @@ fun LinksScreen(
 
             if (!errorMessage.isNullOrBlank() && !isLoading) {
                 val cleanError = errorMessage.replace(Regex("""\s+"""), " ").take(200)
-                Text(
-                    text = cleanError,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(vertical = 6.dp)
-                )
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = cleanError,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!isOnline) {
+                            Text(
+                                text = stringResource(R.string.links_offline_error_hint),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                        TextButton(
+                            onClick = onRefresh,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.padding(end = 6.dp)
+                            )
+                            Text(
+                                text = if (isOnline) {
+                                    stringResource(R.string.links_retry)
+                                } else {
+                                    stringResource(R.string.links_retry_connection)
+                                }
+                            )
+                        }
+                    }
+                }
             }
 
             PullToRefreshBox(
@@ -1337,6 +1455,9 @@ fun LinksScreen(
                             val ytVideoId = remember(item.url) { extractYouTubeVideoId(item.url) }
                             val resolvedThumbUrl = remember(item.url, item.description, effectiveThumbRefreshTick) {
                                 EntryThumbnailResolver.resolveThumbnailUrl(item.url, item.description)
+                            }
+                            var cardExpanded by remember(item.id, item.url) {
+                                mutableStateOf(false)
                             }
 
                             Card(
@@ -1454,62 +1575,14 @@ fun LinksScreen(
                                                     modifier = Modifier.size(22.dp)
                                                 )
                                             }
-                                            Box {
-                                                IconButton(
-                                                    onClick = {
-                                                        cardMenuLink = if (cardMenuLink == item) null else item
-                                                    },
-                                                    modifier = Modifier.size(48.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.MoreVert,
-                                                        contentDescription = stringResource(R.string.links_more_actions_cd)
-                                                    )
-                                                }
-                                                DropdownMenu(
-                                                    expanded = cardMenuLink == item,
-                                                    onDismissRequest = { cardMenuLink = null }
-                                                ) {
-                                                    DropdownMenuItem(
-                                                        text = { Text(stringResource(R.string.links_copy_url)) },
-                                                        onClick = {
-                                                            cardMenuLink = null
-                                                            clipboardManager.setText(AnnotatedString(item.url))
-                                                            scope.launch {
-                                                                snackbarHostState.showSnackbar(urlCopiedMsg)
-                                                            }
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = { Text(stringResource(R.string.links_open_browser_cd)) },
-                                                        onClick = {
-                                                            cardMenuLink = null
-                                                            openLinkInBrowser(
-                                                                context = context,
-                                                                rawUrl = item.url,
-                                                                scope = scope,
-                                                                snackbarHostState = snackbarHostState,
-                                                                emptyUrlMessage = emptyUrlMsg,
-                                                                unsupportedSchemeMessage = unsupportedSchemeMsg,
-                                                                noBrowserMessage = noBrowserMsg
-                                                            )
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = { Text(stringResource(R.string.links_action_share)) },
-                                                        onClick = {
-                                                            cardMenuLink = null
-                                                            onShareLink(item)
-                                                        }
-                                                    )
-                                                    DropdownMenuItem(
-                                                        text = { Text(stringResource(R.string.links_action_delete)) },
-                                                        onClick = {
-                                                            cardMenuLink = null
-                                                            onDeleteLink(item)
-                                                        }
-                                                    )
-                                                }
+                                            IconButton(
+                                                onClick = { cardMenuLink = item },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.MoreVert,
+                                                    contentDescription = stringResource(R.string.links_more_actions_cd)
+                                                )
                                             }
                                         }
                                     }
@@ -1535,7 +1608,7 @@ fun LinksScreen(
                                     EntryThumbnail(
                                         linkUrl = item.url,
                                         description = item.description,
-                                        height = 140.dp,
+                                        height = if (cardExpanded) 160.dp else 96.dp,
                                         refreshKey = effectiveThumbRefreshTick,
                                         modifier = Modifier.padding(top = 6.dp)
                                     )
@@ -1543,14 +1616,29 @@ fun LinksScreen(
                                         Spacer(modifier = Modifier.height(4.dp))
                                         MarkdownDescriptionText(
                                             markdown = item.description,
-                                            maxLines = 3,
+                                            maxLines = if (cardExpanded) Int.MAX_VALUE else 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+                                    if (item.description.isNotBlank() || item.tags.size > 2) {
+                                        TextButton(
+                                            onClick = { cardExpanded = !cardExpanded },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    cardExpanded -> stringResource(R.string.links_show_less)
+                                                    item.description.isBlank() && item.tags.size > 2 ->
+                                                        stringResource(R.string.links_more_tags, item.tags.size - 2)
+                                                    else -> stringResource(R.string.links_show_more)
+                                                }
+                                            )
+                                        }
                                     }
                                     if (item.tags.isNotEmpty()) {
                                         Spacer(modifier = Modifier.height(6.dp))
                                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            item.tags.forEach { tag ->
+                                            item.tags.take(if (cardExpanded) Int.MAX_VALUE else 2).forEach { tag ->
                                                 AssistChip(
                                                     onClick = {
                                                         ShaarliDiagLog.diag("TAG_FILTER_SELECT source=card id=${item.id} tag=$tag")
@@ -1597,6 +1685,73 @@ fun LinksScreen(
         }
     }
 
+    cardMenuLink?.let { link ->
+        ModalBottomSheet(
+            onDismissRequest = { cardMenuLink = null },
+            modifier = Modifier.navigationBarsPadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.links_card_actions_title,
+                        link.title.ifBlank { link.url }
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                CardActionRow(
+                    icon = Icons.Default.ContentCopy,
+                    label = stringResource(R.string.links_copy_url),
+                    onClick = {
+                        cardMenuLink = null
+                        clipboardManager.setText(AnnotatedString(link.url))
+                        scope.launch {
+                            snackbarHostState.showSnackbar(urlCopiedMsg)
+                        }
+                    }
+                )
+                CardActionRow(
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    label = stringResource(R.string.links_open_browser_cd),
+                    onClick = {
+                        cardMenuLink = null
+                        openLinkInBrowser(
+                            context = context,
+                            rawUrl = link.url,
+                            scope = scope,
+                            snackbarHostState = snackbarHostState,
+                            emptyUrlMessage = emptyUrlMsg,
+                            unsupportedSchemeMessage = unsupportedSchemeMsg,
+                            noBrowserMessage = noBrowserMsg
+                        )
+                    }
+                )
+                CardActionRow(
+                    icon = Icons.Default.Share,
+                    label = stringResource(R.string.links_action_share),
+                    onClick = {
+                        cardMenuLink = null
+                        onShareLink(link)
+                    }
+                )
+                CardActionRow(
+                    icon = Icons.Default.Delete,
+                    label = stringResource(R.string.links_action_delete),
+                    onClick = {
+                        cardMenuLink = null
+                        onDeleteLink(link)
+                    }
+                )
+            }
+        }
+    }
+
     activeImageTarget?.let { (imgTitle, imgUrl) ->
         ImageViewerDialog(
             title = imgTitle,
@@ -1627,6 +1782,8 @@ fun LinksScreen(
             onSyncThumbnails = triggerVisibleThumbnailsSync,
             onSyncAllThumbnails = onSyncAllThumbnails,
             onForceFullSync = onForceFullSync,
+            onRefreshPage = onRefresh,
+            onCancelFullSync = onCancelFullSync,
             onRefreshLast20Links = onRefreshLast20Links
         )
     }
