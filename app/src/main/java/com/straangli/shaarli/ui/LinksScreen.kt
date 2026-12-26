@@ -1614,7 +1614,9 @@ fun LinksScreen(
             PullToRefreshBox(
                 isRefreshing = isLoading || isRefreshingRecent,
                 onRefresh = onRefresh,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .weight(1f)
             ) {
                 if (isLoading && displayedLinks.isEmpty()) {
                     Box(
