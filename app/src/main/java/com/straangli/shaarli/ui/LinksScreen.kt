@@ -48,9 +48,13 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -63,6 +67,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -121,6 +127,8 @@ import com.straangli.shaarli.ShaarliDiagLog
 import com.straangli.shaarli.ShaarliOverflowMenu
 import com.straangli.shaarli.ShaarliTagItem
 import com.straangli.shaarli.data.ShaarliLink
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -375,7 +383,7 @@ private fun SyncActionsDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Toutes les vignettes ($cachedLinksCount)",
+                                text = stringResource(R.string.links_all_thumbnails_count, cachedLinksCount),
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -560,6 +568,10 @@ fun LinksScreen(
     isCheckingViability: Boolean = false,
     isShowingCachedFallback: Boolean = false,
     cachedLinksCount: Int = 0,
+    lastSyncAtMs: Long = 0L,
+    pendingSyncCount: Int = 0,
+    isSyncOperationRunning: Boolean = false,
+    isOnline: Boolean = true,
     isFullSyncing: Boolean = false,
     isRefreshingRecent: Boolean = false,
     isSyncingSyncThumbnails: Boolean = false,
@@ -625,6 +637,8 @@ fun LinksScreen(
     var showSyncDialog by remember { mutableStateOf(false) }
     var quickMediaFilter by remember { mutableStateOf(QuickMediaFilter.NONE) }
     var sortOrder by remember { mutableStateOf(LinksSortOrder.DEFAULT) }
+    var filtersExpanded by remember { mutableStateOf(false) }
+    var cardMenuLink by remember { mutableStateOf<ShaarliLink?>(null) }
 
     var isSyncingThumbnails by remember { mutableStateOf(false) }
     var syncProgressText by remember { mutableStateOf<String?>(null) }
@@ -779,10 +793,50 @@ fun LinksScreen(
     }
     val currentPage = (offset / limit.coerceAtLeast(1)) + 1
     val totalPages = totalCount?.let { ((it - 1) / limit.coerceAtLeast(1)) + 1 }
+    val pageText = if (totalPages != null) {
+        context.getString(R.string.links_page_of, currentPage, totalPages, totalCount ?: 0)
+    } else {
+        context.getString(R.string.links_page_number, currentPage)
+    }
     val hasActiveFilter = selectedTags.isNotEmpty() ||
         selectedVisibility != LinkVisibility.ALL ||
         searchQuery.isNotBlank() ||
-        quickMediaFilter != QuickMediaFilter.NONE
+        quickMediaFilter != QuickMediaFilter.NONE ||
+        sortOrder != LinksSortOrder.DEFAULT
+    val activeFilterCount = selectedTags.size +
+        (if (selectedVisibility != LinkVisibility.ALL) 1 else 0) +
+        (if (searchQuery.isNotBlank()) 1 else 0) +
+        (if (quickMediaFilter != QuickMediaFilter.NONE) 1 else 0) +
+        (if (sortOrder != LinksSortOrder.DEFAULT) 1 else 0)
+    val clearAllFilters: () -> Unit = {
+        quickMediaFilter = QuickMediaFilter.NONE
+        sortOrder = LinksSortOrder.DEFAULT
+        onClearAllFilters()
+    }
+    val lastSyncDateLabel = remember(lastSyncAtMs) {
+        if (lastSyncAtMs <= 0L) {
+            ""
+        } else {
+            DateFormat.getDateTimeInstance(
+                DateFormat.SHORT,
+                DateFormat.SHORT
+            ).format(Date(lastSyncAtMs))
+        }
+    }
+    val lastSyncLabel = if (lastSyncAtMs <= 0L) {
+        stringResource(R.string.links_never_synced)
+    } else {
+        stringResource(R.string.links_last_sync_at, lastSyncDateLabel)
+    }
+    val syncStatusText = when {
+        isSyncOperationRunning || isLoading || isRefreshingRecent || isFullSyncing ->
+            stringResource(R.string.links_sync_in_progress_notice)
+        pendingSyncCount > 0 -> stringResource(R.string.links_pending_sync_count, pendingSyncCount)
+        isShowingCachedFallback -> stringResource(R.string.links_local_data_notice)
+        lastSyncAtMs > 0L -> lastSyncLabel
+        else -> stringResource(R.string.links_never_synced)
+    }
+    val showSeparateLastSync = lastSyncAtMs > 0L && syncStatusText != lastSyncLabel
 
     Scaffold(
         topBar = {
@@ -870,7 +924,7 @@ fun LinksScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.KeyboardArrowUp,
-                            contentDescription = "Haut de liste"
+                            contentDescription = stringResource(R.string.links_scroll_to_top_cd)
                         )
                     }
                 }
@@ -915,6 +969,48 @@ fun LinksScreen(
             )
 
             Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            ) {
+                TextButton(
+                    onClick = { filtersExpanded = !filtersExpanded },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FilterList,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .padding(end = 4.dp)
+                    )
+                    Text(
+                        text = if (activeFilterCount > 0) {
+                            stringResource(R.string.links_filters_active, activeFilterCount)
+                        } else {
+                            stringResource(R.string.links_filters_toggle)
+                        }
+                    )
+                    Icon(
+                        imageVector = if (filtersExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = stringResource(R.string.links_filters_cd),
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+                if (hasActiveFilter) {
+                    TextButton(
+                        onClick = clearAllFilters,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(stringResource(R.string.links_reset_filters))
+                    }
+                }
+            }
+
+            if (filtersExpanded) {
+            Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -946,7 +1042,7 @@ fun LinksScreen(
                             QuickMediaFilter.YOUTUBE
                         }
                     },
-                    label = { Text("YouTube") }
+                    label = { Text(stringResource(R.string.links_filter_youtube)) }
                 )
                 FilterChip(
                     selected = quickMediaFilter == QuickMediaFilter.WITH_THUMBNAIL,
@@ -957,7 +1053,7 @@ fun LinksScreen(
                             QuickMediaFilter.WITH_THUMBNAIL
                         }
                     },
-                    label = { Text("Vignette") }
+                    label = { Text(stringResource(R.string.links_filter_thumbnail)) }
                 )
                 FilterChip(
                     selected = quickMediaFilter == QuickMediaFilter.PENDING_SYNC,
@@ -968,7 +1064,7 @@ fun LinksScreen(
                             QuickMediaFilter.PENDING_SYNC
                         }
                     },
-                    label = { Text("En attente") }
+                    label = { Text(stringResource(R.string.links_badge_pending_sync)) }
                 )
                 FilterChip(
                     selected = sortOrder != LinksSortOrder.DEFAULT,
@@ -982,13 +1078,14 @@ fun LinksScreen(
                     label = {
                         Text(
                             when (sortOrder) {
-                                LinksSortOrder.DEFAULT -> "Tri : défaut"
-                                LinksSortOrder.TITLE_ASC -> "Tri : A-Z"
-                                LinksSortOrder.WITH_DESC_FIRST -> "Tri : résumé"
+                                LinksSortOrder.DEFAULT -> stringResource(R.string.links_filter_sort_default)
+                                LinksSortOrder.TITLE_ASC -> stringResource(R.string.links_filter_sort_title)
+                                LinksSortOrder.WITH_DESC_FIRST -> stringResource(R.string.links_filter_sort_description)
                             }
                         )
                     }
                 )
+            }
             }
 
             if (isFullSyncing) {
@@ -998,26 +1095,41 @@ fun LinksScreen(
                 )
             }
 
-            if (isShowingCachedFallback || cachedLinksCount > 0 || totalCount != null || cleanHiddenTag.isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+            if (
+                isShowingCachedFallback || cachedLinksCount > 0 || totalCount != null ||
+                cleanHiddenTag.isNotEmpty() || lastSyncAtMs > 0L || pendingSyncCount > 0
+            ) {
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(top = 6.dp)
                 ) {
-                    if (isShowingCachedFallback) {
-                        Icon(
-                            imageVector = Icons.Default.CloudOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                    Icon(
+                        imageVector = if (!isOnline || isShowingCachedFallback) {
+                            Icons.Default.CloudOff
+                        } else {
+                            Icons.Default.CloudDone
+                        },
+                        contentDescription = null,
+                        tint = if (!isOnline || isShowingCachedFallback) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = syncStatusText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    if (showSeparateLastSync) {
                         Text(
-                            text = stringResource(R.string.links_cache_fallback_notice),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary
+                            text = lastSyncLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (cachedLinksCount > 0) {
@@ -1033,7 +1145,7 @@ fun LinksScreen(
                     }
                     if (hasActiveFilter && totalCount != null) {
                         Text(
-                            text = "• $totalCount résultat(s)",
+                            text = stringResource(R.string.links_result_count, totalCount),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
@@ -1041,7 +1153,7 @@ fun LinksScreen(
                     }
                     if (cleanHiddenTag.isNotEmpty()) {
                         Text(
-                            text = "• Masqué : #$cleanHiddenTag",
+                            text = stringResource(R.string.links_hidden_tag_notice, cleanHiddenTag),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.tertiary
                         )
@@ -1049,6 +1161,7 @@ fun LinksScreen(
                 }
             }
 
+            if (filtersExpanded) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1141,13 +1254,13 @@ fun LinksScreen(
                     AssistChip(
                         onClick = {
                             ShaarliDiagLog.diag("FILTERS_CLEAR")
-                            quickMediaFilter = QuickMediaFilter.NONE
-                            sortOrder = LinksSortOrder.DEFAULT
-                            onClearAllFilters()
+                            clearAllFilters()
                         },
                         label = { Text(stringResource(R.string.links_reset_filters)) }
                     )
                 }
+            }
+
             }
 
             if (!errorMessage.isNullOrBlank() && !isLoading) {
@@ -1175,11 +1288,36 @@ fun LinksScreen(
                         CircularProgressIndicator()
                     }
                 } else if (displayedLinks.isEmpty()) {
-                    Box(
-                        contentAlignment = Alignment.Center,
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                         modifier = Modifier.fillMaxSize()
                     ) {
                         Text(stringResource(R.string.links_empty_found))
+                        if (hasPrevious || hasNext) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(top = 16.dp)
+                            ) {
+                                OutlinedButton(
+                                    enabled = hasPrevious && !isLoading,
+                                    onClick = onPreviousPage
+                                ) {
+                                    Text(stringResource(R.string.links_page_previous))
+                                }
+                                OutlinedButton(
+                                    enabled = hasNext && !isLoading,
+                                    onClick = onNextPage
+                                ) {
+                                    Text(stringResource(R.string.links_page_next))
+                                }
+                            }
+                        }
+                        Text(
+                            text = pageText,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
                     }
                 } else {
                     val privateLabel = stringResource(R.string.links_visibility_private)
@@ -1243,11 +1381,11 @@ fun LinksScreen(
                                                     onClick = {
                                                         onOpenYouTube(item.title.ifBlank { item.url }, ytVideoId)
                                                     },
-                                                    modifier = Modifier.size(36.dp)
+                                                    modifier = Modifier.size(48.dp)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.PlayArrow,
-                                                        contentDescription = "Lecteur YouTube",
+                                                        contentDescription = stringResource(R.string.links_youtube_player_cd),
                                                         tint = MaterialTheme.colorScheme.primary,
                                                         modifier = Modifier.size(22.dp)
                                                     )
@@ -1258,12 +1396,12 @@ fun LinksScreen(
                                                     onClick = {
                                                         activeImageTarget = item.title.ifBlank { item.url } to resolvedThumbUrl
                                                     },
-                                                    modifier = Modifier.size(36.dp)
+                                                    modifier = Modifier.size(48.dp)
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.Image,
-                                                        contentDescription = "Visionneuse d'image",
-                                                        modifier = Modifier.size(20.dp)
+                                                        contentDescription = stringResource(R.string.links_image_viewer_cd),
+                                                        modifier = Modifier.size(22.dp)
                                                     )
                                                 }
                                             }
@@ -1276,7 +1414,7 @@ fun LinksScreen(
                                                 contentDescription = if (isPendingSync) {
                                                     pendingSyncLabel
                                                 } else {
-                                                    publicLabel
+                                                    stringResource(R.string.links_synced_data_notice)
                                                 },
                                                 tint = if (isPendingSync) {
                                                     MaterialTheme.colorScheme.tertiary
@@ -1287,6 +1425,14 @@ fun LinksScreen(
                                                     .padding(start = 6.dp)
                                                     .size(20.dp)
                                             )
+                                            if (isPendingSync) {
+                                                Text(
+                                                    text = pendingSyncLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.tertiary,
+                                                    modifier = Modifier.padding(start = 4.dp)
+                                                )
+                                            }
                                             Icon(
                                                 imageVector = if (item.isPrivate) {
                                                     Icons.Default.Lock
@@ -1299,69 +1445,71 @@ fun LinksScreen(
                                                     .size(20.dp)
                                             )
                                             IconButton(
-                                                onClick = {
-                                                    clipboardManager.setText(AnnotatedString(item.url))
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar(urlCopiedMsg)
-                                                    }
-                                                },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.ContentCopy,
-                                                    contentDescription = stringResource(R.string.links_copy_url),
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = {
-                                                    openLinkInBrowser(
-                                                        context = context,
-                                                        rawUrl = item.url,
-                                                        scope = scope,
-                                                        snackbarHostState = snackbarHostState,
-                                                        emptyUrlMessage = emptyUrlMsg,
-                                                        unsupportedSchemeMessage = unsupportedSchemeMsg,
-                                                        noBrowserMessage = noBrowserMsg
-                                                    )
-                                                },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                                    contentDescription = stringResource(R.string.links_open_browser_cd),
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { onShareLink(item) },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Share,
-                                                    contentDescription = stringResource(R.string.links_action_share),
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                            IconButton(
                                                 onClick = { onEditLink(item) },
-                                                modifier = Modifier.size(36.dp)
+                                                modifier = Modifier.size(48.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Default.Edit,
                                                     contentDescription = stringResource(R.string.links_action_edit),
-                                                    modifier = Modifier.size(20.dp)
+                                                    modifier = Modifier.size(22.dp)
                                                 )
                                             }
-                                            IconButton(
-                                                onClick = { onDeleteLink(item) },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Delete,
-                                                    contentDescription = stringResource(R.string.links_action_delete),
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                            Box {
+                                                IconButton(
+                                                    onClick = {
+                                                        cardMenuLink = if (cardMenuLink == item) null else item
+                                                    },
+                                                    modifier = Modifier.size(48.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.MoreVert,
+                                                        contentDescription = stringResource(R.string.links_more_actions_cd)
+                                                    )
+                                                }
+                                                DropdownMenu(
+                                                    expanded = cardMenuLink == item,
+                                                    onDismissRequest = { cardMenuLink = null }
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = { Text(stringResource(R.string.links_copy_url)) },
+                                                        onClick = {
+                                                            cardMenuLink = null
+                                                            clipboardManager.setText(AnnotatedString(item.url))
+                                                            scope.launch {
+                                                                snackbarHostState.showSnackbar(urlCopiedMsg)
+                                                            }
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text(stringResource(R.string.links_open_browser_cd)) },
+                                                        onClick = {
+                                                            cardMenuLink = null
+                                                            openLinkInBrowser(
+                                                                context = context,
+                                                                rawUrl = item.url,
+                                                                scope = scope,
+                                                                snackbarHostState = snackbarHostState,
+                                                                emptyUrlMessage = emptyUrlMsg,
+                                                                unsupportedSchemeMessage = unsupportedSchemeMsg,
+                                                                noBrowserMessage = noBrowserMsg
+                                                            )
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text(stringResource(R.string.links_action_share)) },
+                                                        onClick = {
+                                                            cardMenuLink = null
+                                                            onShareLink(item)
+                                                        }
+                                                    )
+                                                    DropdownMenuItem(
+                                                        text = { Text(stringResource(R.string.links_action_delete)) },
+                                                        onClick = {
+                                                            cardMenuLink = null
+                                                            onDeleteLink(item)
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1418,12 +1566,6 @@ fun LinksScreen(
                         }
 
                         item(key = "pagination-controls") {
-                            val pageText = if (totalPages != null) {
-                                context.getString(R.string.links_page_of, currentPage, totalPages, totalCount ?: 0)
-                            } else {
-                                context.getString(R.string.links_page_number, currentPage)
-                            }
-
                             Row(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1630,7 +1772,7 @@ private fun LinkPreviewDialog(
                                 .size(18.dp)
                                 .padding(end = 6.dp)
                         )
-                        Text("Lire dans le lecteur YouTube")
+                        Text(stringResource(R.string.links_open_youtube_action))
                     }
                 }
 
@@ -1667,7 +1809,7 @@ private fun LinkPreviewDialog(
                                 .size(18.dp)
                                 .padding(end = 6.dp)
                         )
-                        Text("Ouvrir dans la visionneuse d'image")
+                        Text(stringResource(R.string.links_open_image_action))
                     }
                 }
 
@@ -1838,12 +1980,12 @@ private fun LinkPreviewDialog(
                                 TextButton(
                                     onClick = { onAppendSummaryToDescription(summary) }
                                 ) {
-                                    Text("Ajouter en fin")
+                                    Text(stringResource(R.string.links_append_summary))
                                 }
                                 TextButton(
                                     onClick = { onReplaceDescriptionWithSummary(summary) }
                                 ) {
-                                    Text("Remplacer")
+                                    Text(stringResource(R.string.links_replace_summary))
                                 }
                             }
                             MarkdownDescriptionText(markdown = summary)

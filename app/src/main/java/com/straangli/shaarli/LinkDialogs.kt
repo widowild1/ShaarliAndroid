@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -425,10 +427,10 @@ private fun DialogAiSummaryCard(
                     Text(stringResource(R.string.links_prepend_summary))
                 }
                 TextButton(onClick = onAppend) {
-                    Text("Ajouter en fin")
+                    Text(stringResource(R.string.links_append_summary))
                 }
                 TextButton(onClick = onReplace) {
-                    Text("Remplacer")
+                    Text(stringResource(R.string.links_replace_summary))
                 }
             }
         }
@@ -662,6 +664,7 @@ fun AddLinkDialog(
     }
 
     AlertDialog(
+        modifier = Modifier.navigationBarsPadding().imePadding(),
         onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = { Text(stringResource(R.string.dialog_new_link_title)) },
         text = {
@@ -713,11 +716,11 @@ fun AddLinkDialog(
                                         if (meta.description.isNotBlank()) {
                                             description = meta.description
                                         } else {
-                                            actionError = "Aucune description trouvée sur le site"
+                                            actionError = context.getString(R.string.error_no_description_found)
                                         }
                                     }
                                     .onFailure { err ->
-                                        actionError = err.message ?: "Impossible de récupérer la description du site"
+                                        actionError = err.message ?: context.getString(R.string.error_fetch_metadata)
                                     }
                                 isFetchingMeta = false
                             }
@@ -731,7 +734,7 @@ fun AddLinkDialog(
                                     .padding(end = 6.dp),
                                 strokeWidth = 2.dp
                             )
-                            Text("Lecture...", maxLines = 1)
+                            Text(stringResource(R.string.dialog_reading_short), maxLines = 1)
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Language,
@@ -740,7 +743,7 @@ fun AddLinkDialog(
                                     .size(16.dp)
                                     .padding(end = 4.dp)
                             )
-                            Text("Récupérer site", maxLines = 1)
+                            Text(stringResource(R.string.dialog_fetch_site), maxLines = 1)
                         }
                     }
 
@@ -765,7 +768,7 @@ fun AddLinkDialog(
                                         generatedAiSummary = generated
                                     }
                                 }.onFailure { err ->
-                                    actionError = err.message ?: "Échec du résumé IA"
+                                    actionError = err.message ?: context.getString(R.string.links_ai_summary_failed)
                                 }
                                 isGeneratingAi = false
                             }
@@ -779,7 +782,7 @@ fun AddLinkDialog(
                                     .padding(end = 6.dp),
                                 strokeWidth = 2.dp
                             )
-                            Text("IA...", maxLines = 1)
+                            Text(stringResource(R.string.dialog_ai_loading_short), maxLines = 1)
                         } else {
                             Icon(
                                 imageVector = Icons.Default.AutoAwesome,
@@ -788,7 +791,7 @@ fun AddLinkDialog(
                                     .size(16.dp)
                                     .padding(end = 4.dp)
                             )
-                            Text("Résumé IA", maxLines = 1)
+                            Text(stringResource(R.string.links_ai_summary_title), maxLines = 1)
                         }
                     }
                 }
@@ -1048,6 +1051,7 @@ fun EditLinkDialog(
     }
 
     AlertDialog(
+        modifier = Modifier.navigationBarsPadding().imePadding(),
         onDismissRequest = { if (!isSaving) onDismiss() },
         title = { Text(stringResource(R.string.dialog_edit_link_title)) },
         text = {
@@ -1091,11 +1095,11 @@ fun EditLinkDialog(
                                         if (meta.description.isNotBlank()) {
                                             description = meta.description
                                         } else {
-                                            saveError = "Aucune description trouvée sur le site"
+                                            saveError = context.getString(R.string.error_no_description_found)
                                         }
                                     }
                                     .onFailure { err ->
-                                        saveError = err.message ?: "Impossible de récupérer la description du site"
+                                        saveError = err.message ?: context.getString(R.string.error_fetch_metadata)
                                     }
                                 isFetchingMeta = false
                             }
@@ -1109,7 +1113,7 @@ fun EditLinkDialog(
                                     .padding(end = 6.dp),
                                 strokeWidth = 2.dp
                             )
-                            Text("Lecture...", maxLines = 1)
+                            Text(stringResource(R.string.dialog_reading_short), maxLines = 1)
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Language,
@@ -1118,7 +1122,7 @@ fun EditLinkDialog(
                                     .size(16.dp)
                                     .padding(end = 4.dp)
                             )
-                            Text("Récupérer site", maxLines = 1)
+                            Text(stringResource(R.string.dialog_fetch_site), maxLines = 1)
                         }
                     }
 
@@ -1143,7 +1147,7 @@ fun EditLinkDialog(
                                         generatedAiSummary = generated
                                     }
                                 }.onFailure { err ->
-                                    saveError = err.message ?: "Échec du résumé IA"
+                                    saveError = err.message ?: context.getString(R.string.links_ai_summary_failed)
                                 }
                                 isGeneratingAi = false
                             }
@@ -1157,7 +1161,7 @@ fun EditLinkDialog(
                                     .padding(end = 6.dp),
                                 strokeWidth = 2.dp
                             )
-                            Text("IA...", maxLines = 1)
+                            Text(stringResource(R.string.dialog_ai_loading_short), maxLines = 1)
                         } else {
                             Icon(
                                 imageVector = Icons.Default.AutoAwesome,
@@ -1166,7 +1170,7 @@ fun EditLinkDialog(
                                     .size(16.dp)
                                     .padding(end = 4.dp)
                             )
-                            Text("Résumé IA", maxLines = 1)
+                            Text(stringResource(R.string.links_ai_summary_title), maxLines = 1)
                         }
                     }
                 }
@@ -1358,7 +1362,7 @@ fun EditLinkDialog(
                                     )
                                     onOfflineSaved(updated)
                                 } else {
-                                    saveError = err.message ?: "Échec de la mise à jour"
+                                    saveError = err.message ?: context.getString(R.string.error_update_link)
                                 }
                             }
                         isSaving = false

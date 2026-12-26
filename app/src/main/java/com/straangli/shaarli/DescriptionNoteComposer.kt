@@ -1,11 +1,17 @@
 package com.straangli.shaarli
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -15,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -95,6 +102,9 @@ fun DescriptionNoteComposer(
     var targetRef by remember(defaultTargetPathOrId) {
         mutableStateOf(defaultTargetPathOrId.orEmpty())
     }
+    var showAdvanced by remember(defaultTargetPathOrId) {
+        mutableStateOf(!defaultTargetPathOrId.isNullOrBlank())
+    }
 
     val normalizedInstance = remember(instanceUrl) {
         InstanceNoteBuilder.normalizeInstanceUrl(instanceUrl)
@@ -123,49 +133,62 @@ fun DescriptionNoteComposer(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        Text(
-            text = stringResource(R.string.composer_instance_note_header, instanceLabel),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { showAdvanced = !showAdvanced }
+                .padding(vertical = 4.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.composer_instance_note_header, instanceLabel),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = stringResource(R.string.composer_advanced_toggle_cd)
+            )
+        }
 
-        Spacer(modifier = Modifier.height(4.dp))
-
-        OutlinedTextField(
-            value = targetRef,
-            onValueChange = { targetRef = it },
-            label = { Text(stringResource(R.string.composer_target_ref_label)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        if (onUrlChange != null) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+        if (showAdvanced) {
+            OutlinedTextField(
+                value = targetRef,
+                onValueChange = { targetRef = it },
+                label = { Text(stringResource(R.string.composer_target_ref_label)) },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                OutlinedButton(
-                    enabled = resolvedTargetUrl.isNotBlank() && currentUrl.isBlank(),
-                    onClick = {
-                        if (currentUrl.isBlank()) {
-                            onUrlChange(resolvedTargetUrl)
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.composer_complete_url))
-                }
+            )
 
-                OutlinedButton(
-                    enabled = resolvedTargetUrl.isNotBlank(),
-                    onClick = {
-                        onUrlChange(resolvedTargetUrl)
-                    },
-                    modifier = Modifier.weight(1f)
+            Spacer(modifier = Modifier.height(6.dp))
+
+            if (onUrlChange != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(stringResource(R.string.composer_replace_url))
+                    OutlinedButton(
+                        enabled = resolvedTargetUrl.isNotBlank() && currentUrl.isBlank(),
+                        onClick = {
+                            if (currentUrl.isBlank()) {
+                                onUrlChange(resolvedTargetUrl)
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(R.string.composer_complete_url))
+                    }
+
+                    OutlinedButton(
+                        enabled = resolvedTargetUrl.isNotBlank(),
+                        onClick = {
+                            onUrlChange(resolvedTargetUrl)
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(R.string.composer_replace_url))
+                    }
                 }
             }
         }

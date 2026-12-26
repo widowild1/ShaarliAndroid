@@ -54,7 +54,7 @@ private const val FULL_SYNC_PREFS_NAME = "shaarli_full_sync_checkpoint"
 private const val KEY_RESUME_OFFSET = "resume_offset"
 private const val KEY_RESUME_BASE_URL = "resume_base_url"
 
-private data class IndexedLink(
+internal data class IndexedLink(
     val link: ShaarliLink,
     val normalizedUrl: String,
     val searchableText: String,
@@ -83,6 +83,26 @@ private fun clearResumeOffset(context: Context) {
     prefs.edit()
         .remove(KEY_RESUME_OFFSET)
         .remove(KEY_RESUME_BASE_URL)
+        .apply()
+}
+
+private fun lastSyncPreferenceKey(baseUrl: String): String =
+    "last_links_sync_at_${baseUrl.trim().trimEnd('/')}"
+
+private fun loadLastLinksSyncAt(context: Context, baseUrl: String): Long {
+    if (baseUrl.isBlank()) return 0L
+    return context.applicationContext
+        .getSharedPreferences(FULL_SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+        .getLong(lastSyncPreferenceKey(baseUrl), 0L)
+        .coerceAtLeast(0L)
+}
+
+private fun saveLastLinksSyncAt(context: Context, baseUrl: String, timestampMs: Long) {
+    if (baseUrl.isBlank()) return
+    context.applicationContext
+        .getSharedPreferences(FULL_SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putLong(lastSyncPreferenceKey(baseUrl), timestampMs.coerceAtLeast(0L))
         .apply()
 }
 
@@ -202,26 +222,33 @@ internal fun fullSyncPageDecision(
     )
 }
 
-private fun buildIndexedLinks(source: List<ShaarliLink>): List<IndexedLink> =
-    source.map { item ->
-        val searchable = buildString(item.title.length + item.url.length + item.description.length + 32) {
-            append(item.title.lowercase())
-            append(' ')
-            append(item.url.lowercase())
-            append(' ')
-            append(item.description.lowercase())
-            item.tags.forEach { tag ->
+internal fun buildIndexedLinks(
+    source: List<ShaarliLink>,
+    previous: List<IndexedLink> = emptyList()
+): List<IndexedLink> {
+    val previousByLink = previous.associateBy { it.link }
+    return source.map { item ->
+        previousByLink[item] ?: run {
+            val searchable = buildString(item.title.length + item.url.length + item.description.length + 32) {
+                append(item.title.lowercase())
                 append(' ')
-                append(tag.lowercase())
+                append(item.url.lowercase())
+                append(' ')
+                append(item.description.lowercase())
+                item.tags.forEach { tag ->
+                    append(' ')
+                    append(tag.lowercase())
+                }
             }
+            IndexedLink(
+                link = item,
+                normalizedUrl = normalizeComparableUrl(item.url),
+                searchableText = searchable,
+                lowerTags = item.tags.map { it.lowercase() }.toSet()
+            )
         }
-        IndexedLink(
-            link = item,
-            normalizedUrl = normalizeComparableUrl(item.url),
-            searchableText = searchable,
-            lowerTags = item.tags.map { it.lowercase() }.toSet()
-        )
     }
+}
 
 private fun mergeListsFast(
     primary: List<ShaarliLink>,
@@ -254,6 +281,26 @@ private fun mergeListsFast(
     return out
 }
 
+private fun matchesIndexedLink(
+    entry: IndexedLink,
+    cleanQuery: String,
+    cleanTags: List<String>,
+    cleanHiddenTag: String,
+    shouldHideTag: Boolean,
+    visibility: LinkVisibility
+): Boolean {
+    val item = entry.link
+    if (shouldHideTag && cleanHiddenTag in entry.lowerTags) return false
+    val matchesVisibility = when (visibility) {
+        LinkVisibility.ALL -> true
+        LinkVisibility.PUBLIC -> !item.isPrivate
+        LinkVisibility.PRIVATE -> item.isPrivate
+    }
+    val matchesQuery = cleanQuery.isEmpty() || entry.searchableText.contains(cleanQuery)
+    val matchesTags = cleanTags.isEmpty() || cleanTags.all { it in entry.lowerTags }
+    return matchesVisibility && matchesQuery && matchesTags
+}
+
 private fun filterIndexedLinks(
     indexedSource: List<IndexedLink>,
     query: String,
@@ -269,21 +316,57 @@ private fun filterIndexedLinks(
 
     return indexedSource.asSequence()
         .filter { entry ->
-            val item = entry.link
-            if (shouldHideTag && cleanHiddenTag in entry.lowerTags) {
-                return@filter false
-            }
-            val matchesVisibility = when (visibility) {
-                LinkVisibility.ALL -> true
-                LinkVisibility.PUBLIC -> !item.isPrivate
-                LinkVisibility.PRIVATE -> item.isPrivate
-            }
-            val matchesQuery = cleanQuery.isEmpty() || entry.searchableText.contains(cleanQuery)
-            val matchesTags = cleanTags.isEmpty() || cleanTags.all { it in entry.lowerTags }
-            matchesVisibility && matchesQuery && matchesTags
+            matchesIndexedLink(
+                entry = entry,
+                cleanQuery = cleanQuery,
+                cleanTags = cleanTags,
+                cleanHiddenTag = cleanHiddenTag,
+                shouldHideTag = shouldHideTag,
+                visibility = visibility
+            )
         }
         .map { it.link }
         .toList()
+}
+
+internal fun pageIndexedLinks(
+    indexedSource: List<IndexedLink>,
+    query: String,
+    visibility: LinkVisibility,
+    tags: List<String>,
+    pageOffset: Int,
+    limit: Int,
+    hiddenTagEnabled: Boolean = false,
+    hiddenTag: String = ""
+): Pair<Int, List<ShaarliLink>> {
+    val cleanQuery = query.trim().lowercase()
+    val cleanTags = tags.map { it.trim().removePrefix("#").lowercase() }.filter { it.isNotEmpty() }
+    val cleanHiddenTag = hiddenTag.trim().removePrefix("#").lowercase()
+    val shouldHideTag = hiddenTagEnabled && cleanHiddenTag.isNotEmpty()
+    val safeOffset = pageOffset.coerceAtLeast(0)
+    val safeLimit = limit.coerceAtLeast(0)
+    val page = ArrayList<ShaarliLink>(safeLimit)
+    var total = 0
+
+    for (entry in indexedSource) {
+        if (!matchesIndexedLink(
+                entry = entry,
+                cleanQuery = cleanQuery,
+                cleanTags = cleanTags,
+                cleanHiddenTag = cleanHiddenTag,
+                shouldHideTag = shouldHideTag,
+                visibility = visibility
+            )
+        ) {
+            continue
+        }
+        val matchIndex = total
+        total++
+        if (matchIndex >= safeOffset && matchIndex - safeOffset < safeLimit) {
+            page.add(entry.link)
+        }
+    }
+    return total to page
 }
 
 private fun filterCachedLinks(
@@ -406,6 +489,16 @@ fun ShaarliApp(
     val cleanBaseUrl = config.baseUrl.trim().trimEnd('/')
     val cleanSecret = config.apiSecret.trim()
     val useCacheEverything = config.cacheAllMode
+    var lastLinksSyncAtMs by remember(cleanBaseUrl) {
+        mutableStateOf(loadLastLinksSyncAt(context, cleanBaseUrl))
+    }
+
+    fun markLinksSynced() {
+        if (cleanBaseUrl.isBlank()) return
+        val timestamp = System.currentTimeMillis()
+        lastLinksSyncAtMs = timestamp
+        saveLastLinksSyncAt(context, cleanBaseUrl, timestamp)
+    }
 
     val pluginAlreadyHandlesDate = autotagDateEnabled
 
@@ -479,6 +572,8 @@ fun ShaarliApp(
 
     val syncedOfflineLinks by offlineSyncManager.cachedLinks.collectAsState()
     val pendingOperations by offlineSyncManager.pendingOperations.collectAsState()
+    val isSyncOperationRunning by offlineSyncManager.isSyncing.collectAsState()
+    val isOnline by offlineSyncManager.isOnline.collectAsState()
 
     var mergedCachedSource by remember { mutableStateOf(initialCachedLinks) }
     var indexedCachedSource by remember { mutableStateOf(buildIndexedLinks(initialCachedLinks)) }
@@ -487,10 +582,10 @@ fun ShaarliApp(
         delay(120L)
         val computed = withContext(Dispatchers.Default) {
             val merged = mergeListsFast(syncedOfflineLinks, allCachedLinksState)
-            val indexed = buildIndexedLinks(merged)
+            val indexed = buildIndexedLinks(merged, indexedCachedSource)
             merged to indexed
         }
-        if (computed.first !== mergedCachedSource) {
+        if (computed.first != mergedCachedSource) {
             mergedCachedSource = computed.first
             indexedCachedSource = computed.second
         }
@@ -556,15 +651,16 @@ fun ShaarliApp(
             return false
         }
         val pageItems = withContext(Dispatchers.Default) {
-            val filtered = filterIndexedLinks(
+            pageIndexedLinks(
                 indexedSource = currentIndexed,
                 query = query,
                 visibility = visibility,
                 tags = tags,
+                pageOffset = pageOffset,
+                limit = limit,
                 hiddenTagEnabled = config.hiddenTagEnabled,
                 hiddenTag = config.hiddenTagName
             )
-            filtered.size to filtered.drop(pageOffset).take(limit)
         }
         totalCount = pageItems.first
         links = pageItems.second
@@ -625,7 +721,7 @@ fun ShaarliApp(
         if (!offlineSyncManager.checkCurrentConnectivity()) {
             isInstanceViable = false
             if (notifyOnCompletion) {
-                snackbarHostState.showSnackbar("Hors ligne : impossible de rafraîchir les dernières entrées")
+                snackbarHostState.showSnackbar(context.getString(R.string.links_offline_recent_refresh))
             }
             return
         }
@@ -641,6 +737,7 @@ fun ShaarliApp(
                 visibility = LinkVisibility.ALL
             )
             res.onSuccess { page ->
+                markLinksSynced()
                 val mapped = page.items.mapIndexed { idx, editable ->
                     editable.toDomainLink(
                         originalId = editable.id.toInt().takeIf { it != 0 } ?: (idx + 1),
@@ -655,7 +752,7 @@ fun ShaarliApp(
                     allCachedLinksState = merged
                     mergedCachedSource = merged
                     indexedCachedSource = withContext(Dispatchers.Default) {
-                        buildIndexedLinks(merged)
+                        buildIndexedLinks(merged, indexedCachedSource)
                     }
                     withContext(Dispatchers.IO) {
                         cache.saveLinks(merged)
@@ -671,7 +768,7 @@ fun ShaarliApp(
                 }
                 isInstanceViable = true
                 if (notifyOnCompletion) {
-                    snackbarHostState.showSnackbar("Dernières entrées mises à jour (${mapped.size})")
+                    snackbarHostState.showSnackbar(context.getString(R.string.links_recent_refreshed, mapped.size))
                 }
             }.onFailure { err ->
                 val msg = err.message ?: "Erreur lors du rafraîchissement"
@@ -923,6 +1020,7 @@ fun ShaarliApp(
                 }
 
                 if (completedAllPages) {
+                    markLinksSynced()
                     clearResumeOffset(context)
                 } else {
                     saveResumeOffset(context, cleanBaseUrl, currentOffset)
@@ -935,7 +1033,7 @@ fun ShaarliApp(
                             context.getString(R.string.links_full_cache_synced, finalCount)
                         )
                     } else {
-                        snackbarHostState.showSnackbar("Synchronisation partielle : reprise à l’offset $currentOffset")
+                        snackbarHostState.showSnackbar(context.getString(R.string.links_partial_sync_resume, currentOffset))
                     }
                 }
             } finally {
@@ -1028,6 +1126,7 @@ fun ShaarliApp(
                     searchTags = tags,
                     visibility = visibility
                 ).onSuccess { page ->
+                    markLinksSynced()
                     val mapped = page.items.mapIndexed { idx, editable ->
                         editable.toDomainLink(
                             originalId = editable.id.toInt().takeIf { it != 0 } ?: (pageOffset + idx + 1),
@@ -1093,20 +1192,22 @@ fun ShaarliApp(
             } else {
                 legacyApiClient.fetchLinks(config, query = query)
                     .onSuccess { fetched ->
+                        if (cleanBaseUrl.isNotBlank()) markLinksSynced()
                         allCachedLinksState = fetched
                         scope.launch(Dispatchers.IO) {
                             cache.saveLinks(fetched)
                         }
                         val pageItems = withContext(Dispatchers.Default) {
-                            val filtered = filterCachedLinks(
-                                source = fetched,
+                            pageIndexedLinks(
+                                indexedSource = buildIndexedLinks(fetched),
                                 query = query,
                                 visibility = visibility,
                                 tags = tags,
+                                pageOffset = pageOffset,
+                                limit = limit,
                                 hiddenTagEnabled = config.hiddenTagEnabled,
                                 hiddenTag = config.hiddenTagName
                             )
-                            filtered.size to filtered.drop(pageOffset).take(limit)
                         }
                         totalCount = pageItems.first
                         links = pageItems.second
@@ -1336,6 +1437,10 @@ fun ShaarliApp(
                 isCheckingViability = isCheckingViability,
                 isShowingCachedFallback = isShowingCachedFallback,
                 cachedLinksCount = cachedLinksCount,
+                lastSyncAtMs = lastLinksSyncAtMs,
+                pendingSyncCount = pendingOperations.size,
+                isSyncOperationRunning = isSyncOperationRunning,
+                isOnline = isOnline,
                 isFullSyncing = isFullSyncing,
                 isRefreshingRecent = isRefreshingRecentLinks,
                 isSyncingSyncThumbnails = isSyncingSyncThumbnails,
@@ -1851,7 +1956,7 @@ fun ShaarliApp(
                         if (offlineSyncManager.checkCurrentConnectivity()) {
                             // L'erreur initiale peut être une réponse HTTP : ne jamais
                             // rejouer une écriture en ligne depuis ce callback.
-                            snackbarHostState.showSnackbar("La mise à jour en ligne a échoué. Réessayez.")
+                            snackbarHostState.showSnackbar(context.getString(R.string.links_edit_online_failed))
                             return@launch
                         }
                         offlineSyncManager.updateLinkOfflineFirst(updatedDomain)
@@ -1883,6 +1988,7 @@ fun ShaarliApp(
                             original = existingMatch ?: updatedDomain,
                             synced = syncedDomain
                         )
+                        markLinksSynced()
                         offlineSyncManager.flushQueueAndRefresh(refreshRemote = false)
                         // Ne pas recharger immédiatement la page : une réponse GET encore
                         // ancienne peut réintroduire la version d’avant l’édition.
@@ -1891,7 +1997,7 @@ fun ShaarliApp(
                                 offlineSyncManager.cachedLinks.value,
                                 allCachedLinksState
                             )
-                            merged to buildIndexedLinks(merged)
+                            merged to buildIndexedLinks(merged, indexedCachedSource)
                         }
                         mergedCachedSource = refreshedCache.first
                         indexedCachedSource = refreshedCache.second

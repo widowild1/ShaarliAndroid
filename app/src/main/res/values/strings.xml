@@ -120,6 +120,40 @@
     <string name="links_prepend_summary">En tête</string>
     <string name="links_copy_url">Copier URL</string>
 
+    <!-- Améliorations UI/UX -->
+    <string name="dialog_fetch_site">Récupérer site</string>
+    <string name="dialog_reading_short">Lecture…</string>
+    <string name="dialog_ai_loading_short">IA…</string>
+    <string name="links_append_summary">Ajouter en fin</string>
+    <string name="links_replace_summary">Remplacer</string>
+    <string name="links_filter_youtube">YouTube</string>
+    <string name="links_filter_thumbnail">Vignette</string>
+    <string name="links_filter_sort_default">Tri : défaut</string>
+    <string name="links_filter_sort_title">Tri : A-Z</string>
+    <string name="links_filter_sort_description">Tri : résumé</string>
+    <string name="links_scroll_to_top_cd">Haut de liste</string>
+    <string name="links_youtube_player_cd">Lecteur YouTube</string>
+    <string name="links_image_viewer_cd">Visionneuse d’image</string>
+    <string name="links_open_youtube_action">Lire dans le lecteur YouTube</string>
+    <string name="links_open_image_action">Ouvrir dans la visionneuse d’image</string>
+    <string name="links_result_count">• %1$d résultat(s)</string>
+    <string name="links_hidden_tag_notice">• Masqué : #%1$s</string>
+    <string name="links_all_thumbnails_count">Toutes les vignettes (%1$d)</string>
+    <string name="links_filters_toggle">Filtres</string>
+    <string name="links_filters_active">Filtres actifs (%1$d)</string>
+    <string name="links_filters_cd">Afficher ou masquer les filtres</string>
+    <string name="links_local_data_notice">Données locales</string>
+    <string name="links_synced_data_notice">Données synchronisées</string>
+    <string name="links_last_sync_at">Dernière synchro : %1$s</string>
+    <string name="links_never_synced">Jamais synchronisée</string>
+    <string name="links_pending_sync_count">%1$d opération(s) en attente</string>
+    <string name="links_sync_in_progress_notice">Synchronisation en cours…</string>
+    <string name="links_more_actions_cd">Plus d’actions pour cette entrée</string>
+    <string name="links_offline_recent_refresh">Hors ligne : impossible de rafraîchir les dernières entrées</string>
+    <string name="links_recent_refreshed">Dernières entrées mises à jour (%1$d)</string>
+    <string name="links_partial_sync_resume">Synchronisation partielle : reprise à l’offset %1$d</string>
+    <string name="links_edit_online_failed">La mise à jour en ligne a échoué. Réessayez.</string>
+
     <!-- Entrées par période (Jour / Semaine / Mois) -->
     <string name="period_screen_daily_title">Quotidien (%1$d)</string>
     <string name="period_screen_weekly_title">Hebdomadaire (%1$d)</string>
@@ -258,7 +292,8 @@
 
     <!-- DescriptionNoteComposer -->
     <string name="composer_url_not_configured">URL non configurée</string>
-    <string name="composer_instance_note_header">Note et lien d\'instance (%1$s)</string>
+    <string name="composer_instance_note_header">Lien Shaarli associé (%1$s) — options avancées</string>
+    <string name="composer_advanced_toggle_cd">Afficher ou masquer les options avancées</string>
     <string name="composer_note_text_label">Texte de la note</string>
     <string name="composer_target_ref_label">ID lien ou chemin optionnel (ex: 4049 ou ?do=tags)</string>
     <string name="composer_insert_note">Insérer la note</string>

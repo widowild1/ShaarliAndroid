@@ -120,6 +120,40 @@
     <string name="links_prepend_summary">Prepend</string>
     <string name="links_copy_url">Copy URL</string>
 
+    <!-- UI/UX improvements -->
+    <string name="dialog_fetch_site">Fetch site</string>
+    <string name="dialog_reading_short">Reading…</string>
+    <string name="dialog_ai_loading_short">AI…</string>
+    <string name="links_append_summary">Append</string>
+    <string name="links_replace_summary">Replace</string>
+    <string name="links_filter_youtube">YouTube</string>
+    <string name="links_filter_thumbnail">Thumbnail</string>
+    <string name="links_filter_sort_default">Sort: default</string>
+    <string name="links_filter_sort_title">Sort: A-Z</string>
+    <string name="links_filter_sort_description">Sort: summary</string>
+    <string name="links_scroll_to_top_cd">Back to top</string>
+    <string name="links_youtube_player_cd">YouTube player</string>
+    <string name="links_image_viewer_cd">Image viewer</string>
+    <string name="links_open_youtube_action">Open in YouTube player</string>
+    <string name="links_open_image_action">Open in image viewer</string>
+    <string name="links_result_count">• %1$d result(s)</string>
+    <string name="links_hidden_tag_notice">• Hidden: #%1$s</string>
+    <string name="links_all_thumbnails_count">All thumbnails (%1$d)</string>
+    <string name="links_filters_toggle">Filters</string>
+    <string name="links_filters_active">Active filters (%1$d)</string>
+    <string name="links_filters_cd">Show or hide filters</string>
+    <string name="links_local_data_notice">Local data</string>
+    <string name="links_synced_data_notice">Synchronized data</string>
+    <string name="links_last_sync_at">Last sync: %1$s</string>
+    <string name="links_never_synced">Never synced</string>
+    <string name="links_pending_sync_count">%1$d operation(s) pending</string>
+    <string name="links_sync_in_progress_notice">Synchronization in progress…</string>
+    <string name="links_more_actions_cd">More actions for this entry</string>
+    <string name="links_offline_recent_refresh">Offline: unable to refresh recent entries</string>
+    <string name="links_recent_refreshed">Recent entries updated (%1$d)</string>
+    <string name="links_partial_sync_resume">Partial synchronization: resume at offset %1$d</string>
+    <string name="links_edit_online_failed">The online update failed. Please try again.</string>
+
     <!-- Period entries (Daily / Weekly / Monthly) -->
     <string name="period_screen_daily_title">Daily (%1$d)</string>
     <string name="period_screen_weekly_title">Weekly (%1$d)</string>
@@ -258,7 +292,8 @@
 
     <!-- DescriptionNoteComposer -->
     <string name="composer_url_not_configured">URL not configured</string>
-    <string name="composer_instance_note_header">Instance note and link (%1$s)</string>
+    <string name="composer_instance_note_header">Associated Shaarli link (%1$s) — advanced options</string>
+    <string name="composer_advanced_toggle_cd">Show or hide advanced options</string>
     <string name="composer_note_text_label">Note text</string>
     <string name="composer_target_ref_label">Optional link ID or path (e.g. 4049 or ?do=tags)</string>
     <string name="composer_insert_note">Insert note</string>
