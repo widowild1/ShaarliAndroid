@@ -1189,6 +1189,12 @@ fun LinksScreen(
             }
 
             if (filtersExpanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+            ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1322,6 +1328,7 @@ fun LinksScreen(
                 )
             }
             }
+            }
 
             if (isFullSyncing) {
                 SyncAnimationBanner(
@@ -1396,6 +1403,12 @@ fun LinksScreen(
             }
 
             if (filtersExpanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+            ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1559,6 +1572,7 @@ fun LinksScreen(
                     )
                 }
             }
+            }
 
             }
 
@@ -1616,7 +1630,7 @@ fun LinksScreen(
                 onRefresh = onRefresh,
                 modifier = Modifier
                     .fillMaxSize()
-                    .weight(1f)
+                    .weight(2f)
             ) {
                 if (isLoading && displayedLinks.isEmpty()) {
                     Box(
