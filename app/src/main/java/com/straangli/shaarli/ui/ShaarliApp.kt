@@ -684,7 +684,8 @@ fun ShaarliApp(
         query: String,
         visibility: LinkVisibility,
         tags: List<String>,
-        pageOffset: Int
+        pageOffset: Int,
+        requestedLimit: Int = limit
     ): Boolean {
         val currentIndexed = indexedCachedSource
         if (currentIndexed.isEmpty()) {
@@ -698,7 +699,7 @@ fun ShaarliApp(
                 visibility = visibility,
                 tags = tags,
                 pageOffset = pageOffset,
-                limit = limit,
+                limit = requestedLimit,
                 hiddenTagEnabled = config.hiddenTagEnabled,
                 hiddenTag = config.hiddenTagName
             )
@@ -1149,7 +1150,8 @@ fun ShaarliApp(
         visibility: LinkVisibility = selectedVisibility,
         tags: List<String> = selectedTags,
         pageOffset: Int = offset,
-        preferCacheFirst: Boolean = true
+        preferCacheFirst: Boolean = true,
+        requestedLimit: Int = limit
     ) {
         linksJob?.cancel()
         linksJob = scope.launch {
@@ -1158,7 +1160,8 @@ fun ShaarliApp(
                     query = query,
                     visibility = visibility,
                     tags = tags,
-                    pageOffset = pageOffset
+                    pageOffset = pageOffset,
+                    requestedLimit = requestedLimit
                 )
             } else {
                 false
@@ -1170,7 +1173,7 @@ fun ShaarliApp(
             if (cleanBaseUrl.isNotBlank() && cleanSecret.isNotBlank()) {
                 restApi.fetchLinks(
                     offset = pageOffset,
-                    limit = limit,
+                    limit = requestedLimit,
                     searchTerm = query,
                     searchTags = tags,
                     visibility = visibility
@@ -1217,7 +1220,8 @@ fun ShaarliApp(
                             query = query,
                             visibility = visibility,
                             tags = tags,
-                            pageOffset = pageOffset
+                            pageOffset = pageOffset,
+                            requestedLimit = requestedLimit
                         )
                     }
                     errorMessage = null
@@ -1232,7 +1236,8 @@ fun ShaarliApp(
                         query = query,
                         visibility = visibility,
                         tags = tags,
-                        pageOffset = pageOffset
+                        pageOffset = pageOffset,
+                        requestedLimit = requestedLimit
                     )
                     if (!useCacheEverything && (errMsg.contains("401", ignoreCase = true) || (!restored && links.isEmpty() && hasNet))) {
                         errorMessage = errMsg
@@ -1253,7 +1258,7 @@ fun ShaarliApp(
                                 visibility = visibility,
                                 tags = tags,
                                 pageOffset = pageOffset,
-                                limit = limit,
+                                limit = requestedLimit,
                                 hiddenTagEnabled = config.hiddenTagEnabled,
                                 hiddenTag = config.hiddenTagName
                             )
@@ -1275,7 +1280,8 @@ fun ShaarliApp(
                             query = query,
                             visibility = visibility,
                             tags = tags,
-                            pageOffset = pageOffset
+                            pageOffset = pageOffset,
+                            requestedLimit = requestedLimit
                         )
                         if (!useCacheEverything && !restored && links.isEmpty() && hasNet) {
                             errorMessage = err.message ?: "Erreur réseau"
@@ -1513,7 +1519,7 @@ fun ShaarliApp(
                     if (newLimit != limit) {
                         pageSize = newLimit
                         offset = 0
-                        triggerLinksLoad(pageOffset = 0)
+                        triggerLinksLoad(pageOffset = 0, requestedLimit = newLimit)
                     }
                 },
                 totalCount = totalCount,
