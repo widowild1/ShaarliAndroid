@@ -1093,6 +1093,13 @@ fun LinksScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 12.dp)
+                .then(
+                    if (filtersExpanded) {
+                        Modifier.verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             OutlinedTextField(
                 value = searchQuery,
@@ -1189,12 +1196,6 @@ fun LinksScreen(
             }
 
             if (filtersExpanded) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-            ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1328,7 +1329,6 @@ fun LinksScreen(
                 )
             }
             }
-            }
 
             if (isFullSyncing) {
                 SyncAnimationBanner(
@@ -1403,12 +1403,6 @@ fun LinksScreen(
             }
 
             if (filtersExpanded) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-            ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1572,7 +1566,6 @@ fun LinksScreen(
                     )
                 }
             }
-            }
 
             }
 
@@ -1628,9 +1621,13 @@ fun LinksScreen(
             PullToRefreshBox(
                 isRefreshing = isLoading || isRefreshingRecent,
                 onRefresh = onRefresh,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .weight(2f)
+                modifier = if (filtersExpanded) {
+                    Modifier
+                        .fillMaxWidth()
+                        .height(400.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                }
             ) {
                 if (isLoading && displayedLinks.isEmpty()) {
                     Box(
