@@ -31,6 +31,8 @@
     <string name="settings_auto_date_tag_preview">Today preview: %1$s</string>
     <string name="settings_cache_all_mode">Use local cache for everything</string>
     <string name="settings_cache_all_mode_desc">Reads from local cache first and syncs whenever the instance is available.</string>
+    <string name="settings_hide_thumbnails">Hide thumbnails</string>
+    <string name="settings_hide_thumbnails_desc">Shows a more compact list and avoids downloading images.</string>
 
     <!-- Add / edit link dialogs -->
     <string name="dialog_new_link_title">New link</string>

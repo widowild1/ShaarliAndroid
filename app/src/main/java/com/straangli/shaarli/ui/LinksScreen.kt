@@ -89,6 +89,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -150,6 +151,17 @@ private enum class LinksSortOrder {
     WITH_DESC_FIRST
 }
 
+internal fun isHiddenTagName(
+    tagName: String,
+    hiddenTagEnabled: Boolean,
+    hiddenTagName: String
+): Boolean {
+    if (!hiddenTagEnabled) return false
+    val hidden = hiddenTagName.trim().removePrefix("#")
+    return hidden.isNotEmpty() &&
+        tagName.trim().removePrefix("#").equals(hidden, ignoreCase = true)
+}
+
 internal fun filterHiddenTagLinks(
     source: List<ShaarliLink>,
     hiddenTagEnabled: Boolean,
@@ -159,9 +171,7 @@ internal fun filterHiddenTagLinks(
     val cleanHiddenTag = hiddenTagName.trim().removePrefix("#").lowercase()
     if (cleanHiddenTag.isEmpty()) return source
     return source.filterNot { item ->
-        item.tags.any { tag ->
-            tag.trim().removePrefix("#").equals(cleanHiddenTag, ignoreCase = true)
-        }
+        item.tags.any { tag -> isHiddenTagName(tag, true, cleanHiddenTag) }
     }
 }
 
@@ -749,6 +759,7 @@ fun LinksScreen(
     var quickMediaFilter by remember { mutableStateOf(QuickMediaFilter.NONE) }
     var sortOrder by remember { mutableStateOf(LinksSortOrder.DEFAULT) }
     var filtersExpanded by remember { mutableStateOf(false) }
+    var hideThumbnails by remember(context) { mutableStateOf(ThumbnailPrefs.isHidden(context)) }
     var cardMenuLink by remember { mutableStateOf<ShaarliLink?>(null) }
 
     var isSyncingThumbnails by remember { mutableStateOf(false) }
@@ -878,16 +889,27 @@ fun LinksScreen(
         }
     }
 
-    val topPopularTags = remember(availableTags, selectedTags) {
+    val topPopularTags = remember(availableTags, selectedTags, hiddenTagEnabled, hiddenTagName) {
         val selectedSet = selectedTags.map { it.trim().removePrefix("#").lowercase() }.toSet()
         availableTags
             .map { it.copy(name = it.name.trim().removePrefix("#")) }
-            .filter { it.name.isNotEmpty() && it.name.lowercase() !in selectedSet }
+            .filter {
+                it.name.isNotEmpty() &&
+                    !isHiddenTagName(it.name, hiddenTagEnabled, hiddenTagName) &&
+                    it.name.lowercase() !in selectedSet
+            }
             .sortedWith(compareByDescending<ShaarliTagItem> { it.count }.thenBy { it.name.lowercase() })
             .take(6)
     }
 
-    val tagSuggestions = remember(tagFilterInput, availableTags, selectedTags, topPopularTags) {
+    val tagSuggestions = remember(
+        tagFilterInput,
+        availableTags,
+        selectedTags,
+        topPopularTags,
+        hiddenTagEnabled,
+        hiddenTagName
+    ) {
         val query = tagFilterInput.trim().removePrefix("#").lowercase()
         if (query.isEmpty()) {
             topPopularTags
@@ -895,7 +917,11 @@ fun LinksScreen(
             val selectedSet = selectedTags.map { it.trim().removePrefix("#").lowercase() }.toSet()
             val candidates = availableTags
                 .map { it.copy(name = it.name.trim().removePrefix("#")) }
-                .filter { it.name.isNotEmpty() && it.name.lowercase() !in selectedSet }
+                .filter {
+                    it.name.isNotEmpty() &&
+                        !isHiddenTagName(it.name, hiddenTagEnabled, hiddenTagName) &&
+                        it.name.lowercase() !in selectedSet
+                }
 
             val startsWith = candidates
                 .filter { it.name.lowercase().startsWith(query) }
@@ -1259,6 +1285,42 @@ fun LinksScreen(
                     )
                 }
             }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        val nextValue = !hideThumbnails
+                        hideThumbnails = nextValue
+                        ThumbnailPrefs.setHidden(context, nextValue)
+                    }
+                    .padding(vertical = 4.dp)
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_hide_thumbnails),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_hide_thumbnails_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = hideThumbnails,
+                    onCheckedChange = { nextValue ->
+                        hideThumbnails = nextValue
+                        ThumbnailPrefs.setHidden(context, nextValue)
+                    }
+                )
+            }
             }
 
             if (isFullSyncing) {
@@ -1328,13 +1390,6 @@ fun LinksScreen(
                             text = stringResource(R.string.links_result_count, totalCount),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (cleanHiddenTag.isNotEmpty()) {
-                        Text(
-                            text = stringResource(R.string.links_hidden_tag_notice, cleanHiddenTag),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.tertiary
                         )
                     }
                 }
@@ -1476,7 +1531,9 @@ fun LinksScreen(
                             }
                         )
                     }
-                    selectedTags.forEach { tag ->
+                    selectedTags.filterNot {
+                        isHiddenTagName(it, hiddenTagEnabled, hiddenTagName)
+                    }.forEach { tag ->
                         InputChip(
                             selected = true,
                             onClick = {
@@ -1726,7 +1783,7 @@ fun LinksScreen(
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
-                                            if (!resolvedThumbUrl.isNullOrBlank()) {
+                                            if (!hideThumbnails && !resolvedThumbUrl.isNullOrBlank()) {
                                                 Icon(
                                                     imageVector = Icons.Default.Image,
                                                     contentDescription = stringResource(R.string.links_image_viewer_cd),
@@ -1783,6 +1840,7 @@ fun LinksScreen(
                                         description = item.description,
                                         height = if (cardExpanded) 160.dp else 96.dp,
                                         refreshKey = effectiveThumbRefreshTick,
+                                        showThumbnails = !hideThumbnails,
                                         contentDescription = stringResource(
                                             R.string.thumbnail_preview_for_cd,
                                             item.title.ifBlank { item.url }
@@ -1913,7 +1971,7 @@ fun LinksScreen(
                         }
                     )
                 }
-                if (!linkThumbnailUrl.isNullOrBlank()) {
+                if (!hideThumbnails && !linkThumbnailUrl.isNullOrBlank()) {
                     CardActionRow(
                         icon = Icons.Default.Image,
                         label = stringResource(R.string.links_open_image_action),

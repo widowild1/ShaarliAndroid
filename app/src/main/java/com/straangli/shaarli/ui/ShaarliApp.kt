@@ -1328,6 +1328,15 @@ fun ShaarliApp(
     }
 
     LaunchedEffect(config.hiddenTagEnabled, config.hiddenTagName) {
+        if (config.hiddenTagEnabled) {
+            val filteredTags = selectedTags.filterNot {
+                isHiddenTagName(it, true, config.hiddenTagName)
+            }
+            if (filteredTags != selectedTags) {
+                selectedTags = filteredTags
+                offset = 0
+            }
+        }
         if (currentScreen == "links" && activeYouTubeTarget == null && !isLoading) {
             applyLocalCacheFallback(
                 query = searchQuery,
@@ -1877,6 +1886,15 @@ fun ShaarliApp(
                     hiddenTagName = updated.hiddenTagName.trim().removePrefix("#"),
                     appLanguage = updated.appLanguage.trim().ifEmpty { ShaarliConfig.DEFAULT_APP_LANGUAGE }
                 )
+                if (normalized.hiddenTagEnabled) {
+                    val filteredTags = selectedTags.filterNot {
+                        isHiddenTagName(it, true, normalized.hiddenTagName)
+                    }
+                    if (filteredTags != selectedTags) {
+                        selectedTags = filteredTags
+                        offset = 0
+                    }
+                }
                 configRepository.saveConfig(normalized)
                 config = normalized
                 showSettings = false
@@ -1889,7 +1907,11 @@ fun ShaarliApp(
                 if (normalized.baseUrl.isNotBlank() && normalized.apiSecret.isNotBlank()) {
                     offset = 0
                     scope.launch {
-                        triggerLinksLoad(pageOffset = 0, preferCacheFirst = normalized.cacheAllMode)
+                        triggerLinksLoad(
+                            pageOffset = 0,
+                            preferCacheFirst = normalized.cacheAllMode,
+                            tags = selectedTags
+                        )
                         linksJob?.join()
                         delay(1_500L)
                         triggerTagsRefresh(delayMs = 0L, reportErrorIfUnavailable = !normalized.cacheAllMode)

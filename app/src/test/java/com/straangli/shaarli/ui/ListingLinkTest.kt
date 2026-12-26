@@ -55,4 +55,12 @@ class ListingLinkTest {
             filterHiddenTagLinks(source, hiddenTagEnabled = true, hiddenTagName = "#PRIVÉ")
         )
     }
+
+    @Test
+    fun hiddenTagNameDetectionRespectsConfiguration() {
+        assertTrue(isHiddenTagName("#Privé", hiddenTagEnabled = true, hiddenTagName = "privé"))
+        assertFalse(isHiddenTagName("Privé", hiddenTagEnabled = false, hiddenTagName = "privé"))
+        assertFalse(isHiddenTagName("Autre", hiddenTagEnabled = true, hiddenTagName = "privé"))
+        assertFalse(isHiddenTagName("Privé", hiddenTagEnabled = true, hiddenTagName = " "))
+    }
 }

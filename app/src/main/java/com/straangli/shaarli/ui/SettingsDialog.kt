@@ -47,6 +47,20 @@ import java.util.Locale
 object ThumbnailPrefs {
     private const val PREFS_NAME = "shaarli_thumbnail_prefs"
     private const val KEY_WIFI_ONLY = "wifi_only_thumbnails"
+    private const val KEY_HIDE_THUMBNAILS = "hide_thumbnails"
+
+    fun isHidden(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_HIDE_THUMBNAILS, false)
+
+    fun setHidden(context: Context, hidden: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_HIDE_THUMBNAILS, hidden)
+            .apply()
+    }
 
     fun isWifiOnly(context: Context): Boolean =
         context.applicationContext

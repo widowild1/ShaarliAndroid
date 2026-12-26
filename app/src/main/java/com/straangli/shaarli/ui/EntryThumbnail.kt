@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -872,10 +873,15 @@ fun EntryThumbnail(
     description: String,
     height: Dp = 150.dp,
     refreshKey: Int = 0,
+    showThumbnails: Boolean? = null,
     contentDescription: String? = null,
     showUnavailable: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val thumbnailsVisible = showThumbnails ?: !ThumbnailPrefs.isHidden(context)
+    if (!thumbnailsVisible) return
+
     val directOrKnownUrl = remember(linkUrl, description, refreshKey) {
         EntryThumbnailResolver.resolveThumbnailUrl(linkUrl, description)
     }
