@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -133,6 +134,7 @@ import com.straangli.shaarli.data.ShaarliLink
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private enum class QuickMediaFilter {
@@ -148,7 +150,7 @@ private enum class LinksSortOrder {
     WITH_DESC_FIRST
 }
 
-private fun filterHiddenTagLinks(
+internal fun filterHiddenTagLinks(
     source: List<ShaarliLink>,
     hiddenTagEnabled: Boolean,
     hiddenTagName: String
@@ -162,6 +164,14 @@ private fun filterHiddenTagLinks(
         }
     }
 }
+
+internal fun isPendingListingLink(
+    item: ShaarliLink,
+    pendingSyncIds: Set<Int>,
+    pendingSyncUrls: Set<String>
+): Boolean = item.id <= 0 ||
+    item.id in pendingSyncIds ||
+    (item.url.isNotBlank() && item.url.trim() in pendingSyncUrls)
 
 private fun parseSyncRatio(progressText: String?): Float? {
     if (progressText.isNullOrBlank()) return null
@@ -191,6 +201,32 @@ private fun CardActionRow(
         )
         Text(label)
     }
+}
+
+@Composable
+private fun RemovableFilterChip(
+    label: String,
+    removeDescription: String,
+    onRemove: () -> Unit
+) {
+    InputChip(
+        selected = true,
+        onClick = onRemove,
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        trailingIcon = {
+            Icon(
+                imageVector = Icons.Default.Clear,
+                contentDescription = removeDescription,
+                modifier = Modifier.size(InputChipDefaults.IconSize)
+            )
+        }
+    )
 }
 
 @Composable
@@ -329,6 +365,7 @@ private fun SyncActionsDialog(
     onForceFullSync: () -> Unit,
     onRefreshPage: () -> Unit,
     onCancelFullSync: () -> Unit,
+    onCancelThumbnails: () -> Unit = {},
     onRefreshLast20Links: (() -> Unit)? = null
 ) {
     val busy = isSyncingThumbnails || isFullSyncing
@@ -530,10 +567,11 @@ private fun SyncActionsDialog(
             }
         },
         confirmButton = {
-            if (isFullSyncing) {
+            if (isFullSyncing || isSyncingThumbnails) {
                 TextButton(
                     onClick = {
                         onCancelFullSync()
+                        onCancelThumbnails()
                         onDismiss()
                     }
                 ) {
@@ -660,6 +698,7 @@ fun LinksScreen(
     tagFilterInput: String = "",
     offset: Int = 0,
     limit: Int = 20,
+    onPageSizeChange: (Int) -> Unit = {},
     totalCount: Int? = null,
     isLoading: Boolean,
     errorMessage: String?,
@@ -713,6 +752,8 @@ fun LinksScreen(
     var cardMenuLink by remember { mutableStateOf<ShaarliLink?>(null) }
 
     var isSyncingThumbnails by remember { mutableStateOf(false) }
+    var thumbnailSyncJob by remember { mutableStateOf<Job?>(null) }
+    var thumbnailSyncGeneration by remember { mutableIntStateOf(0) }
     var syncProgressText by remember { mutableStateOf<String?>(null) }
     var localThumbRefreshTick by remember { mutableIntStateOf(0) }
     val effectiveThumbRefreshTick = externalThumbRefreshTick + localThumbRefreshTick
@@ -729,9 +770,11 @@ fun LinksScreen(
     val triggerVisibleThumbnailsSync: () -> Unit = {
         val visibleForSync = filterHiddenTagLinks(links, hiddenTagEnabled, hiddenTagName)
         if (!isSyncingThumbnails && visibleForSync.isNotEmpty()) {
-            scope.launch {
-                isSyncingThumbnails = true
-                syncProgressText = "0/${visibleForSync.size}"
+            val generation = thumbnailSyncGeneration + 1
+            thumbnailSyncGeneration = generation
+            isSyncingThumbnails = true
+            syncProgressText = "0/${visibleForSync.size}"
+            thumbnailSyncJob = scope.launch {
                 try {
                     EntryThumbnailResolver.syncThumbnailsForLinks(
                         items = visibleForSync.map { it.url to it.description },
@@ -743,11 +786,22 @@ fun LinksScreen(
                     localThumbRefreshTick += 1
                     snackbarHostState.showSnackbar(thumbnailsSyncedMsg)
                 } finally {
-                    isSyncingThumbnails = false
-                    syncProgressText = null
+                    if (thumbnailSyncGeneration == generation) {
+                        isSyncingThumbnails = false
+                        syncProgressText = null
+                        thumbnailSyncJob = null
+                    }
                 }
             }
         }
+    }
+
+    fun cancelThumbnailSync() {
+        thumbnailSyncGeneration += 1
+        thumbnailSyncJob?.cancel()
+        thumbnailSyncJob = null
+        isSyncingThumbnails = false
+        syncProgressText = null
     }
 
     val urlCopiedMsg = stringResource(R.string.links_url_copied)
@@ -810,9 +864,7 @@ fun LinksScreen(
                 !EntryThumbnailResolver.resolveThumbnailUrl(it.url, it.description).isNullOrBlank()
             }
             QuickMediaFilter.PENDING_SYNC -> guardFiltered.filter { item ->
-                item.id <= 0 ||
-                    item.id in pendingSyncIds ||
-                    (item.url.isNotBlank() && item.url.trim() in pendingSyncUrls)
+                isPendingListingLink(item, pendingSyncIds, pendingSyncUrls)
             }
         }
         when (sortOrder) {
@@ -1043,12 +1095,30 @@ fun LinksScreen(
             )
 
             if (searchQuery.isNotBlank()) {
-                Text(
-                    text = stringResource(R.string.links_search_local_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.links_search_local_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(
+                        onClick = onSearchSubmit,
+                        enabled = !isLoading,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                        Text(stringResource(R.string.links_search_instance))
+                    }
+                }
             }
 
             Row(
@@ -1169,6 +1239,26 @@ fun LinksScreen(
                     }
                 )
             }
+            Text(
+                text = stringResource(R.string.links_page_size),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(top = 4.dp)
+            ) {
+                listOf(20, 50, 100).forEach { pageSize ->
+                    FilterChip(
+                        selected = limit == pageSize,
+                        onClick = { onPageSizeChange(pageSize) },
+                        label = { Text(stringResource(R.string.links_page_size_option, pageSize)) }
+                    )
+                }
+            }
             }
 
             if (isFullSyncing) {
@@ -1180,7 +1270,8 @@ fun LinksScreen(
 
             if (
                 isShowingCachedFallback || cachedLinksCount > 0 || totalCount != null ||
-                cleanHiddenTag.isNotEmpty() || lastSyncAtMs > 0L || pendingSyncCount > 0
+                cleanHiddenTag.isNotEmpty() || lastSyncAtMs > 0L || pendingSyncCount > 0 ||
+                displayedLinks.isNotEmpty()
             ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1226,12 +1317,17 @@ fun LinksScreen(
                             color = MaterialTheme.colorScheme.secondary
                         )
                     }
-                    if (hasActiveFilter && totalCount != null) {
+                    Text(
+                        text = stringResource(R.string.links_visible_result_count, displayedLinks.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (totalCount != null && totalCount != displayedLinks.size) {
                         Text(
                             text = stringResource(R.string.links_result_count, totalCount),
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (cleanHiddenTag.isNotEmpty()) {
@@ -1257,6 +1353,16 @@ fun LinksScreen(
                     onValueChange = onTagFilterInputChange,
                     placeholder = { Text(stringResource(R.string.links_filter_tag_placeholder)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            val cleanTag = tagFilterInput.trim().removePrefix("#")
+                            if (cleanTag.isNotEmpty()) {
+                                ShaarliDiagLog.diag("TAG_FILTER_ADD source=keyboard tag=$cleanTag")
+                                onAddTagFilter(tagFilterInput)
+                            }
+                        }
+                    ),
                     trailingIcon = {
                         if (tagFilterInput.isNotBlank()) {
                             IconButton(onClick = { onTagFilterInputChange("") }) {
@@ -1309,6 +1415,27 @@ fun LinksScreen(
                 }
             }
 
+            val visibilityFilterLabel = stringResource(
+                R.string.links_filter_visibility,
+                stringResource(
+                    if (selectedVisibility == LinkVisibility.PRIVATE) {
+                        R.string.links_visibility_private
+                    } else {
+                        R.string.links_visibility_public
+                    }
+                )
+            )
+            val mediaFilterLabel = when (quickMediaFilter) {
+                QuickMediaFilter.YOUTUBE -> stringResource(R.string.links_filter_youtube)
+                QuickMediaFilter.WITH_THUMBNAIL -> stringResource(R.string.links_filter_thumbnail)
+                QuickMediaFilter.PENDING_SYNC -> stringResource(R.string.links_badge_pending_sync)
+                QuickMediaFilter.NONE -> ""
+            }
+            val sortFilterLabel = when (sortOrder) {
+                LinksSortOrder.DEFAULT -> ""
+                LinksSortOrder.TITLE_ASC -> stringResource(R.string.links_filter_sort_title)
+                LinksSortOrder.WITH_DESC_FIRST -> stringResource(R.string.links_filter_sort_description)
+            }
             if (hasActiveFilter) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1317,6 +1444,38 @@ fun LinksScreen(
                         .fillMaxWidth()
                         .padding(top = 6.dp)
                 ) {
+                    if (selectedVisibility != LinkVisibility.ALL) {
+                        RemovableFilterChip(
+                            label = visibilityFilterLabel,
+                            removeDescription = stringResource(R.string.links_remove_filter_cd, visibilityFilterLabel),
+                            onRemove = { onVisibilityChange(LinkVisibility.ALL) }
+                        )
+                    }
+                    if (quickMediaFilter != QuickMediaFilter.NONE) {
+                        RemovableFilterChip(
+                            label = mediaFilterLabel,
+                            removeDescription = stringResource(R.string.links_remove_filter_cd, mediaFilterLabel),
+                            onRemove = { quickMediaFilter = QuickMediaFilter.NONE }
+                        )
+                    }
+                    if (sortOrder != LinksSortOrder.DEFAULT) {
+                        RemovableFilterChip(
+                            label = sortFilterLabel,
+                            removeDescription = stringResource(R.string.links_remove_filter_cd, sortFilterLabel),
+                            onRemove = { sortOrder = LinksSortOrder.DEFAULT }
+                        )
+                    }
+                    if (searchQuery.isNotBlank()) {
+                        val searchFilterLabel = stringResource(R.string.links_filter_search, searchQuery)
+                        RemovableFilterChip(
+                            label = searchFilterLabel,
+                            removeDescription = stringResource(R.string.links_remove_filter_cd, searchFilterLabel),
+                            onRemove = {
+                                onSearchQueryChange("")
+                                onSearchSubmit()
+                            }
+                        )
+                    }
                     selectedTags.forEach { tag ->
                         InputChip(
                             selected = true,
@@ -1346,8 +1505,8 @@ fun LinksScreen(
 
             }
 
-            if (!errorMessage.isNullOrBlank() && !isLoading) {
-                val cleanError = errorMessage.replace(Regex("""\s+"""), " ").take(200)
+            if ((!errorMessage.isNullOrBlank() && !isLoading) || !isOnline) {
+                val cleanError = errorMessage?.replace(Regex("""\s+"""), " ")?.take(200).orEmpty()
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer
@@ -1357,13 +1516,15 @@ fun LinksScreen(
                         .padding(vertical = 6.dp)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = cleanError,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (cleanError.isNotBlank()) {
+                            Text(
+                                text = cleanError,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         if (!isOnline) {
                             Text(
                                 text = stringResource(R.string.links_offline_error_hint),
@@ -1411,7 +1572,21 @@ fun LinksScreen(
                         verticalArrangement = Arrangement.Center,
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        Text(stringResource(R.string.links_empty_found))
+                        Text(
+                            text = if (hasActiveFilter) {
+                                stringResource(R.string.links_empty_filtered)
+                            } else {
+                                stringResource(R.string.links_empty_found)
+                            }
+                        )
+                        if (hasActiveFilter) {
+                            TextButton(
+                                onClick = clearAllFilters,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(stringResource(R.string.links_reset_filters))
+                            }
+                        }
                         if (hasPrevious || hasNext) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1449,9 +1624,11 @@ fun LinksScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(displayedLinks, key = { "${it.id}-${it.url}" }) { item ->
-                            val isPendingSync = item.id <= 0 ||
-                                item.id in pendingSyncIds ||
-                                (item.url.isNotBlank() && item.url.trim() in pendingSyncUrls)
+                            val isPendingSync = isPendingListingLink(
+                                item = item,
+                                pendingSyncIds = pendingSyncIds,
+                                pendingSyncUrls = pendingSyncUrls
+                            )
                             val ytVideoId = remember(item.url) { extractYouTubeVideoId(item.url) }
                             val resolvedThumbUrl = remember(item.url, item.description, effectiveThumbRefreshTick) {
                                 EntryThumbnailResolver.resolveThumbnailUrl(item.url, item.description)
@@ -1483,87 +1660,18 @@ fun LinksScreen(
                                     )
                             ) {
                                 Column(modifier = Modifier.padding(12.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = item.title.ifBlank { item.url },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (ytVideoId != null) {
-                                                IconButton(
-                                                    onClick = {
-                                                        onOpenYouTube(item.title.ifBlank { item.url }, ytVideoId)
-                                                    },
-                                                    modifier = Modifier.size(48.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.PlayArrow,
-                                                        contentDescription = stringResource(R.string.links_youtube_player_cd),
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                }
-                                            }
-                                            if (!resolvedThumbUrl.isNullOrBlank()) {
-                                                IconButton(
-                                                    onClick = {
-                                                        activeImageTarget = item.title.ifBlank { item.url } to resolvedThumbUrl
-                                                    },
-                                                    modifier = Modifier.size(48.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Image,
-                                                        contentDescription = stringResource(R.string.links_image_viewer_cd),
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                }
-                                            }
-                                            Icon(
-                                                imageVector = if (isPendingSync) {
-                                                    Icons.Default.Sync
-                                                } else {
-                                                    Icons.Default.CloudDone
-                                                },
-                                                contentDescription = if (isPendingSync) {
-                                                    pendingSyncLabel
-                                                } else {
-                                                    stringResource(R.string.links_synced_data_notice)
-                                                },
-                                                tint = if (isPendingSync) {
-                                                    MaterialTheme.colorScheme.tertiary
-                                                } else {
-                                                    MaterialTheme.colorScheme.primary
-                                                },
-                                                modifier = Modifier
-                                                    .padding(start = 6.dp)
-                                                    .size(20.dp)
-                                            )
-                                            if (isPendingSync) {
-                                                Text(
-                                                    text = pendingSyncLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.tertiary,
-                                                    modifier = Modifier.padding(start = 4.dp)
-                                                )
-                                            }
-                                            Icon(
-                                                imageVector = if (item.isPrivate) {
-                                                    Icons.Default.Lock
-                                                } else {
-                                                    Icons.Default.Public
-                                                },
-                                                contentDescription = if (item.isPrivate) privateLabel else publicLabel,
-                                                modifier = Modifier
-                                                    .padding(start = 6.dp)
-                                                    .size(20.dp)
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = item.title.ifBlank { item.url },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
                                             )
                                             IconButton(
                                                 onClick = { onEditLink(item) },
@@ -1584,6 +1692,71 @@ fun LinksScreen(
                                                     contentDescription = stringResource(R.string.links_more_actions_cd)
                                                 )
                                             }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 2.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isPendingSync) {
+                                                    Icons.Default.Sync
+                                                } else {
+                                                    Icons.Default.CloudDone
+                                                },
+                                                contentDescription = if (isPendingSync) {
+                                                    pendingSyncLabel
+                                                } else {
+                                                    stringResource(R.string.links_synced_data_notice)
+                                                },
+                                                tint = if (isPendingSync) {
+                                                    MaterialTheme.colorScheme.tertiary
+                                                } else {
+                                                    MaterialTheme.colorScheme.primary
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            if (ytVideoId != null) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PlayArrow,
+                                                    contentDescription = stringResource(R.string.links_youtube_player_cd),
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            if (!resolvedThumbUrl.isNullOrBlank()) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Image,
+                                                    contentDescription = stringResource(R.string.links_image_viewer_cd),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = if (item.isPrivate) {
+                                                    Icons.Default.Lock
+                                                } else {
+                                                    Icons.Default.Public
+                                                },
+                                                contentDescription = if (item.isPrivate) privateLabel else publicLabel,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = if (isPendingSync) {
+                                                    pendingSyncLabel
+                                                } else if (item.isPrivate) {
+                                                    privateLabel
+                                                } else {
+                                                    publicLabel
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isPendingSync) {
+                                                    MaterialTheme.colorScheme.tertiary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
@@ -1610,6 +1783,11 @@ fun LinksScreen(
                                         description = item.description,
                                         height = if (cardExpanded) 160.dp else 96.dp,
                                         refreshKey = effectiveThumbRefreshTick,
+                                        contentDescription = stringResource(
+                                            R.string.thumbnail_preview_for_cd,
+                                            item.title.ifBlank { item.url }
+                                        ),
+                                        showUnavailable = cardExpanded,
                                         modifier = Modifier.padding(top = 6.dp)
                                     )
                                     if (item.description.isNotBlank()) {
@@ -1687,6 +1865,8 @@ fun LinksScreen(
     }
 
     cardMenuLink?.let { link ->
+        val linkYoutubeId = extractYouTubeVideoId(link.url)
+        val linkThumbnailUrl = EntryThumbnailResolver.resolveThumbnailUrl(link.url, link.description)
         ModalBottomSheet(
             onDismissRequest = { cardMenuLink = null },
             modifier = Modifier.navigationBarsPadding()
@@ -1694,6 +1874,7 @@ fun LinksScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 Text(
@@ -1706,6 +1887,42 @@ fun LinksScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
+                CardActionRow(
+                    icon = Icons.Default.Visibility,
+                    label = stringResource(R.string.links_preview_title),
+                    onClick = {
+                        cardMenuLink = null
+                        previewLink = link
+                    }
+                )
+                CardActionRow(
+                    icon = Icons.Default.Edit,
+                    label = stringResource(R.string.links_action_edit),
+                    onClick = {
+                        cardMenuLink = null
+                        onEditLink(link)
+                    }
+                )
+                if (linkYoutubeId != null) {
+                    CardActionRow(
+                        icon = Icons.Default.PlayArrow,
+                        label = stringResource(R.string.links_open_youtube_action),
+                        onClick = {
+                            cardMenuLink = null
+                            onOpenYouTube(link.title.ifBlank { link.url }, linkYoutubeId)
+                        }
+                    )
+                }
+                if (!linkThumbnailUrl.isNullOrBlank()) {
+                    CardActionRow(
+                        icon = Icons.Default.Image,
+                        label = stringResource(R.string.links_open_image_action),
+                        onClick = {
+                            cardMenuLink = null
+                            activeImageTarget = link.title.ifBlank { link.url } to linkThumbnailUrl
+                        }
+                    )
+                }
                 CardActionRow(
                     icon = Icons.Default.ContentCopy,
                     label = stringResource(R.string.links_copy_url),
@@ -1785,6 +2002,7 @@ fun LinksScreen(
             onForceFullSync = onForceFullSync,
             onRefreshPage = onRefresh,
             onCancelFullSync = onCancelFullSync,
+            onCancelThumbnails = ::cancelThumbnailSync,
             onRefreshLast20Links = onRefreshLast20Links
         )
     }

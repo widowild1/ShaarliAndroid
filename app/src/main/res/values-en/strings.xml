@@ -161,6 +161,15 @@
     <string name="links_retry">Retry</string>
     <string name="links_retry_connection">Retry connection</string>
     <string name="links_offline_error_hint">You are offline. Check your connection and try again.</string>
+    <string name="links_search_instance">Search the instance</string>
+    <string name="links_visible_result_count">• %1$d shown</string>
+    <string name="links_empty_filtered">No results match these filters.</string>
+    <string name="links_page_size">Entries per page</string>
+    <string name="links_page_size_option">%1$d / page</string>
+    <string name="links_remove_filter_cd">Remove filter %1$s</string>
+    <string name="links_filter_visibility">Visibility: %1$s</string>
+    <string name="links_filter_search">Search: %1$s</string>
+    <string name="thumbnail_preview_for_cd">Thumbnail of %1$s</string>
 
     <!-- Period entries (Daily / Weekly / Monthly) -->
     <string name="period_screen_daily_title">Daily (%1$d)</string>

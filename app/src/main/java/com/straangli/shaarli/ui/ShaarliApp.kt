@@ -476,7 +476,8 @@ fun ShaarliApp(
     var selectedTags by remember { mutableStateOf<List<String>>(emptyList()) }
     var tagFilterInput by remember { mutableStateOf("") }
     var offset by remember { mutableIntStateOf(0) }
-    val limit = 20
+    var pageSize by rememberSaveable { mutableIntStateOf(20) }
+    val limit = pageSize
     var totalCount by remember {
         mutableStateOf<Int?>(initialCachedLinks.size.takeIf { it > 0 })
     }
@@ -1508,6 +1509,13 @@ fun ShaarliApp(
                 tagFilterInput = tagFilterInput,
                 offset = offset,
                 limit = limit,
+                onPageSizeChange = { newLimit ->
+                    if (newLimit != limit) {
+                        pageSize = newLimit
+                        offset = 0
+                        triggerLinksLoad(pageOffset = 0)
+                    }
+                },
                 totalCount = totalCount,
                 isLoading = isLoading,
                 errorMessage = errorMessage,

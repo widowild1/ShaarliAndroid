@@ -161,6 +161,15 @@
     <string name="links_retry">Réessayer</string>
     <string name="links_retry_connection">Réessayer la connexion</string>
     <string name="links_offline_error_hint">Vous êtes hors ligne. Vérifiez votre connexion puis réessayez.</string>
+    <string name="links_search_instance">Rechercher sur l’instance</string>
+    <string name="links_visible_result_count">• %1$d affiché(s)</string>
+    <string name="links_empty_filtered">Aucun résultat avec ces filtres.</string>
+    <string name="links_page_size">Entrées par page</string>
+    <string name="links_page_size_option">%1$d / page</string>
+    <string name="links_remove_filter_cd">Retirer le filtre %1$s</string>
+    <string name="links_filter_visibility">Visibilité : %1$s</string>
+    <string name="links_filter_search">Recherche : %1$s</string>
+    <string name="thumbnail_preview_for_cd">Vignette de %1$s</string>
 
     <!-- Entrées par période (Jour / Semaine / Mois) -->
     <string name="period_screen_daily_title">Quotidien (%1$d)</string>

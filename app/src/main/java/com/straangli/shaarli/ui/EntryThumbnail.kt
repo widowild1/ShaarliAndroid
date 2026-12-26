@@ -872,6 +872,8 @@ fun EntryThumbnail(
     description: String,
     height: Dp = 150.dp,
     refreshKey: Int = 0,
+    contentDescription: String? = null,
+    showUnavailable: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val directOrKnownUrl = remember(linkUrl, description, refreshKey) {
@@ -944,7 +946,7 @@ fun EntryThumbnail(
     if (loaded != null) {
         Image(
             bitmap = loaded,
-            contentDescription = stringResource(R.string.thumbnail_preview_cd),
+            contentDescription = contentDescription ?: stringResource(R.string.thumbnail_preview_cd),
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .fillMaxWidth()
@@ -960,7 +962,7 @@ fun EntryThumbnail(
         ) {
             CircularProgressIndicator(modifier = Modifier.size(24.dp))
         }
-    } else {
+    } else if (showUnavailable) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
             shape = RoundedCornerShape(8.dp),
