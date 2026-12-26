@@ -19,6 +19,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -53,6 +55,42 @@ import kotlinx.coroutines.withContext
 private const val FULL_SYNC_PREFS_NAME = "shaarli_full_sync_checkpoint"
 private const val KEY_RESUME_OFFSET = "resume_offset"
 private const val KEY_RESUME_BASE_URL = "resume_base_url"
+
+private fun editableLinkFromSaved(values: List<*>): EditableLink? {
+    if (values.size != 10) return null
+    return EditableLink(
+        id = (values[0] as? Number)?.toLong() ?: return null,
+        url = values[1] as? String ?: return null,
+        title = values[2] as? String ?: return null,
+        description = values[3] as? String ?: return null,
+        tags = (values[4] as? List<*>)?.mapNotNull { it as? String }.orEmpty(),
+        isPrivate = values[5] as? Boolean ?: return null,
+        instanceUrl = values[6] as? String ?: return null,
+        shorturl = values[7] as? String ?: return null,
+        created = values[8] as? String ?: return null,
+        updated = values[9] as? String ?: return null
+    )
+}
+
+private val editableLinkSaver = Saver<EditableLink?, List<Any?>>(
+    save = { link ->
+        link?.let {
+            arrayListOf(
+                it.id,
+                it.url,
+                it.title,
+                it.description,
+                ArrayList(it.tags),
+                it.isPrivate,
+                it.instanceUrl,
+                it.shorturl,
+                it.created,
+                it.updated
+            )
+        }
+    },
+    restore = { saved -> (saved as? List<*>)?.let(::editableLinkFromSaved) }
+)
 
 internal data class IndexedLink(
     val link: ShaarliLink,
@@ -459,16 +497,18 @@ fun ShaarliApp(
     var showSettings by remember { mutableStateOf(config.apiSecret.isBlank()) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var showAiConfigDialog by remember { mutableStateOf(false) }
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var isCreatingLink by remember { mutableStateOf(false) }
     var addLinkError by remember { mutableStateOf<String?>(null) }
     var lastWarnedDuplicateUrl by remember { mutableStateOf<String?>(null) }
     var showAboutDialog by remember { mutableStateOf(false) }
-    var editingLink by remember { mutableStateOf<EditableLink?>(null) }
+    var editingLink by rememberSaveable(stateSaver = editableLinkSaver) {
+        mutableStateOf<EditableLink?>(null)
+    }
     var deletingLink by remember { mutableStateOf<ShaarliLink?>(null) }
     var isDeleting by remember { mutableStateOf(false) }
-    var draftUrl by remember { mutableStateOf("") }
-    var draftTitle by remember { mutableStateOf("") }
+    var draftUrl by rememberSaveable { mutableStateOf("") }
+    var draftTitle by rememberSaveable { mutableStateOf("") }
 
     var linksJob by remember { mutableStateOf<Job?>(null) }
     var tagsJob by remember { mutableStateOf<Job?>(null) }

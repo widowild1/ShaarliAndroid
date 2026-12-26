@@ -637,7 +637,7 @@ fun AddLinkDialog(
     var isPrivate by rememberSaveable(defaultPrivate) { mutableStateOf(defaultPrivate) }
     var isFetchingMeta by remember { mutableStateOf(false) }
     var isGeneratingAi by remember { mutableStateOf(false) }
-    var generatedAiSummary by remember { mutableStateOf<String?>(null) }
+    var generatedAiSummary by rememberSaveable { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
 
     val normalizedExistingUrls = remember(existingUrls, instanceUrl) {
